@@ -174,13 +174,7 @@ jobs:
             ''
             $changes
             ''
-            '- **NexusSSH-Setup**: Windows installer per user, no admin rights needed'
-            ('- **NexusSSH-{0}-linux-x64.tar.gz**: Linux archive (x64, `install.sh` / `uninstall.sh` into `~/.local`)' -f $version)
-            ('- **nexusssh_{0}_amd64.deb**: Debian/Ubuntu package (x64, Debian 13, Ubuntu 24.04+)' -f $version)
-            ('- **NexusSSH-{0}-linux-arm64.tar.gz**: Linux archive (ARM64, `install.sh` / `uninstall.sh` into `~/.local`)' -f $version)
-            ('- **nexusssh_{0}_arm64.deb**: Debian/Ubuntu package (ARM64, Debian 13, Ubuntu 24.04+)' -f $version)
-            ('- **nexusssh-{0}-1.x86_64.rpm** (x64) and **nexusssh-{0}-1.aarch64.rpm** (ARM64) for Fedora and openSUSE' -f $version)
-            ''
+            # Keine Liste der Dateien (Wunsch des Users, 2026-12-11): GitHub zeigt sie unter „Assets“ ohnehin.
             "What the app can do: [FEATURES.md](https://github.com/$env:GITHUB_REPOSITORY/blob/$tag/FEATURES.md). Windows needs the WebView2 runtime (part of Windows 11); Linux needs WebKitGTK 4.1 (glibc 2.39+)."
           ) -join "`n"
           # Ohne BOM schreiben: Windows PowerShell setzt bei "-Encoding utf8" eins davor.
