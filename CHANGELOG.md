@@ -4,35 +4,14 @@ Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES
 
 ## 0.8.0 – 2026-12-10
 
-- **Linux version (preview):** NexusSSH now runs on Linux too – x64 and ARM64, as a `.tar.gz` archive, a `.deb` and an
-  `.rpm` package. Terminal (WebKitGTK), SFTP browser with transfers and the editor, server stats, tunnels, split terminals,
-  the local terminal, saved commands, extensions and plugins, AI access over MCP and the keyring of the desktop (Secret
-  Service) work as on Windows. Tested on Debian 13 (GNOME, Plasma, Xfce, sway), Ubuntu 26.04, Fedora 44 and a Raspberry Pi 5.
-  It is a preview: please report what does not work. Not yet on Linux: dragging files out of the app, per-app zoom, the
-  PuTTY/WinSCP registry import, serial ports and the in-app installer (the update notice opens the release page)
-- **Linux packages and update notice:** Linux releases ship as a `.tar.gz` archive (with `install.sh` and `uninstall.sh`
-  for `~/.local`, leaving the data folder untouched) and a `.deb` package. When a newer version is available, the update
-  notice on Linux opens the release page
-- **Linux – extensions, plugins, AI access (MCP) and layout:** add extension packages (`.nxext`) and plugins (`.nxplugin`)
-  with a preview, save your own settings and commands as a package ("Save as package"), and connect AI tools via MCP over
-  a private Unix socket. Settings now also offer the compact layout and subtle fade-in transitions
-- **Linux `.rpm` packages:** Fedora and openSUSE (x86_64 and aarch64) install NexusSSH with `sudo dnf install ./nexusssh-….rpm`
-  or zypper, including its dependencies
-- **Linux:** each copy into the local column shows its own progress and can be cancelled on its own; copies use reflinks where the
-  file system supports them
-- **Linux:** the viewer shows PDF files page by page (through Poppler, which the packages recommend), with buttons and
-  Page Up/Page Down to turn pages
-- **Fixed (Linux):** a maximized window now fits the work area under fractional and text scaling
-- **Fixed (Linux):** dead keys no longer resend the typed line in the terminal on Debian
-- **Fixed (Linux):** the window is placed correctly when the work area starts at the top edge; links no longer open twice
-  with a slow portal; the splitter in "Two columns" works with the keyboard
-- **Fixed (Linux):** with animations on, panes such as the settings could stay partly invisible after fading in
-- **Fixed (Linux):** with a locked keyring after login, connecting asks only to unlock the keyring and then uses the saved
-  password, instead of showing both prompts at once
-- **Fixed (Linux):** a keyring created while the app is running (for example after an automatic login without one) can be
-  used at the next connection, without restarting the app
-- **Fixed (Linux):** with `ibus`, the app's own text fields support input methods such as Pinyin again for every language,
-  together with dead keys and Compose (dead keys used to be lost, so `ibus` was turned off in those fields)
+- **Linux version (preview):** NexusSSH now runs on Linux too – x64 and ARM64, as a `.tar.gz` archive (`install.sh` /
+  `uninstall.sh` into `~/.local`), a `.deb` package for Debian and Ubuntu and an `.rpm` package for Fedora and openSUSE.
+  Terminal (WebKitGTK), SFTP browser with transfers, the editor and the viewer (also PDF, through Poppler), server stats,
+  tunnels, split terminals, the local terminal, saved commands, extensions and plugins, AI access over MCP (a private Unix
+  socket), the keyring of the desktop (Secret Service) and input methods such as Pinyin over `ibus` or `fcitx` work as on
+  Windows. Tested on Debian 13 (GNOME, Plasma, Xfce, sway), Ubuntu 26.04, Fedora 44 and a Raspberry Pi 5. It is a preview:
+  please report what does not work. Not yet on Linux: dragging files out of the app, per-app zoom, the PuTTY/WinSCP
+  registry import, serial ports and the in-app installer (the update notice opens the release page)
 - **Smaller program**: the executable is about 6 MB smaller and starts faster
 - **Keep timestamps and permissions when transferring** (Settings → Transfers, off by default): files keep their
   modification time in every direction, from server to server also their permissions; "skip what has the same size"
