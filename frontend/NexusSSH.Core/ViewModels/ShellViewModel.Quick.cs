@@ -43,6 +43,15 @@ public sealed partial class ShellViewModel
         return session;
     }
 
+    /// <summary>
+    /// Das Ziel, das der Filter der Startseite nennt, solange kein gespeicherter Server dazu passt – dann bietet die Startseite
+    /// an, dorthin zu verbinden. <c>null</c>, wenn etwas passt oder der Text kein Ziel ist.
+    /// </summary>
+    public QuickTarget? HomeQuickTarget => HasNoHomeMatches ? QuickTarget.Parse(HomeFilter) : null;
+
+    /// <summary>Verbindet mit <see cref="HomeQuickTarget"/>; <c>null</c>, wenn es keines gibt.</summary>
+    public SessionViewModel? ConnectHomeQuick() => HomeQuickTarget is null ? null : QuickConnect(HomeFilter);
+
     /// <summary>Ob sich aus der aktiven Sitzung ein Server machen lässt: Sie kam über das Schnellverbinden.</summary>
     public bool CanKeepQuick => ActiveSession is { IsQuick: true };
 
@@ -80,9 +89,13 @@ public sealed partial class ShellViewModel
             _backend.Profiles.Delete(closed.Profile.Id);
             Settings.Bookmarks.Remove(closed.Profile.Id);
         }
-        catch (BackendException)
+        catch (BackendException e)
         {
-            // Der Kern räumt es beim nächsten Start selbst weg.
+            // Der Kern räumt es beim nächsten Start selbst weg. Nur dass ein Passwort dazu noch gilt, sagt sonst niemand.
+            if (NotRemoved(e) is { } kept)
+            {
+                Log(kept, LogSeverity.Warning);
+            }
         }
     }
 }

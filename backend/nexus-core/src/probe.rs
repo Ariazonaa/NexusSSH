@@ -233,6 +233,8 @@ pub(crate) async fn run(profile: &Profile, host_keys: &HostKeys) -> Report {
             // Widerrufen schlägt alles andere, auch ein gültiges Zertifikat. Für die Anzeige ist ein widerrufener
             // Schlüssel ein geänderter: Vertraut wird ihm nicht.
             Verdict::Revoked => "changed",
+            // Eine `known_hosts` ließ sich nicht lesen: weder „unbekannt“ (eine Entwarnung) noch „geändert“.
+            Verdict::Unreadable { .. } => "unreadable",
             _ if certified => "certified",
             Verdict::Trusted => "trusted",
             Verdict::Unknown => "unknown",

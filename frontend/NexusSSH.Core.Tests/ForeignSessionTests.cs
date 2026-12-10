@@ -148,7 +148,7 @@ public sealed class ForeignSessionTests
     [Fact]
     public void Importing_sessions_asks_the_window()
     {
-        var shell = TestShell.Create(out _);
+        var shell = TestShell.Create(out _, system: SystemKind.Windows);
         var requests = new List<UiRequest>();
         shell.UiRequested += requests.Add;
 
@@ -156,5 +156,27 @@ public sealed class ForeignSessionTests
         Assert.True(shell.RunCommand("server.importSessionFile"));
 
         Assert.Equal([UiRequest.ImportSessions, UiRequest.ImportSessionFile], requests);
+    }
+
+    // Die Sitzungen von PuTTY und WinSCP stehen in der Registry: Unter Linux gibt es den Befehl nicht, auch nicht in der Palette.
+    // Dateien anderer Programme liest die App auf jedem System.
+    [Fact]
+    public void On_linux_there_is_no_command_to_take_over_the_sessions_of_windows_programs()
+    {
+        var shell = TestShell.Create(out _, system: SystemKind.Linux);
+        var requests = new List<UiRequest>();
+        shell.UiRequested += requests.Add;
+
+        Assert.DoesNotContain(shell.Commands, command => command.Id == "server.importSessions");
+        Assert.DoesNotContain(shell.SearchPalette(">"), item => item.Title == L.Get("CmdImportSessions"));
+        Assert.Contains(shell.SearchPalette(">"), item => item.Title == L.Get("CmdImportSessionFile"));
+        Assert.False(shell.RunCommand("server.importSessions"));
+        Assert.True(shell.RunCommand("server.importSessionFile"));
+        Assert.Equal([UiRequest.ImportSessionFile], requests);
+
+        // Auch kein Kürzel dafür, und nach dem nächsten Aufbau der Befehle (eigene Kürzel) bleibt es so.
+        Assert.Equal(L.Get("ShortcutUnknownCommand"), shell.SetShortcut("server.importSessions", new KeyChord("KeyJ")));
+        shell.ResetShortcuts();
+        Assert.DoesNotContain(shell.Commands, command => command.Id == "server.importSessions");
     }
 }

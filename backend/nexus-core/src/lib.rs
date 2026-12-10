@@ -24,6 +24,7 @@ mod elevate;
 mod excludes;
 mod exec;
 pub mod ffi;
+mod folder;
 mod ftp;
 #[doc(hidden)]
 pub mod fuzzing;
@@ -46,12 +47,16 @@ mod session;
 mod sftp;
 mod shellfs;
 pub mod sshconfig;
+mod targets;
 mod telnet;
+mod times;
 mod transfers;
 mod tunnels;
 mod unlocked;
 mod winserver;
+mod wire;
 mod x11;
+mod zone;
 
 /// Version des Kerns, wie sie in `Cargo.toml` steht.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

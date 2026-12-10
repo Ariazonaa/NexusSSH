@@ -11,9 +11,12 @@ namespace NexusSSH.Core.Tests;
 /// nicht neben den Entwurf legen.
 /// </summary>
 [Collection(LanguageCollection.Name)]
-public sealed class ShowcaseTests
+public sealed class ShowcaseTests : IDisposable
 {
     public ShowcaseTests() => L.Init(AppLanguage.German);
+
+    // Jeder Test, auch einer ohne finally, lässt Englisch zurück – sonst finden Tests anderer Klassen deutsche Texte vor.
+    public void Dispose() => L.Init(AppLanguage.English);
 
     private static (ShellViewModel Shell, MockBackend Backend) Open()
     {

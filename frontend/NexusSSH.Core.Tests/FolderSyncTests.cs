@@ -62,6 +62,116 @@ public sealed class FolderSyncTests
         Assert.Contains(".git/config", all.Extra.Select(extra => extra.RelativePath));
     }
 
+    /// <summary>
+    /// Behalten Transfers die Zeit, ist „gleich“ gleich groß und gleich alt: Eine gleich große, aber ältere Datei hier
+    /// gilt dann als geändert. Ohne das genügt „nicht neuer als am Ziel“.
+    /// </summary>
+    [Fact]
+    public async Task With_kept_times_the_same_size_also_needs_the_same_age()
+    {
+        using var folder = new TempFolder();
+        var server = Server();
+        var there = (await server.TreeAsync("/srv/site")).First(entry => entry.RemotePath == "/srv/site/index.html").Modified.UtcDateTime;
+        Write(folder, "index.html", 5, there.AddSeconds(1));
+        Write(folder, "css/site.css", 7, Old);
+
+        var loose = await FolderSync.PlanAsync(server, folder.Path, "/srv/site", SyncDirection.Upload);
+        var exact = await FolderSync.PlanAsync(server, folder.Path, "/srv/site", SyncDirection.Upload, exactTimes: true);
+
+        Assert.Empty(loose.Items);
+        Assert.Equal(["css/site.css"], exact.Items.Select(item => item.RelativePath));
+        Assert.Equal(1, exact.Unchanged);
+    }
+
+    /// <summary>
+    /// Genau verglichen wird nur, wo die Zeit ankommt und genau zurückkommt. Nimmt der Server sie nicht an oder nennt er
+    /// sie nur grob, gilt „nicht älter“ – sonst gälte jede Datei bei jedem Lauf als geändert.
+    /// </summary>
+    [Theory]
+    [InlineData(0, true, true, true, true)]
+    [InlineData(0, false, true, false, true)]
+    [InlineData(0, true, false, true, false)]
+    [InlineData(60, true, true, false, false)]
+    [InlineData(86_400, true, true, false, false)]
+    [InlineData(86_400, false, false, false, false)]
+    public async Task With_kept_times_the_age_counts_only_where_it_is_known_exactly(int grain, bool kept, bool keptHere, bool exactUp, bool exactDown)
+    {
+        using var folder = new TempFolder();
+        var server = Server();
+        server.TimeGrain = TimeSpan.FromSeconds(grain);
+        server.KeepsTimes = kept;
+        server.KeepsTimesHere = keptHere;
+
+        // Am Ziel jünger als die Quelle – beim Hochladen ist das die Datei des Servers, beim Herunterladen die hier.
+        Write(folder, "index.html", 5, Old);
+        var up = await FolderSync.PlanAsync(server, folder.Path, "/srv/site", SyncDirection.Upload, exactTimes: true);
+        Write(folder, "index.html", 5, Recent);
+        var down = await FolderSync.PlanAsync(server, folder.Path, "/srv/site", SyncDirection.Download, exactTimes: true);
+
+        Assert.Equal(exactUp, up.Items.Any(item => item.RelativePath == "index.html"));
+        Assert.Equal(exactDown, down.Items.Any(item => item.RelativePath == "index.html"));
+    }
+
+    /// <summary>
+    /// Nimmt der Server die Zeit an und nennt sie nur auf die Minute, sieht die Kopie bis zu einer Minute älter aus, als
+    /// sie ist. Zwei Minuten sind zu viel, und ohne angenommene Zeit zählt jede Sekunde, wie immer.
+    /// </summary>
+    [Theory]
+    [InlineData(59, true, false)]
+    [InlineData(61, true, false)]
+    [InlineData(62, true, true)]
+    [InlineData(120, true, true)]
+    [InlineData(59, false, true)]
+    public async Task A_rough_time_may_look_older_by_what_it_leaves_out(int seconds, bool kept, bool changed)
+    {
+        using var folder = new TempFolder();
+        var server = Server();
+        server.TimeGrain = TimeSpan.FromMinutes(1);
+        server.KeepsTimes = kept;
+        var there = (await server.TreeAsync("/srv/site")).First(entry => entry.RemotePath == "/srv/site/index.html").Modified.UtcDateTime;
+        Write(folder, "index.html", 5, there.AddSeconds(seconds));
+
+        var plan = await FolderSync.PlanAsync(server, folder.Path, "/srv/site", SyncDirection.Upload, exactTimes: true);
+
+        Assert.Equal(changed, plan.Items.Any(item => item.RelativePath == "index.html"));
+
+        // Ohne den Schalter ändert sich nichts.
+        var off = await FolderSync.PlanAsync(server, folder.Path, "/srv/site", SyncDirection.Upload);
+        Assert.Contains(off.Items, item => item.RelativePath == "index.html");
+    }
+
+    /// <summary>
+    /// Fehlt eine Zeit – der Server nennt keine, oder die lokale liegt vor 1970, und damit kennt der Kern sie nicht –, gilt
+    /// mit dem Schalter nichts als gleich: Wie im Kern wird übertragen, statt eine Änderung für immer zu übersehen.
+    /// </summary>
+    [Theory]
+    [InlineData(SyncDirection.Upload)]
+    [InlineData(SyncDirection.Download)]
+    public async Task Without_a_time_nothing_counts_as_the_same(SyncDirection direction)
+    {
+        foreach (var kept in (bool[])[true, false])
+        {
+            using var folder = new TempFolder();
+            var undated = Server();
+            undated.KeepsTimes = undated.KeepsTimesHere = kept;
+            undated.NamesNoTimes = true;
+            Write(folder, "index.html", 5, Recent);
+            var plan = await FolderSync.PlanAsync(undated, folder.Path, "/srv/site", direction, exactTimes: true);
+            Assert.Contains(plan.Items, item => item.RelativePath == "index.html");
+        }
+
+        using var old = new TempFolder();
+        var server = Server();
+        Write(old, "index.html", 5, new DateTime(1960, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        server.KeepsTimes = false;
+        var before = await FolderSync.PlanAsync(server, old.Path, "/srv/site", direction, exactTimes: true);
+        Assert.Contains(before.Items, item => item.RelativePath == "index.html");
+
+        // Ohne den Schalter bleibt es, wie es war: 1960 ist nicht neuer als die Datei des Servers.
+        var off = await FolderSync.PlanAsync(server, old.Path, "/srv/site", SyncDirection.Upload);
+        Assert.Equal(1, off.Unchanged);
+    }
+
     [Fact]
     public async Task Uploading_takes_what_is_missing_larger_or_newer_and_nothing_else()
     {

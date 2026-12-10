@@ -244,4 +244,33 @@ public sealed class CommandPaletteTests
         Assert.Equal("#0c0c0c", TerminalThemes.Find("campbell").Background);
         Assert.Equal("campbell", new AppSettings { TerminalTheme = "campbell" }.Sanitize().TerminalTheme);
     }
+
+    // Eine Oberfläche, die einen Befehl noch nicht kann, erkennt ihn an der Kennung, nicht am übersetzten Titel.
+    [Fact]
+    public void A_command_in_the_palette_names_its_id_and_nothing_else_does()
+    {
+        var shell = TestShell.Create(out var backend);
+        shell.OpenSession(backend.GetProfiles()[0]);
+
+        var items = shell.SearchPalette("a");
+
+        Assert.Equal("server.add", items.Single(item => item.Title == L.Get("CmdAddServer")).Id);
+        Assert.Equal($"theme.{TerminalThemes.All[1].Id}", items.First(item => item.Title == L.Get("CmdTheme", TerminalThemes.All[1].Name)).Id);
+        Assert.All(items.Where(item => item.Kind is PaletteKind.Server or PaletteKind.Tab), item => Assert.Null(item.Id));
+    }
+
+    // Unter Linux gilt die Skalierung des Systems; eine eigene der App gibt es dort nicht, also auch nicht ihre Befehle und Kürzel.
+    [Fact]
+    public void On_linux_there_is_no_zoom_of_the_app_but_the_terminal_still_zooms()
+    {
+        string[] app = ["view.zoomIn", "view.zoomOut", "view.zoomReset"];
+        var linux = TestShell.Create(out _, system: SystemKind.Linux);
+        var windows = TestShell.Create(out _, system: SystemKind.Windows);
+
+        Assert.DoesNotContain(linux.Commands, command => app.Contains(command.Id));
+        Assert.DoesNotContain(linux.SearchPalette(">"), item => item.Title == L.Get("CmdUiZoomIn"));
+        Assert.False(linux.RunCommand("view.zoomIn"));
+        Assert.Contains(linux.Commands, command => command.Id == "terminal.zoomIn");
+        Assert.All(app, id => Assert.Contains(windows.Commands, command => command.Id == id));
+    }
 }

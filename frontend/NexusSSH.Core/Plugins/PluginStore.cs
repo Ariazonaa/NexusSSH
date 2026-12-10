@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -20,6 +21,9 @@ public sealed class PluginStore(string directory)
 {
     public const string FileExtension = ".nxplugin";
 
+    /// <summary>Größer ist kein Plugin (wie im Kern, <c>plugins.rs</c>).</summary>
+    public const long MaxFile = 8 * 1024 * 1024;
+
     /// <summary>So viele Plugins nimmt die App höchstens.</summary>
     public const int MaxPlugins = 30;
 
@@ -39,17 +43,32 @@ public sealed class PluginStore(string directory)
     }
 
     /// <summary>
-    /// Kopiert die Datei hinein und merkt sich Prüfsumme und gewährte Rechte. Gibt den Pfad der Kopie zurück; ob sie
-    /// noch dieselbe ist, prüft der Kern bei jedem Aufruf (Prüfsumme).
+    /// Liest die Quelle als gewöhnliche Datei bis <see cref="MaxFile"/>, prüft ihre Prüfsumme gegen die der Vorschau und legt die Kopie
+    /// nur für den Benutzer ab. Gibt den Pfad der Kopie zurück; ob sie noch dieselbe ist, prüft der Kern bei jedem Aufruf erneut.
     /// </summary>
     public string Install(string id, string source, string sha256, IReadOnlyList<string> granted)
     {
-        System.IO.Directory.CreateDirectory(directory);
+        var bytes = Services.ChosenFile.Read(source, MaxFile, out var error)
+            ?? throw new IOException(error ?? Services.ChosenFile.Unknown);
+        var actual = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        if (!string.Equals(actual, sha256, StringComparison.Ordinal))
+        {
+            throw new IOException("plugin changed");
+        }
+
+        Services.DataFolder.Create(directory);
         var target = PathOf(id);
         var temp = target + ".tmp";
-        File.Copy(source, temp, overwrite: true);
+
+        // Aus den geprüften Bytes, nicht mit File.Copy: Die Kopie gehört nur dem Benutzer, und zwischen Vorschau und Kopie darf sich die
+        // Datei nicht geändert haben.
+        using (var to = Services.DataFolder.CreateFile(temp))
+        {
+            to.Write(bytes);
+        }
+
         File.Move(temp, target, overwrite: true);
-        _state[id] = new Entry { Sha256 = sha256, Granted = [.. granted] };
+        _state[id] = new Entry { Sha256 = actual, Granted = [.. granted] };
         SaveState();
         return target;
     }
@@ -109,10 +128,8 @@ public sealed class PluginStore(string directory)
     {
         try
         {
-            System.IO.Directory.CreateDirectory(Path.Combine(directory, "data"));
-            var path = DataOf(id);
-            File.WriteAllText(path + ".tmp", json);
-            File.Move(path + ".tmp", path, overwrite: true);
+            Services.DataFolder.Create(Path.Combine(directory, "data"));
+            Services.DataFolder.Replace(DataOf(id), json);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -147,10 +164,8 @@ public sealed class PluginStore(string directory)
     {
         try
         {
-            System.IO.Directory.CreateDirectory(directory);
-            var path = Path.Combine(directory, "state.json");
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(_state, PluginStateJsonContext.Default.DictionaryStringEntry));
-            File.Move(path + ".tmp", path, overwrite: true);
+            Services.DataFolder.Create(directory);
+            Services.DataFolder.Replace(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(_state, PluginStateJsonContext.Default.DictionaryStringEntry));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

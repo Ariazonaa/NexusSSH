@@ -145,6 +145,28 @@ public sealed class TransferResumeTests : IDisposable
     }
 
     [Fact]
+    public void A_retry_after_another_transfer_brought_the_name_is_a_new_attempt_of_the_same_transfer()
+    {
+        // Der Kern weiß, was er ausließ, weil ein anderer Transfer es brachte – aber nur bei einem neuen Versuch. Den nennt
+        // die Zahl, auch wenn kein Byte ging; sonst überschriebe „Wiederholen“, was der andere brachte.
+        var files = Connect();
+        var local = _folder.File("backup.tar", "inhalt");
+        foreach (var id in new[] { files.Upload(local, "/srv"), files.Upload(_folder.Path, "/srv"), files.Download("/srv/www", _folder.Path) })
+        {
+            _transport.Raise($$"""{"event":"transfer.state","transfer":{{id}},"state":"failed","bytes":0,"total":1000,"message":"exists: /srv/backup.tar was written by another transfer in the meantime"}""");
+            Assert.True(_backend.Transfers.Retry(id));
+            Assert.Equal(0, Resume());
+        }
+
+        // Auch, wenn sich die Datei hier inzwischen geändert hat.
+        var changed = files.Upload(local, "/srv");
+        File.WriteAllText(local, "inhalt und mehr");
+        _transport.Raise($$"""{"event":"transfer.state","transfer":{{changed}},"state":"failed","bytes":0,"total":1000,"message":"exists: /srv/backup.tar was written by another transfer in the meantime"}""");
+        Assert.True(_backend.Transfers.Retry(changed));
+        Assert.Equal(0, Resume());
+    }
+
+    [Fact]
     public void An_attempt_that_found_no_connection_does_not_forget_how_far_a_download_was()
     {
         var files = Connect();

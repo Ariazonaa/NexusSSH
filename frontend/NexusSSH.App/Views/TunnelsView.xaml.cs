@@ -108,7 +108,7 @@ internal static class TunnelActions
     {
         try
         {
-            if (await App.Dialogs.ConfirmAsync(L.Get("TunnelDeleteTitle"), L.Get("TunnelDeleteText", row.Name, row.Server), L.Get("TunnelDelete")))
+            if (await App.Dialogs.ConfirmDirectAsync(L.Get("TunnelDeleteTitle"), L.Get("TunnelDeleteText", row.Name, row.Server), L.Get("TunnelDelete")))
             {
                 shell.DeleteTunnel(row);
             }

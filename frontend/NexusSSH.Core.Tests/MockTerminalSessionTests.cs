@@ -32,6 +32,22 @@ public sealed class MockTerminalSessionTests
         return _output.ToString();
     }
 
+    // Im Bild von --demo gibt es das Verzeichnis nicht: Eine Shell sagt das, sie stürzt nicht ab.
+    [Fact]
+    public void A_home_that_does_not_exist_is_said()
+    {
+        var stats = new ServerStats(true, 1, 2, 3, "Ubuntu", "6.8", TimeSpan.FromDays(1));
+        var profile = new ServerProfile("web01", "web01", "10.0.1.10", 22, "deploy", "Production", []);
+        var session = new MockTerminalSession(profile, stats, new MockRemoteFileSystem("/var/www").File("/var/www/index.php", 1, hoursAgo: 1));
+        session.Output += data => _output.Append(Encoding.UTF8.GetString(data.Span));
+        session.Start();
+
+        session.Write("ls\r"u8.ToArray());
+
+        Assert.Contains("ls: /home/deploy: No such file or directory\r\n", _output.ToString(), StringComparison.Ordinal);
+        Assert.EndsWith("$ ", _output.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Nothing_happens_before_start()
     {

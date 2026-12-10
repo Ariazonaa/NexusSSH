@@ -12,6 +12,12 @@ public sealed partial class ShellViewModel
     /// <summary>Der Benutzerordner dieses Rechners: Schlüsselpfade darunter stehen in der Datei als <c>~/…</c>.</summary>
     internal string? HomeDirectory { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
+    /// <summary>
+    /// Der Datenordner, aus dem das Diagnosepaket Protokoll und Einstellungen liest; die Tests nennen einen eigenen – nie den echten des
+    /// Benutzers.
+    /// </summary>
+    internal string DataRoot { get; set; } = AppDataLocation.Root;
+
     /// <summary>Vorschlag für den Namen der Export-Datei, ohne die Endung: <c>nexusssh-export-2026-10-02</c>.</summary>
     public static string ExportFileName(DateTimeOffset now)
         => "nexusssh-export-" + now.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -55,8 +61,8 @@ public sealed partial class ShellViewModel
                 isDemo,
                 _backend.Profiles.GetProfiles(),
                 Settings.Identities,
-                ReadEnd(AppDataLocation.SettingsFile, int.MaxValue),
-                ReadEnd(AppDataLocation.LogFile, DiagnosticBundle.MaxLogBytes),
+                ReadEnd(Path.Combine(DataRoot, "settings.json"), int.MaxValue),
+                ReadEnd(Path.Combine(DataRoot, "logs", "app.log"), DiagnosticBundle.MaxLogBytes),
                 [.. Output],
                 Sessions.Count,
                 Environment.UserName,

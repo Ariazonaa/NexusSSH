@@ -32,6 +32,70 @@ public sealed class HostKeyWordingTests
     public void Without_an_old_entry_there_is_nothing_to_say()
         => Assert.Equal(string.Empty, HostKeyWording.ChangedHint(Changed(null, null, foreign: false)));
 
+    private static ConnectionPrompt.HostKey Unreadable(string file, string reason)
+        => new("h", 22, "ssh-ed25519", "SHA256:new", Changed: true, file, null, _ => { }) { KnownHostsUnreadable = reason };
+
+    [Fact]
+    public void An_unreadable_known_hosts_says_which_file_and_why_instead_of_a_changed_key()
+    {
+        // Ein root-eigenes ~/.ssh/known_hosts nach `sudo ssh`: Die Warnung kommt bei jeder Verbindung – sie muss sagen,
+        // warum, sonst lernt man, sie wegzuklicken.
+        var prompt = Unreadable("/home/a/.ssh/known_hosts", "Permission denied (os error 13)");
+
+        Assert.True(HostKeyWording.IsAlarming(prompt));
+        Assert.Equal(
+            "/home/a/.ssh/known_hosts could not be read (Permission denied (os error 13)). NexusSSH cannot check this server against it – it might hold a different key for the server, or a revocation.",
+            HostKeyWording.Alarm(prompt));
+        Assert.Equal("Host key cannot be checked", HostKeyWording.Title(prompt));
+        Assert.Equal(L.Get("HostKeyUnreadableIntro"), HostKeyWording.Intro(prompt));
+        Assert.Equal(L.Get("HostKeyTrust"), HostKeyWording.Accept(prompt));
+        // Kein „bisheriger Eintrag, Zeile 0“: Es gibt keinen.
+        Assert.Equal(string.Empty, HostKeyWording.Hint(prompt));
+    }
+
+    // „…weiß, warum er anders ist“ passt nicht, wenn nichts anders ist, sondern nichts geprüft: Vergleichen lässt er sich nur auf
+    // anderem Weg.
+    [Fact]
+    public void The_box_to_tick_says_what_fits()
+    {
+        Assert.Equal(L.Get("HostKeyUnderstood"), HostKeyWording.Understood(Changed(@"C:\x\known_hosts", 4, foreign: false)));
+        Assert.Equal("I have compared the fingerprint another way and trust the server without that check.", HostKeyWording.Understood(Unreadable("/home/a/.ssh/known_hosts", "denied")));
+        Assert.NotEqual(L.Get("HostKeyUnderstood"), L.Get("HostKeyUnreadableUnderstood"));
+    }
+
+    [Fact]
+    public void The_file_and_the_reason_appear_without_control_characters()
+    {
+        var alarm = HostKeyWording.Alarm(Unreadable("/tmp/x\u001b[31m\nfake", "bad\r\nreason\u202e"));
+
+        Assert.DoesNotContain('\u001b', alarm);
+        Assert.DoesNotContain('\n', alarm);
+        Assert.DoesNotContain('\r', alarm);
+        Assert.DoesNotContain('\u202e', alarm);
+        Assert.Contains("fake", alarm);
+    }
+
+    [Theory]
+    [InlineData(AppLanguage.German)]
+    [InlineData(AppLanguage.English)]
+    [InlineData(AppLanguage.French)]
+    [InlineData(AppLanguage.Spanish)]
+    public void Every_language_names_the_file_and_the_reason(AppLanguage language)
+    {
+        L.Init(language);
+        try
+        {
+            var alarm = HostKeyWording.Alarm(Unreadable("C:\\Users\\a\\.ssh\\known_hosts", "Zugriff verweigert"));
+            Assert.Contains("C:\\Users\\a\\.ssh\\known_hosts", alarm);
+            Assert.Contains("Zugriff verweigert", alarm);
+            Assert.NotEqual(L.Get("HostKeyChangedWarning"), alarm);
+        }
+        finally
+        {
+            L.Init(AppLanguage.English);
+        }
+    }
+
     [Fact]
     public void The_german_wording_names_the_same_things()
     {

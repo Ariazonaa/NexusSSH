@@ -2,6 +2,7 @@ using NexusSSH.Core.Services;
 
 namespace NexusSSH.Core.Tests;
 
+[Collection(LanguageCollection.Name)]
 public class LoadHistoryTests
 {
     private static readonly DateTimeOffset Start = new(2026, 10, 10, 12, 0, 0, TimeSpan.FromHours(2));

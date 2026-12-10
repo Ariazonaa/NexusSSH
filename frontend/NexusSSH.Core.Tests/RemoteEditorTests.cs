@@ -70,6 +70,108 @@ public sealed class RemoteEditorTests : IDisposable
         Assert.Equal(2, _events.Count(text => text == "uploading nginx.conf to web01"));
     }
 
+    // Die Arbeitskopie hat die Rechte dieses Rechners (umask, meist 0644): Gingen sie mit, würde aus einer Datei mit 0600 am Server
+    // eine, die jeder lesen darf – auch wenn „Zeit und Rechte erhalten“ eingeschaltet ist.
+    [Fact]
+    public void Sending_back_never_takes_the_rights_of_the_working_copy_along()
+    {
+        _editor.Open(_files, "web01", "/etc/conf.d/nginx.conf", 20);
+        _queue.Complete(LastTransfer);
+        var local = Assert.Single(_host.Launched);
+
+        _host.Save(local);
+        _host.Save(local);
+
+        Assert.Equal([false, false], _files.Preserves);
+    }
+
+    // Wartet höchstens zehn Sekunden darauf, dass so oft gespeichert gemeldet wurde.
+    private static bool Reported(Func<int> count, int wanted)
+    {
+        for (var tries = 0; tries < 200 && count() < wanted; tries++)
+        {
+            Thread.Sleep(50);
+        }
+
+        return count() >= wanted;
+    }
+
+    // Unter Linux hat jeder Benutzer nur wenige Beobachter (inotify, oft 128): Sind sie aufgebraucht, scheitert das Einschalten. Dann
+    // sieht der Editor trotzdem jedes Speichern – er schaut selbst nach, statt still nichts mehr hochzuladen.
+    [Fact]
+    public void When_no_watcher_is_left_every_save_is_still_seen()
+    {
+        var file = Path.Combine(_temp.Path, "watched.conf");
+        File.WriteAllText(file, "a");
+        var saves = 0;
+        using var watcher = new SaveWatcher(file, () => Interlocked.Increment(ref saves), _ => throw new IOException("The configured user limit (128) on the number of inotify instances has been reached."));
+
+        Thread.Sleep(1_200);
+        Assert.Equal(0, Volatile.Read(ref saves));
+
+        File.WriteAllText(file, "bb");
+        Assert.True(Reported(() => Volatile.Read(ref saves), 1));
+    }
+
+    // Ohne Beobachter zählt ein neuer Stand erst, wenn ihn zwei Blicke nacheinander sehen: Ein Editor, der gerade schreibt, schickte
+    // sonst eine halbe Datei.
+    [Fact]
+    public void Without_a_watcher_a_save_counts_once_two_looks_see_the_same()
+    {
+        var file = Path.Combine(_temp.Path, "slow.conf");
+        File.WriteAllText(file, "a");
+        var saves = 0;
+        using var watcher = new SaveWatcher(file, () => Interlocked.Increment(ref saves), _ => throw new IOException("no inotify"), Timeout.InfiniteTimeSpan);
+
+        File.WriteAllText(file, "bb");
+        watcher.Look();
+        File.WriteAllText(file, "ccc");
+        watcher.Look();
+        Thread.Sleep(900);
+        Assert.Equal(0, Volatile.Read(ref saves));
+
+        watcher.Look();
+        Assert.True(Reported(() => Volatile.Read(ref saves), 1));
+        watcher.Look();
+        Thread.Sleep(900);
+        Assert.Equal(1, Volatile.Read(ref saves));
+
+        // Fehlt die Datei (der Editor schreibt sie gerade neu), sind zwei Blicke ins Leere kein Speichern; erst die neue zählt.
+        File.Delete(file);
+        watcher.Look();
+        watcher.Look();
+        Thread.Sleep(900);
+        Assert.Equal(1, Volatile.Read(ref saves));
+        File.WriteAllText(file, "dddd");
+        watcher.Look();
+        watcher.Look();
+        Assert.True(Reported(() => Volatile.Read(ref saves), 2));
+    }
+
+    // Läuft die Warteschlange des Beobachters über, sind Ereignisse verloren: Das gilt als Speichern, und danach schaut er selbst nach.
+    [Fact]
+    public void A_watcher_that_overflows_reports_a_save_and_keeps_seeing_them()
+    {
+        var file = Path.Combine(_temp.Path, "overflow.conf");
+        File.WriteAllText(file, "a");
+        var saves = 0;
+        FileSystemWatcher? seen = null;
+        using var watcher = new SaveWatcher(file, () => Interlocked.Increment(ref saves), created =>
+        {
+            created.EnableRaisingEvents = true;
+            seen = created;
+        });
+
+        typeof(FileSystemWatcher).GetMethod("OnError", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(seen, [new ErrorEventArgs(new InternalBufferOverflowException())]);
+        Assert.True(Reported(() => Volatile.Read(ref saves), 1));
+
+        seen!.EnableRaisingEvents = false;
+        Thread.Sleep(1_200);
+        File.WriteAllText(file, "bb");
+        Assert.True(Reported(() => Volatile.Read(ref saves), 2));
+    }
+
     private async Task<string> OpenKnownAsync(string path)
     {
         var entry = (await _files.ListAsync(RemotePath.Parent(path)!, TestContext.Current.CancellationToken)).Single(entry => entry.Name == RemotePath.Name(path));
@@ -109,6 +211,231 @@ public sealed class RemoteEditorTests : IDisposable
         _host.Save(local);
         Assert.Equal(2, asked.Count);
         Assert.Equal(2, _files.Uploads.Count);
+    }
+
+    /// <summary>
+    /// Nennt die Liste die Zeit nur auf die Minute oder gar nicht, sagt sie nicht, ob jemand die Datei geändert hat: Dann
+    /// entscheidet der Inhalt, vor dem Hochladen gelesen.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Where_the_listing_cannot_tell_the_content_does(bool timeless)
+    {
+        _files.Content("/etc/app.conf", "one\n", hoursAgo: 1);
+        (_files.TimeGrain, _files.NamesNoTimes) = (timeless ? TimeSpan.Zero : TimeSpan.FromMinutes(1), timeless);
+        var asked = 0;
+        _editor.OverwriteChanged = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(false);
+        };
+        var local = await OpenContentAsync("/etc/app.conf");
+
+        // Dort steht noch, was geholt wurde.
+        File.WriteAllText(local, "two\n");
+        _host.Save(local);
+        Assert.Equal((0, 1), (asked, _files.Uploads.Count));
+        _files.Content("/etc/app.conf", "two\n", hoursAgo: 1);
+        _queue.Complete(LastTransfer);
+
+        // Und dann, was zuletzt hochgeladen wurde – auch beim zweiten Mal.
+        File.WriteAllText(local, "six\n");
+        _host.Save(local);
+        Assert.Equal((0, 2), (asked, _files.Uploads.Count));
+        _files.Content("/etc/app.conf", "six\n", hoursAgo: 1);
+        _queue.Complete(LastTransfer);
+
+        // Jemand anders ändert sie: gleich groß, und die Liste nennt dieselbe Zeit.
+        _files.Content("/etc/app.conf", "ten\n", hoursAgo: 1);
+        File.WriteAllText(local, "our\n");
+        _host.Save(local);
+        Assert.Equal((1, 2), (asked, _files.Uploads.Count));
+
+        // Was sich nicht lesen lässt, gilt nicht als unverändert.
+        _files.Content("/etc/app.conf", "six\n", hoursAgo: 1);
+        _files.RefusesReads = true;
+        _host.Save(local);
+        Assert.Equal((2, 2), (asked, _files.Uploads.Count));
+    }
+
+    /// <summary>Nennt die Liste die Zeit genau, kostet der Vergleich kein Byte.</summary>
+    [Fact]
+    public async Task Where_the_listing_can_tell_nothing_is_read()
+    {
+        _files.Content("/etc/app.conf", "one\n", hoursAgo: 1);
+        _editor.OverwriteChanged = (_, _) => Task.FromResult(false);
+        var local = await OpenContentAsync("/etc/app.conf");
+        _host.Save(local);
+        Assert.Equal((0, 1), (_files.Reads, _files.Uploads.Count));
+    }
+
+    /// <summary>
+    /// Nach einem Upload, der scheiterte, gilt der Inhalt von davor – nicht der, den er bringen sollte: Steht dort noch das Alte,
+    /// geht die Datei ohne Frage zurück, steht dort etwas anderes (gleich groß, dieselbe Minute), wird gefragt.
+    /// </summary>
+    [Fact]
+    public async Task After_a_failed_upload_the_content_from_before_counts()
+    {
+        _files.Content("/etc/app.conf", "one\n", hoursAgo: 1);
+        _files.TimeGrain = TimeSpan.FromMinutes(1);
+        var asked = 0;
+        _editor.OverwriteChanged = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(true);
+        };
+        var local = await OpenContentAsync("/etc/app.conf");
+        File.WriteAllText(local, "two\n");
+        _host.Save(local);
+        _queue.Fail(LastTransfer, "connection: lost");
+        _files.Content("/etc/app.conf", "one\n", hoursAgo: 1);
+        _host.Save(local);
+        Assert.Equal((0, 2), (asked, _files.Uploads.Count));
+
+        _files.Content("/etc/app.conf", "ten\n", hoursAgo: 1);
+        _queue.Fail(LastTransfer, "connection: lost");
+        _host.Save(local);
+        Assert.Equal((1, 3), (asked, _files.Uploads.Count));
+    }
+
+    /// <summary>
+    /// Kam ein Upload nicht durch (abgebrochen, gescheitert, oder ein anderer Transfer brachte die Datei), gilt der Stand von davor:
+    /// Was jetzt anders dort steht, hat nicht dieser Editor geschrieben – das nächste Speichern fragt. Blieb sie, wie sie war, nicht.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task After_an_upload_that_did_not_finish_the_stand_from_before_counts(bool cancelled)
+    {
+        var asked = 0;
+        _editor.OverwriteChanged = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(false);
+        };
+        var local = await OpenKnownAsync("/etc/nginx.conf");
+
+        // Daneben ging, ohne die Datei anzufassen (das nachgespielte Hochladen schreibt sofort): kein Grund zu fragen.
+        _host.Save(local);
+        End(LastTransfer);
+        _files.File("/etc/nginx.conf", 1_834, hoursAgo: 1);
+        _host.Save(local);
+        Assert.Equal((0, 2), (asked, _files.Uploads.Count));
+
+        // Jetzt steht dort etwas anderes, das nicht dieser Editor schrieb.
+        _files.File("/etc/nginx.conf", 2_000, hoursAgo: 0);
+        End(LastTransfer);
+        _host.Save(local);
+        Assert.Equal((1, 2), (asked, _files.Uploads.Count));
+
+        void End(string id)
+        {
+            if (cancelled)
+            {
+                _queue.Cancel(id);
+            }
+            else
+            {
+                _queue.Fail(id, "another transfer brought /etc/nginx.conf");
+            }
+        }
+    }
+
+    // Zweimal gespeichert, während der erste Upload noch lief, und der zweite kam nicht durch: Es gilt der Stand von vor dem ersten.
+    [Fact]
+    public async Task After_two_saves_whose_last_upload_did_not_finish_the_stand_from_before_the_first_counts()
+    {
+        var asked = 0;
+        _editor.OverwriteChanged = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(false);
+        };
+        var local = await OpenKnownAsync("/etc/nginx.conf");
+
+        _host.Save(local);
+        _host.Save(local);
+        _files.File("/etc/nginx.conf", 2_000, hoursAgo: 0);
+        _queue.Fail(LastTransfer, "connection: lost");
+        _host.Save(local);
+
+        Assert.Equal((1, 2), (asked, _files.Uploads.Count));
+    }
+
+    /// <summary>
+    /// Der erste Upload scheitert genau, während der zweite beginnt (zwischen dem Merken des Stands und dem Eintragen des neuen
+    /// Uploads). Was er zurücklegen würde, ist der Stand von vor ihm – der zweite läuft aber schon. Scheitert auch der, gilt weiter der
+    /// Stand von vor dem ersten: Das nächste Speichern vergleicht und fragt, statt ohne Vergleich zu überschreiben.
+    /// </summary>
+    [Fact]
+    public async Task An_upload_that_fails_while_the_next_begins_does_not_lose_the_stand_from_before()
+    {
+        var asked = 0;
+        _editor.OverwriteChanged = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(false);
+        };
+        var local = await OpenKnownAsync("/etc/nginx.conf");
+        _host.Save(local);
+        var first = LastTransfer;
+
+        // Sobald der zweite Upload in der Liste steht – noch bevor der Editor seine Kennung kennt –, scheitert der erste.
+        var failedFirst = false;
+        _queue.Changed += () =>
+        {
+            if (!failedFirst && _queue.Items[^1].Id != first)
+            {
+                failedFirst = true;
+                _queue.Fail(first, "connection: lost");
+            }
+        };
+        _host.Save(local);
+        Assert.True(failedFirst);
+
+        // Der zweite läuft noch: Was er dort ändert, ist kein Konflikt – auch nicht mit dem Stand, den der erste zurücklegen wollte.
+        _host.Save(local);
+        Assert.Equal((0, 3), (asked, _files.Uploads.Count));
+
+        _queue.Fail(LastTransfer, "connection: lost");
+        _files.File("/etc/nginx.conf", 2_000, hoursAgo: 0);
+        _host.Save(local);
+        Assert.Equal((1, 3), (asked, _files.Uploads.Count));
+    }
+
+    // Der zweite Upload beginnt gar nicht erst (die Verbindung ist eben weg): Der erste läuft weiter, und wenn er durch ist, gilt, was
+    // er hinbrachte – das nächste Speichern fragt nicht zu Unrecht.
+    [Fact]
+    public async Task A_second_upload_that_does_not_begin_keeps_the_first_one_running()
+    {
+        var asked = 0;
+        _editor.OverwriteChanged = (_, _) =>
+        {
+            asked++;
+            return Task.FromResult(false);
+        };
+        var local = await OpenKnownAsync("/etc/nginx.conf");
+        _host.Save(local);
+        var first = LastTransfer;
+
+        _files.NextUploadFails = new RemoteFileException("connection: lost", "failed");
+        _host.Save(local);
+        _queue.Complete(first);
+        _host.Save(local);
+
+        Assert.Equal((0, 2), (asked, _files.Uploads.Count));
+    }
+
+    // Öffnet die Datei und legt sie hin, wie der Download es täte.
+    private async Task<string> OpenContentAsync(string path)
+    {
+        var entry = (await _files.ListAsync(RemotePath.Parent(path)!, TestContext.Current.CancellationToken)).Single(entry => entry.Name == RemotePath.Name(path));
+        _editor.Open(_files, "web01", path, entry.Size, entry.Modified);
+        var local = Path.Combine(_files.Downloads[^1].LocalDirectory, RemotePath.Name(path));
+        File.WriteAllBytes(local, _files.ContentOf(path));
+        _queue.Complete(LastTransfer);
+        return local;
     }
 
     [Fact]

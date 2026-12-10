@@ -167,23 +167,15 @@ public sealed partial class SessionTabsView : UserControl
     {
         if (args.Item is SessionViewModel session && Shell.CanDetach(session) && IsFarFromStrip())
         {
-            WindowBounds? bounds = null;
-            if (Interop.TerminalWindows.PointerPosition() is { } pointer)
-            {
-                var size = session.DetachedBounds ?? Interop.TerminalWindows.DefaultSize;
-                bounds = new WindowBounds(pointer.X - 120, pointer.Y - 20, size.Width, size.Height);
-            }
-
+            var bounds = Interop.TerminalWindows.PointerPosition() is { } pointer
+                ? WindowPlacement.AtPointer(pointer.X, pointer.Y, session.DetachedBounds)
+                : null;
             Shell.Detach(session, bounds);
         }
     }
 
-    // Wie weit über oder unter der Reiterleiste ein Reiter losgelassen werden muss, damit sein Terminal ein eigenes
-    // Fenster bekommt: gut zwei Zeilen der Titelleiste, also klar im Terminal.
-    private const double DetachDistance = 100;
-
-    // Losgelassen wurde außerhalb des Fensters (anderer Bildschirm) oder weit über bzw. unter der Leiste. Daneben in
-    // der Titelleiste – Palette, Knöpfe – zählt nicht. Weiß das Fenster nicht, wo der Zeiger steht, bleibt der Reiter.
+    // Losgelassen wurde außerhalb des Fensters (anderer Bildschirm) oder weit über bzw. unter der Leiste (Core: TabMoves).
+    // Daneben in der Titelleiste – Palette, Knöpfe – zählt nicht. Weiß das Fenster nicht, wo der Zeiger steht, bleibt der Reiter.
     private bool IsFarFromStrip()
     {
         if (XamlRoot is not { } root || Interop.TerminalWindows.PointerIn(root) is not { } pointer)
@@ -192,9 +184,7 @@ public sealed partial class SessionTabsView : UserControl
         }
 
         var strip = TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, ActualWidth, ActualHeight));
-        var near = pointer.X >= 0 && pointer.X <= root.Size.Width
-            && pointer.Y >= strip.Top - DetachDistance && pointer.Y <= strip.Bottom + DetachDistance;
-        return !near;
+        return TabMoves.IsFarFromStrip(pointer.X, pointer.Y, root.Size.Width, strip.Top, strip.Bottom);
     }
 
     private void OnTabContextRequested(UIElement sender, ContextRequestedEventArgs args)
@@ -205,6 +195,7 @@ public sealed partial class SessionTabsView : UserControl
         }
 
         Shell.ActiveSession = session;
+        var target = new MenuTarget(Shell);
         var menu = new MenuFlyout();
         foreach (var id in (string[])["terminal.splitRight", "terminal.splitDown", "terminal.unsplit", "session.rename", "session.duplicate", "session.pin", "session.unpin", "session.detach", "session.reattach", "session.disconnect", "session.reconnect", "session.keep", "session.disconnectAll", "session.reconnectAll", "terminal.save", "terminal.log", "terminal.broadcast", "session.watchSilence", "session.unwatchSilence", "session.moveLeft", "session.moveRight", "session.close", "session.closeOthers"])
         {
@@ -219,7 +210,7 @@ public sealed partial class SessionTabsView : UserControl
             }
 
             var item = new MenuFlyoutItem { Text = command.Title, KeyboardAcceleratorTextOverride = command.Shortcut?.Display ?? string.Empty };
-            item.Click += (_, _) => command.Run();
+            item.Click += (_, _) => target.RunCommand(id);
             menu.Items.Add(item);
         }
 

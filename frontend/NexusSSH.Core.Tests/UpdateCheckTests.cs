@@ -65,6 +65,27 @@ public sealed class UpdateCheckTests
     public void A_tag_without_numbers_has_no_version(string tag)
         => Assert.Null(UpdateCheck.ParseVersion(tag));
 
+    // Die Adresse kommt aus einer Antwort aus dem Netz: geöffnet wird nur eine Seite der Releases dieses Repos bei GitHub, über https am
+    // gewöhnlichen Port, ohne Anmeldedaten darin.
+    [Theory]
+    [InlineData("https://github.com/Ariazonaa/NexusSSH/releases/tag/v0.21.0", true)]
+    [InlineData("http://github.com/Ariazonaa/NexusSSH/releases/tag/v0.21.0", false)]
+    [InlineData("https://github.com.evil.example/x", false)]
+    [InlineData("https://user@github.com/Ariazonaa/NexusSSH/releases/tag/v0.21.0", false)]
+    [InlineData("https://github.com:8443/Ariazonaa/NexusSSH/releases/tag/v0.21.0", false)]
+    [InlineData("https://github.com/someone-else/NexusSSH/releases/tag/v0.21.0", false)]
+    [InlineData("https://github.com/Ariazonaa/NexusSSH/archive/refs/heads/main.zip", false)]
+    [InlineData("https://github.com/Ariazonaa/NexusSSH/releases/../../../evil", false)]
+    [InlineData("file:///etc/passwd", false)]
+    [InlineData("github.com/Ariazonaa", false)]
+    [InlineData("", false)]
+    public void Only_a_release_page_of_this_repository_on_github_over_https_is_opened(string url, bool opened)
+        => Assert.Equal(opened ? url : null, UpdateCheck.ReleasePage(new UpdateInfo("0.21.0", "x", url), UpdateCheck.Repository)?.ToString());
+
+    [Fact]
+    public void The_update_repository_lives_in_core()
+        => Assert.Equal("Ariazonaa/NexusSSH", UpdateCheck.Repository);
+
     [Fact]
     public async Task The_github_service_asks_the_right_url_with_a_user_agent()
     {

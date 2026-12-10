@@ -368,3 +368,8 @@ body {
     color-scheme: dark;
     scrollbar-color: rgba(204, 204, 204, 0.35) transparent;
 }
+
+/* Die Marke eines fehlgeschlagenen Befehls (OSC 133) liegt über der ersten Zelle – Klicks und Markieren gehen durch. */
+.command-failed {
+    pointer-events: none;
+}

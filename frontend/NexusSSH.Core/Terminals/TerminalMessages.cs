@@ -164,10 +164,12 @@ public static class TerminalMessages
     /// <param name="pasteAlwaysAsk">Vor dem Einfügen mehrerer Zeilen immer fragen, auch wenn die Shell geschützt einfügt.</param>
     /// <param name="packTables">Tabellen zum Ergänzen aus Erweiterungspaketen; sie kommen hinter die eingebauten.</param>
     /// <param name="images">Bilder zeichnen, die der Server schickt (Sixel, iTerm2) – nur auf Wunsch des Benutzers.</param>
-    public static string Options(TerminalTheme theme, int fontSize, IReadOnlyList<TerminalShortcut> shortcuts, string? font = null, bool mouseCopyPaste = false, IReadOnlyList<HighlightRule>? highlights = null, IReadOnlyList<Snippet>? suggestions = null, string? linkHint = null, TerminalLook? look = null, bool pasteClean = true, bool pasteTabs = false, bool images = false, bool optionSuggestions = false, bool pathSuggestions = false, IReadOnlyList<string>? hosts = null, bool tabCompletes = false, bool pasteAlwaysAsk = false, IReadOnlyList<CommandTable>? packTables = null)
+    /// <param name="scrollback">Zeilen, die jedes Terminal zurückbehält; in den Grenzen von <see cref="Terminals.Scrollback"/>.</param>
+    public static string Options(TerminalTheme theme, int fontSize, IReadOnlyList<TerminalShortcut> shortcuts, string? font = null, bool mouseCopyPaste = false, IReadOnlyList<HighlightRule>? highlights = null, IReadOnlyList<Snippet>? suggestions = null, string? linkHint = null, TerminalLook? look = null, bool pasteClean = true, bool pasteTabs = false, bool images = false, bool optionSuggestions = false, bool pathSuggestions = false, IReadOnlyList<string>? hosts = null, bool tabCompletes = false, bool pasteAlwaysAsk = false, IReadOnlyList<CommandTable>? packTables = null, int scrollback = Terminals.Scrollback.Default)
         => ToJson(new HostMessage("options")
         {
             FontSize = fontSize,
+            Scrollback = Terminals.Scrollback.Lines(scrollback),
             FontFamily = TerminalThemes.Font(font),
             MouseCopyPaste = mouseCopyPaste,
             Highlights = highlights ?? [],
@@ -252,15 +254,24 @@ public static class TerminalMessages
 
     /// <summary>
     /// Fordert den Inhalt des Terminals samt Farben und Modi an, wie er sich in ein anderes Terminal schreiben
-    /// lässt; die Seite antwortet mit <c>snapshot</c>, sobald alles Frühere verarbeitet ist.
+    /// lässt; die Seite antwortet mit <c>snapshot</c> und derselben Nummer, sobald alles Frühere verarbeitet ist.
     /// </summary>
-    public static string Snapshot(string id) => ToJson(new HostMessage("snapshot") { Id = id });
+    public static string Snapshot(string id, int number) => ToJson(new HostMessage("snapshot") { Id = id, Number = number });
 
     /// <summary>Bittet um die Auswahl eines Terminals mit ihren Farben („Mit Formatierung kopieren“).</summary>
     public static string CopyRich(string id) => ToJson(new HostMessage("copy") { Id = id, Data = "rich" });
 
     /// <summary>Bittet um die Auswahl eines Terminals ohne Zeilenumbrüche („Als eine Zeile kopieren“).</summary>
     public static string CopyLine(string id) => ToJson(new HostMessage("copy") { Id = id, Data = "line" });
+
+    /// <summary>
+    /// Zum vorigen (<paramref name="previous"/>) oder nächsten Befehl, wie die Shell ihn markiert hat (OSC 133). Hat
+    /// das Terminal keine Marken, antwortet die Seite mit <c>noMarks</c>; sonst antwortet sie nicht.
+    /// </summary>
+    public static string JumpToCommand(string id, bool previous) => ToJson(new HostMessage("jump") { Id = id, Data = previous ? "previous" : "next" });
+
+    /// <summary>Bittet um die Ausgabe des letzten fertigen Befehls; die Seite antwortet mit <c>output</c> oder <c>noMarks</c>.</summary>
+    public static string CopyOutput(string id) => ToJson(new HostMessage("copyOutput") { Id = id });
 
     /// <summary>
     /// Liest eine Nachricht der Seite. Alles Unbekannte oder Unvollständige ergibt <c>null</c>: Der WebView ist
@@ -294,6 +305,7 @@ public static class TerminalMessages
             { Type: "move", Id: { Length: > 0 } id, Target: { Length: > 0 } target, Side: { } side }
                 when SideOf(side) is { } edge => new WebMessage.Moved(id, target, edge),
             { Type: "paste", Id: { Length: > 0 } id } => new WebMessage.PasteRequested(id),
+            { Type: "pasteSelection", Id: { Length: > 0 } id } => new WebMessage.SelectionRequested(id),
             { Type: "confirmPaste", Id: { Length: > 0 } id, Data: { Length: > 0 and <= MaxPasteLength } text } => new WebMessage.PasteNeedsConsent(id, text, raw.Bracketed == true),
             { Type: "bell", Id: { Length: > 0 } id } => new WebMessage.Bell(id),
             { Type: "notify", Id: { Length: > 0 } id } when Notice(raw.Title, raw.Body) is { } notice => new WebMessage.Notice(id, notice.Title, notice.Body),
@@ -301,9 +313,10 @@ public static class TerminalMessages
             { Type: "cwd", Id: { Length: > 0 } id, Data: { } path } when ServerPath(path) is { } directory => new WebMessage.DirectoryChanged(id, directory),
             { Type: "link", Id: { Length: > 0 } id, Data: { } address } when WebLink(address) is { } link => new WebMessage.LinkActivated(id, link),
             { Type: "path", Id: { Length: > 0 } id, Data: { } path } when ClickedPath(path) is { } target => new WebMessage.PathActivated(id, target),
+            { Type: "failed" } => new WebMessage.Failed(FailureKind(raw.Name)),
             { Type: "ack", Id: { Length: > 0 } id, Count: int count and > 0 } => new WebMessage.Acknowledged(id, count),
             { Type: "text", Id: { Length: > 0 } id, Data: { Length: <= MaxDumpLength } data } => new WebMessage.Text(id, Printable(data)),
-            { Type: "snapshot", Id: { Length: > 0 } id, Data: { Length: <= MaxSnapshotLength } content } => new WebMessage.Snapshot(id, content),
+            { Type: "snapshot", Id: { Length: > 0 } id, Data: { Length: <= MaxSnapshotLength } content, Number: int number } => new WebMessage.Snapshot(id, number, content),
             { Type: "copied", Id: { Length: > 0 } id, Key: "line", Data: { Length: <= RichCopy.MaxLength } line }
                 => new WebMessage.Copied(id, OneLine: true, RichCopy.Printable(line).ReplaceLineEndings(string.Empty), null, null, null),
             { Type: "copied", Id: { Length: > 0 } id, Key: "rich", Data: { Length: <= RichCopy.MaxLength } rich }
@@ -314,6 +327,9 @@ public static class TerminalMessages
                     RichCopy.Clean(raw.Runs?.Where(run => run is not null).Select(run => (run.T, run.F, run.B, run.S ?? 0))),
                     RichCopy.Color(raw.Fore),
                     RichCopy.Color(raw.Back)),
+            { Type: "output", Id: { Length: > 0 } id, Data: { Length: <= RichCopy.MaxLength } output }
+                => new WebMessage.CommandOutput(id, RichCopy.Printable(output), raw.Found == true),
+            { Type: "noMarks", Id: { Length: > 0 } id } => new WebMessage.NoCommandMarks(id),
             { Type: "found", Id: { Length: > 0 } id, Index: int index and >= -1, Count: int count and >= 0 }
                 => new WebMessage.Found(id, index, count),
             { Type: "hits", Data: { } query, Items: { } items } => new WebMessage.Hits(
@@ -328,6 +344,15 @@ public static class TerminalMessages
             _ => null,
         };
     }
+
+    // Wie ein Fehler in JavaScript heißen kann; alles andere ist Text der Seite und bleibt draußen.
+    private static string FailureKind(string? name) => name switch
+    {
+        "Error" or "TypeError" or "RangeError" or "ReferenceError" or "SyntaxError" or "URIError" or "EvalError" or "AggregateError"
+            or "AbortError" or "DataCloneError" or "InvalidCharacterError" or "InvalidStateError" or "NotFoundError"
+            or "NotSupportedError" or "QuotaExceededError" or "SecurityError" => name,
+        _ => WebMessage.Failed.Unknown,
+    };
 
     // Der Pfad zu einem Zweig: höchstens so tief wie ein Baum sein darf, jede Nummer ein Kind (höchstens MaxPanes − 1).
     private static List<int>? SharePath(List<int?> path)
@@ -482,6 +507,12 @@ public abstract record WebMessage
     public sealed record PasteRequested(string Id) : WebMessage;
 
     /// <summary>
+    /// Klick mit der mittleren Taste im Terminal dieser Sitzung (Linux): Er fügt ein, was zuletzt irgendwo markiert wurde. Die
+    /// Seite bekäme davon nichts zu lesen; die App holt es, wenn es diesen Klick wirklich gab.
+    /// </summary>
+    public sealed record SelectionRequested(string Id) : WebMessage;
+
+    /// <summary>
     /// Die Seite soll mehrere Zeilen einfügen – das geschieht erst, wenn der Benutzer zustimmt. Ohne eingeklammertes
     /// Einfügen führt die Shell jede Zeile sofort aus; mit (<paramref name="Bracketed"/>) fragt die App nur, weil der
     /// Benutzer es so eingestellt hat, und erst Enter führt aus.
@@ -515,6 +546,15 @@ public abstract record WebMessage
     /// <summary>Mit Strg angeklickt: ein Pfad aus der Ausgabe – absolut, mit <c>~/</c> oder relativ zum Verzeichnis der Shell. Der Dateibrowser zeigt ihn, wenn es ihn gibt.</summary>
     public sealed record PathActivated(string Id, string Path) : WebMessage;
 
+    /// <summary>
+    /// Die Seite konnte eine Nachricht nicht verarbeiten; sie ist verloren. <paramref name="Kind"/> ist einer der bekannten
+    /// Namen eines Fehlers oder <see cref="Unknown"/>, nie Text der Seite.
+    /// </summary>
+    public sealed record Failed(string Kind) : WebMessage
+    {
+        public const string Unknown = "unknown";
+    }
+
     /// <summary>Das Terminal hat so viele Bytes der Ausgabe verarbeitet (Flusskontrolle).</summary>
     public sealed record Acknowledged(string Id, int Count) : WebMessage;
 
@@ -523,15 +563,24 @@ public abstract record WebMessage
 
     /// <summary>
     /// Der Inhalt eines Terminals samt Farben und Modi, als Text mit Steuerzeichen – die Antwort auf
-    /// <c>snapshot</c>. Er ist wie Ausgabe des Servers zu behandeln und geht nur wieder in ein Terminal.
+    /// <c>snapshot</c>, mit deren Nummer. Er ist wie Ausgabe des Servers zu behandeln und geht nur wieder in ein Terminal.
     /// </summary>
-    public sealed record Snapshot(string Id, string Data) : WebMessage;
+    public sealed record Snapshot(string Id, int Number, string Data) : WebMessage;
 
     /// <summary>
     /// Die Auswahl eines Terminals, um die die App gebeten hat: als eine Zeile oder mit den Stücken gleicher Farbe.
     /// Schon geprüft – Text ohne Steuerzeichen, Farben nur als <c>#rrggbb</c>. Leerer Text heißt: nichts markiert.
     /// </summary>
     public sealed record Copied(string Id, bool OneLine, string Content, IReadOnlyList<CopyRun>? Runs, string? Foreground, string? Background) : WebMessage;
+
+    /// <summary>
+    /// Die Ausgabe des letzten fertigen Befehls, um die die App gebeten hat – schon ohne Steuerzeichen.
+    /// <see cref="Finished"/>: Es gab einen fertigen Befehl (sonst ist der Text leer, weil noch keiner fertig ist).
+    /// </summary>
+    public sealed record CommandOutput(string Id, string Content, bool Finished) : WebMessage;
+
+    /// <summary>Das Terminal kennt keine Befehle: Die Shell schickt keine Marken (OSC 133).</summary>
+    public sealed record NoCommandMarks(string Id) : WebMessage;
 
     /// <summary>Stand der Suche im Terminal: Nummer der gezeigten Fundstelle (ab 0, −1 = unbekannt) und ihre Zahl.</summary>
     public sealed record Found(string Id, int Index, int Count) : WebMessage;
@@ -588,6 +637,8 @@ internal sealed record HostMessage(string Type)
 
     public TerminalLook? Look { get; init; }
 
+    public int? Scrollback { get; init; }
+
     public bool? PasteClean { get; init; }
 
     public bool? PasteTabs { get; init; }
@@ -605,6 +656,8 @@ internal sealed record HostMessage(string Type)
     public bool? Incremental { get; init; }
 
     public int? Row { get; init; }
+
+    public int? Number { get; init; }
 }
 
 /// <summary>Ein Knoten der Teilung für die Seite: ein Blatt (<see cref="Id"/>) oder ein Zweig (<see cref="Dir"/>, <see cref="Shares"/>, <see cref="Items"/>).</summary>
@@ -673,7 +726,10 @@ internal sealed record RawWebMessage(
     string? Side = null,
     string? Title = null,
     string? Body = null,
-    bool? Bracketed = null);
+    bool? Bracketed = null,
+    bool? Found = null,
+    string? Name = null,
+    int? Number = null);
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

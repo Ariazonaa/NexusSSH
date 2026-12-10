@@ -12,24 +12,65 @@ public static class HostKeyWording
 
     public static string Title(ConnectionPrompt.HostKey prompt) => IsCertificate(prompt)
         ? prompt.Changed ? L.Get("TlsChangedTitle") : L.Get("TlsUnknownTitle")
+        : IsUnreadable(prompt) ? L.Get("HostKeyUnreadableTitle")
         : prompt.Changed ? L.Get("HostKeyChangedTitle") : L.Get("HostKeyUnknownTitle");
 
     public static string Intro(ConnectionPrompt.HostKey prompt) => IsCertificate(prompt)
         ? prompt.Changed ? L.Get("TlsChangedIntro") : L.Get("TlsUnknownIntro")
+        : IsUnreadable(prompt) ? L.Get("HostKeyUnreadableIntro")
         : prompt.Changed ? L.Get("HostKeyChangedIntro") : L.Get("HostKeyUnknownIntro");
 
-    /// <summary>Die Warnung über einem geänderten Schlüssel oder Zertifikat.</summary>
+    /// <summary>
+    /// Ob eine <c>known_hosts</c> sich nicht lesen ließ: Dann ist nichts geprüft. Der Kern fragt wie bei einem geänderten
+    /// Schlüssel (darin könnte ein anderer oder ein Widerruf stehen), aber die Warnung sagt, welche Datei und warum – sonst
+    /// käme sie bei jeder Verbindung ohne Grund, und man lernte, sie wegzuklicken.
+    /// </summary>
+    public static bool IsUnreadable(ConnectionPrompt.HostKey prompt)
+        => prompt is { Changed: true, KnownHostsUnreadable: not null } && !IsCertificate(prompt);
+
+    /// <summary>Die Warnung über einem geänderten Schlüssel oder Zertifikat – oder über einer Datei, die sich nicht lesen ließ.</summary>
     public static string Warning(ConnectionPrompt.HostKey prompt)
-        => IsCertificate(prompt) ? L.Get("TlsChangedWarning") : L.Get("HostKeyChangedWarning");
+        => IsCertificate(prompt) ? L.Get("TlsChangedWarning")
+            : IsUnreadable(prompt) ? L.Get("HostKeyUnreadableWarning", Format.Visible(prompt.KnownHostsFile ?? string.Empty), Format.Visible(prompt.KnownHostsUnreadable!))
+            : L.Get("HostKeyChangedWarning");
 
     /// <summary>Was unter dem Fingerabdruck steht: was eine Zustimmung bewirkt bzw. wo der alte Eintrag steht.</summary>
     public static string Hint(ConnectionPrompt.HostKey prompt) => prompt.Changed
-        ? IsCertificate(prompt) ? string.Empty : ChangedHint(prompt)
+        ? IsCertificate(prompt) || IsUnreadable(prompt) ? string.Empty : ChangedHint(prompt)
         : IsCertificate(prompt) ? L.Get("TlsUnknownHint") : L.Get("HostKeyUnknownHint");
 
-    public static string Accept(ConnectionPrompt.HostKey prompt) => prompt.Changed
+    // Ohne lesbare Datei gibt es keinen alten Schlüssel, den ein neuer ersetzte.
+    public static string Accept(ConnectionPrompt.HostKey prompt) => prompt.Changed && !IsUnreadable(prompt)
         ? IsCertificate(prompt) ? L.Get("TlsReplace") : L.Get("HostKeyReplace")
         : L.Get("HostKeyTrust");
+
+    /// <summary>
+    /// Das Häkchen, ohne das sich nicht zustimmen lässt. Ließ sich eine Datei nicht lesen, ist nichts „anders“, sondern nichts geprüft:
+    /// Vergleichen lässt sich der Fingerabdruck dann nur auf anderem Weg.
+    /// </summary>
+    public static string Understood(ConnectionPrompt.HostKey prompt)
+        => IsUnreadable(prompt) ? L.Get("HostKeyUnreadableUnderstood") : L.Get("HostKeyUnderstood");
+
+    /// <summary>
+    /// Ob hier mehr auf dem Spiel steht als ein neuer Server: Der Benutzer kennt ihn schon, nur nicht so. Zustimmen soll dann
+    /// nicht mit einem Klick gehen.
+    /// </summary>
+    public static bool IsAlarming(ConnectionPrompt.HostKey prompt) => prompt.Changed || prompt.OtherTypes.Count > 0;
+
+    /// <summary>Was dann über allem steht; sonst leer.</summary>
+    public static string Alarm(ConnectionPrompt.HostKey prompt)
+        => prompt.Changed ? Warning(prompt)
+            : IsAlarming(prompt) ? L.Get("HostKeyOtherType", PromptText.Line(string.Join(", ", prompt.OtherTypes)), PromptText.Line(prompt.Algorithm))
+            : string.Empty;
+
+    /// <summary>Der Server mit seinem Port, wo es nicht der übliche ist – bei einem Zertifikat (FTPS) immer.</summary>
+    public static string Server(ConnectionPrompt.HostKey prompt)
+    {
+        var host = PromptText.Line(prompt.Host, 320);
+        return prompt.Port == 22 && !IsCertificate(prompt) ? host
+            : host.Contains(':', StringComparison.Ordinal) ? $"[{host}]:{prompt.Port}"
+            : $"{host}:{prompt.Port}";
+    }
 
     /// <summary>Die Zeile „Verfahren“: bei einem Zertifikat ein Wort dafür statt der Kennung des Kerns.</summary>
     public static string Kind(ConnectionPrompt.HostKey prompt) => IsCertificate(prompt) ? L.Get("TlsKind") : prompt.Algorithm;

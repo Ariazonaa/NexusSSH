@@ -5,7 +5,8 @@
 //!
 //! Das ist ein Ausweg, kein Ersatz: Jede Anfrage kostet einen Befehl, Übertragen ist entsprechend langsam, und
 //! einiges ist ungenau – die Änderungszeit kommt aus `ls -l` (auf die Minute, bei älteren Dateien auf den Tag,
-//! in der Zeitzone des Servers gelesen als UTC), und Namen mit Zeilenumbruch erscheinen nicht richtig.
+//! in der Zeitzone des Servers gelesen als UTC – außer ein Transfer soll Zeiten erhalten), und Namen mit Zeilenumbruch
+//! erscheinen nicht richtig.
 //!
 //! Wie überall baut die Befehle allein der Kern: Jeder Pfad steht als ein in einfache Anführungszeichen gesetztes
 //! Argument darin ([`exec::quote`]); ein Pfad mit Steuerzeichen wird gar nicht erst ausgeführt.
@@ -15,10 +16,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version};
+use russh_sftp::protocol::{
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version,
+};
 
 use crate::exec;
 use crate::session::Link;
+use crate::times::Times;
 
 /// So lange darf der Versuch dauern, ob der Server überhaupt Befehle wie `ls` ausführt.
 const PROBE_LIMIT: Duration = Duration::from_secs(8);
@@ -39,15 +43,42 @@ pub(crate) async fn open(link: Arc<Link>) -> Option<(Arc<SftpSession>, String)> 
         return None;
     }
 
-    let (client, server) = tokio::io::duplex(PIPE);
-    tokio::spawn(russh_sftp::server::run(server, ShellFiles::new(link)));
-    let (client, meter) = crate::metered::counted(client);
-    // Die Liste eines Verzeichnisses fragt hier nicht je Link nach dessen Ziel ([`crate::sftp::list`]).
-    meter.mark_by_commands();
-    let sftp = Arc::new(SftpSession::new(client).await.ok()?);
-    crate::metered::attach(&sftp, &meter);
+    let times = Arc::new(Times::default());
+    // `ls -l` nennt die Zeit nur auf die Minute, bei älteren Dateien auf den Tag.
+    times.mark_rough();
+    times.mark_askable(true);
+    let sftp = serve(link, times, false).await?;
     let home = sftp.canonicalize(".").await.unwrap_or_else(|_| "/".to_owned());
     Some((sftp, home))
+}
+
+async fn serve(link: Arc<Link>, times: Arc<Times>, utc: bool) -> Option<Arc<SftpSession>> {
+    let (client, server) = tokio::io::duplex(PIPE);
+    let (client, meter) = crate::metered::counted_with(client, Arc::clone(&times));
+    // Die Liste eines Verzeichnisses fragt hier nicht je Link nach dessen Ziel ([`crate::sftp::list`]).
+    meter.mark_by_commands();
+    meter.set_link(&link);
+    tokio::spawn(russh_sftp::server::run(server, ShellFiles::new(link, times, utc)));
+    let sftp = Arc::new(SftpSession::new(client).await.ok()?);
+    crate::metered::attach(&sftp, &meter);
+    Some(sftp)
+}
+
+/// Dieselben Dateien, aber mit den Zeiten in UTC statt in der Zeitzone des Servers – für genau den einen, der so fragt:
+/// Gesetzt werden Zeiten in UTC, und um Stunden verschoben sähe jede Datei älter oder jünger aus. Wer Zeiten erhält oder
+/// mit erhaltenen vergleicht, liest so; alle anderen Listen bleiben, wie sie sind. Über SFTP und FTP ist es dieselbe
+/// Sitzung.
+pub(crate) async fn in_utc(sftp: &Arc<SftpSession>) -> Result<Arc<SftpSession>, crate::sftp::Failure> {
+    let Some(meter) = crate::metered::of(sftp).filter(|meter| meter.by_commands()) else {
+        return Ok(Arc::clone(sftp));
+    };
+    let gone = || crate::sftp::Failure {
+        code: "connection",
+        message: "the connection was closed".to_owned(),
+    };
+    // Nie ersatzweise mit der anderen Uhr: Daran entschiede sich, was nicht übertragen wird.
+    let link = meter.link().ok_or_else(gone)?;
+    serve(link, Arc::clone(meter.times()), true).await.ok_or_else(gone)
 }
 
 /// So viele Einträge eines Verzeichnisses gehen in eine Antwort.
@@ -62,7 +93,10 @@ enum Open {
 
 struct ShellFiles {
     link: Arc<Link>,
-    handles: HashMap<String, Open>,
+    times: Arc<Times>,
+    /// Listen in UTC ([`in_utc`]).
+    utc: bool,
+    handles: HashMap<SftpHandle, Open>,
     next_handle: u64,
 }
 
@@ -98,17 +132,19 @@ fn reason(stderr: &str) -> StatusCode {
 }
 
 impl ShellFiles {
-    fn new(link: Arc<Link>) -> Self {
+    fn new(link: Arc<Link>, times: Arc<Times>, utc: bool) -> Self {
         Self {
             link,
+            times,
+            utc,
             handles: HashMap::new(),
             next_handle: 0,
         }
     }
 
-    fn remember(&mut self, open: Open) -> String {
+    fn remember(&mut self, open: Open) -> SftpHandle {
         self.next_handle += 1;
-        let handle = self.next_handle.to_string();
+        let handle = SftpHandle::from(self.next_handle.to_string());
         self.handles.insert(handle.clone(), open);
         handle
     }
@@ -126,9 +162,14 @@ impl ShellFiles {
         }
     }
 
+    /// `ls` in der Zeitzone des Servers – oder in UTC ([`in_utc`]).
+    fn ls(&self) -> &'static str {
+        if self.utc { "LC_ALL=C TZ=UTC0 ls" } else { "LC_ALL=C ls" }
+    }
+
     async fn attributes(&self, path: &str, follow: bool) -> Result<FileAttributes, StatusCode> {
         let flags = if follow { "-ldnL" } else { "-ldn" };
-        let listing = self.run(&format!("LC_ALL=C ls {flags} {}", arg(path)?)).await?;
+        let listing = self.run(&format!("{} {flags} {}", self.ls(), arg(path)?)).await?;
         listing
             .lines()
             .find_map(|line| parse_line(line, now()))
@@ -136,7 +177,7 @@ impl ShellFiles {
             .ok_or(StatusCode::Failure)
     }
 
-    fn path_of(&self, handle: &str) -> Result<String, StatusCode> {
+    fn path_of(&self, handle: &SftpHandle) -> Result<String, StatusCode> {
         match self.handles.get(handle) {
             Some(Open::File { path, .. }) => Ok(path.clone()),
             _ => Err(StatusCode::Failure),
@@ -271,13 +312,29 @@ fn parse_date(month: &str, day: &str, clock: &str, now: u64) -> Option<u32> {
 }
 
 /// Tage seit dem 1.1.1970 (Algorithmus von Howard Hinnant, für Jahre ab 1970).
-fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+pub(crate) fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year / 400;
     let year_of_era = year - era * 400;
     let day_of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
+}
+
+/// Eine Zeit in Sekunden seit 1970 als Datum in UTC: Jahr, Monat, Tag, Stunde, Minute, Sekunde (Howard Hinnant,
+/// `civil_from_days`). Für `touch -t` hier und `MFMT` über FTP.
+pub(crate) fn utc_parts(seconds: u64) -> (u64, u64, u64, u64, u64, u64) {
+    let days = seconds / 86_400 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days - era * 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    let rest = seconds % 86_400;
+    (year, month, day, rest / 3_600, rest % 3_600 / 60, rest % 60)
 }
 
 fn year_of(seconds: u64) -> u64 {
@@ -332,7 +389,7 @@ impl russh_sftp::server::Handler for ShellFiles {
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
         // Mit Schrägstrich am Ende: Ein Verweis auf ein Verzeichnis wird so geöffnet, nicht selbst gezeigt.
         let directory = format!("{}/", path.trim_end_matches('/'));
-        let listing = self.run(&format!("LC_ALL=C ls -lan {}", arg(&directory)?)).await?;
+        let listing = self.run(&format!("{} -lan {}", self.ls(), arg(&directory)?)).await?;
         let now = now();
         let files = listing
             .lines()
@@ -349,7 +406,7 @@ impl russh_sftp::server::Handler for ShellFiles {
         })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         match self.handles.get_mut(&handle) {
             // In Stücken, wie ein echter Server: Ein ganzes Verzeichnis in einem einzigen Paket sprengt bei sehr
             // vielen Einträgen die Größe, die die Gegenseite für ein Paket annimmt.
@@ -379,6 +436,7 @@ impl russh_sftp::server::Handler for ShellFiles {
         let next = if flags.contains(OpenFlags::WRITE) {
             if flags.contains(OpenFlags::TRUNCATE) {
                 self.run(&format!(": > {file}")).await?;
+                self.times.wrote(&filename);
                 Some(0)
             } else if flags.contains(OpenFlags::CREATE) {
                 // Anlegen, wenn es sie nicht gibt; was darin steht, bleibt.
@@ -405,7 +463,7 @@ impl russh_sftp::server::Handler for ShellFiles {
         })
     }
 
-    async fn read(&mut self, id: u32, handle: String, offset: u64, length: u32) -> Result<Data, Self::Error> {
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, length: u32) -> Result<Data, Self::Error> {
         let file = arg(&self.path_of(&handle)?)?;
 
         // `tail -c +N` beginnt beim N-ten Byte (ab 1 gezählt), `head -c` hört nach der verlangten Menge auf. Das
@@ -430,7 +488,7 @@ impl russh_sftp::server::Handler for ShellFiles {
         })
     }
 
-    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
         let path = self.path_of(&handle)?;
         let file = arg(&path)?;
         let known = match self.handles.get(&handle) {
@@ -460,6 +518,7 @@ impl russh_sftp::server::Handler for ShellFiles {
             return Err(reason(&output.stderr));
         }
 
+        self.times.wrote(&path);
         // Wie lang die Datei jetzt ist: am Ende angehängt, oder mitten hinein geschrieben.
         let end = offset + data.len() as u64;
         if let Some(Open::File { next, .. }) = self.handles.get_mut(&handle) {
@@ -469,7 +528,7 @@ impl russh_sftp::server::Handler for ShellFiles {
         Ok(ok(id))
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         self.handles.remove(&handle);
         Ok(ok(id))
     }
@@ -488,12 +547,37 @@ impl russh_sftp::server::Handler for ShellFiles {
         })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    /// Anders als `stat` nennt das die Zeit auf die Sekunde oder keine ([`crate::times::exact`]): mit `stat` (GNU und
+    /// BusyBox, dann BSD) oder `date -r` (ein BusyBox ohne `stat`), was der Server eben hat.
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         let path = self.path_of(&handle)?;
-        Ok(Attrs {
-            id,
-            attrs: self.attributes(&path, true).await?,
-        })
+        let file = arg(&path)?;
+        let command = format!(
+            "{ls} -ldnL {file} && {{ stat -Lc %Y {file} || stat -Lf %m {file} || date -r {file} +%s || :; }} 2>/dev/null",
+            ls = self.ls()
+        );
+        let output = self
+            .link
+            .exec(&exec::posix(&command))
+            .await
+            .map_err(|_| StatusCode::ConnectionLost)?;
+        let answer = match output.status {
+            Some(0) => output.stdout,
+            Some(_) => return Err(reason(&output.stderr)),
+            // Ohne Rückgabewert ist der Befehl nicht zu Ende gekommen: Was er ausgab, ist nicht die Antwort.
+            None => return Err(StatusCode::ConnectionLost),
+        };
+        let mut attrs = answer
+            .lines()
+            .find_map(|line| parse_line(line, now()))
+            .map(|(_, attributes)| attributes)
+            .ok_or(StatusCode::Failure)?;
+        attrs.mtime = answer
+            .lines()
+            .last()
+            .filter(|line| line.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|line| line.parse().ok());
+        Ok(Attrs { id, attrs })
     }
 
     async fn setstat(&mut self, id: u32, path: String, attributes: FileAttributes) -> Result<Status, Self::Error> {
@@ -506,16 +590,32 @@ impl russh_sftp::server::Handler for ShellFiles {
             self.run(&format!("chmod {:o} {file}", mode & 0o7777)).await?;
         }
 
-        // Kürzen auf null kann die Shell; eine andere Länge und die Zeiten lassen sich nicht überall gleich
-        // setzen – das bleibt aus, statt je nach Server Verschiedenes zu tun.
+        // Kürzen auf null kann die Shell; eine andere Länge lässt sich nicht überall gleich setzen – das bleibt aus,
+        // statt je nach Server Verschiedenes zu tun.
         if attributes.size == Some(0) {
             self.run(&format!(": > {file}")).await?;
+        }
+
+        // Die Änderungszeit (Transfers, die sie erhalten): `touch -t` steht in POSIX und kennen GNU, BusyBox und BSD;
+        // die Zeit in UTC, damit die Zeitzone des Servers nichts verschiebt. Die Zahl baut der Kern, nie der Server.
+        if let Some(mtime) = attributes.mtime {
+            let (year, month, day, hour, minute, second) = utc_parts(u64::from(mtime));
+            self.run(&format!(
+                "TZ=UTC0 touch -m -t {year:04}{month:02}{day:02}{hour:02}{minute:02}.{second:02} {file}"
+            ))
+            .await?;
+            self.times.set_or_gone(&path);
         }
 
         Ok(ok(id))
     }
 
-    async fn fsetstat(&mut self, id: u32, handle: String, attributes: FileAttributes) -> Result<Status, Self::Error> {
+    async fn fsetstat(
+        &mut self,
+        id: u32,
+        handle: SftpHandle,
+        attributes: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         let path = self.path_of(&handle)?;
         self.setstat(id, path, attributes).await
     }
@@ -532,6 +632,7 @@ impl russh_sftp::server::Handler for ShellFiles {
 
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, Self::Error> {
         self.run(&format!("rm {}", arg(&filename)?)).await?;
+        self.times.set_or_gone(&filename);
         Ok(ok(id))
     }
 
@@ -540,6 +641,7 @@ impl russh_sftp::server::Handler for ShellFiles {
         let (from, to) = (arg(&old_path)?, arg(&new_path)?);
         self.run(&format!("[ ! -e {to} ] && [ ! -L {to} ] && mv {from} {to}"))
             .await?;
+        self.times.renamed(&old_path, &new_path);
         Ok(ok(id))
     }
 
@@ -674,6 +776,23 @@ mod tests {
         assert_eq!(year_of(NOW), 2026);
         assert_eq!(year_of(0), 1970);
         assert_eq!(days_from_civil(1970, 1, 1), 0);
+    }
+
+    /// Das Datum zu einer Zeit, wie `touch -t` und `MFMT` es brauchen – auch über Schalttage und Jahreswechsel, und
+    /// immer das Gegenstück zu [`days_from_civil`].
+    #[test]
+    fn a_time_becomes_its_date_in_utc() {
+        assert_eq!(utc_parts(0), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(utc_parts(1_700_000_000), (2023, 11, 14, 22, 13, 20));
+        assert_eq!(utc_parts(951_782_400), (2000, 2, 29, 0, 0, 0));
+        assert_eq!(utc_parts(1_735_689_599), (2024, 12, 31, 23, 59, 59));
+        for seconds in (0..4_102_444_800u64).step_by(9_876_543) {
+            let (year, month, day, hour, minute, second) = utc_parts(seconds);
+            assert_eq!(
+                days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second,
+                seconds
+            );
+        }
     }
 
     #[test]

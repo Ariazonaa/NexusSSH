@@ -36,7 +36,7 @@ public sealed partial class IdentitiesView : UserControl
     private async Task DeleteIdentityAsync(Identity identity)
     {
         var used = Shell.ProfilesUsing(identity);
-        if (used == 0 || await App.Dialogs.ConfirmAsync(L.Get("IdentityDeleteTitle", identity.Name), L.Get("IdentityDeleteText", used), L.Get("Delete")))
+        if (used == 0 || await App.Dialogs.ConfirmDirectAsync(L.Get("IdentityDeleteTitle", identity.Name), L.Get("IdentityDeleteText", used), L.Get("Delete")))
         {
             Shell.DeleteIdentity(identity);
         }

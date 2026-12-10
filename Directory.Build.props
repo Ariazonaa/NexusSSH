@@ -7,7 +7,10 @@
   -->
   <PropertyGroup>
     <NexusArtifactsRoot Condition="'$(NexusArtifactsRoot)' == '' and '$(LOCALAPPDATA)' != ''">$(LOCALAPPDATA)\NexusSSH.build</NexusArtifactsRoot>
-    <ArtifactsPath Condition="'$(NexusArtifactsRoot)' != ''">$(NexusArtifactsRoot)\artifacts</ArtifactsPath>
+    <!-- Ohne LOCALAPPDATA (Linux): XDG_CACHE_HOME, sonst ~/.cache -->
+    <NexusArtifactsRoot Condition="'$(NexusArtifactsRoot)' == '' and '$(XDG_CACHE_HOME)' != ''">$(XDG_CACHE_HOME)/NexusSSH.build</NexusArtifactsRoot>
+    <NexusArtifactsRoot Condition="'$(NexusArtifactsRoot)' == '' and '$(HOME)' != ''">$(HOME)/.cache/NexusSSH.build</NexusArtifactsRoot>
+    <ArtifactsPath Condition="'$(NexusArtifactsRoot)' != ''">$(NexusArtifactsRoot)/artifacts</ArtifactsPath>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -17,7 +20,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
     <Product>NexusSSH</Product>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
 
     <!-- Gemeinsame Windows-Zielplattform für alle Projekte, die WinRT-APIs nutzen -->
     <NexusWindowsTargetFramework>net10.0-windows10.0.26100.0</NexusWindowsTargetFramework>

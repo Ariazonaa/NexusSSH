@@ -27,7 +27,7 @@ public class RichCopyTests
     public void The_clipboard_form_of_html_names_its_parts_in_bytes()
     {
         var fragment = "<div>漢字 ä€😀</div>";
-        var bytes = RichCopy.ClipboardHtml(fragment);
+        var bytes = RichCopy.ClipboardHtml(fragment, SystemKind.Windows);
         var text = System.Text.Encoding.UTF8.GetString(bytes);
 
         int Number(string name) => int.Parse(text.Substring(text.IndexOf(name + ":", StringComparison.Ordinal) + name.Length + 1, 10), System.Globalization.CultureInfo.InvariantCulture);

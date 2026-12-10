@@ -1,0 +1,75 @@
+<!--
+    Bekannte Server – eine Seite der Startseite: die Host-Schlüssel, die sich die App gemerkt hat, ansehen und einzeln vergessen; dazu
+    eine Zertifizierungsstelle für Host-Zertifikate eintragen (nur hier, nur von Hand). Name, Art und Fingerabdruck kommen aus der Datei
+    und stehen nur gesäubert da.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.KnownHostsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:models="using:NexusSSH.Core.Models"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <DockPanel>
+        <Grid
+            MaxWidth="760"
+            Margin="0,0,0,8"
+            ColumnDefinitions="*,Auto"
+            ColumnSpacing="12"
+            DockPanel.Dock="Top">
+            <TextBlock
+                AutomationProperties.HeadingLevel="1"
+                Text="{loc:Loc Key=SettingsKnownHosts}"
+                Theme="{StaticResource PageTitleStyle}" />
+            <Button
+                x:Name="AddAuthorityButton"
+                Grid.Column="1"
+                Content="{loc:Loc Key=AuthorityAdd}" />
+        </Grid>
+        <TextBlock
+            Margin="0,0,0,12"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=KnownHostsHint}"
+            Theme="{StaticResource PageHintStyle}" />
+        <TextBlock
+            x:Name="NoKnownHostsText"
+            DockPanel.Dock="Top"
+            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+            Text="{loc:Loc Key=NoKnownHosts}" />
+        <ScrollViewer>
+            <ItemsControl
+                x:Name="KnownHostsList"
+                MaxWidth="760"
+                HorizontalAlignment="Left"
+                AutomationProperties.Name="{loc:Loc Key=SettingsKnownHosts}"
+                ItemsSource="{Binding KnownHosts}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:KnownHost">
+                        <Border MinWidth="520" Theme="{StaticResource RowStyle}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel VerticalAlignment="Center" Spacing="1">
+                                    <TextBlock Text="{Binding Converter={x:Static views:ManageLooks.KnownHostTitle}}" TextTrimming="CharacterEllipsis" />
+                                    <SelectableTextBlock
+                                        FontFamily="{StaticResource MonoFont}"
+                                        FontSize="11"
+                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                        Text="{Binding Converter={x:Static views:ManageLooks.KnownHostKey}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="ForgetHost"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.ForgetHostName}}"
+                                    Content="{loc:Loc Key=ForgetHost}"
+                                    Tag="{Binding}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

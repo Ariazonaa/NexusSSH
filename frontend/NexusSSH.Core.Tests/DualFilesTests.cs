@@ -249,20 +249,20 @@ public sealed class DualFilesTests : IDisposable
         var files = (MockRemoteFileSystem)session.Files.FileSystem!;
 
         // Ohne Auswahl geschieht nichts; Laufwerke lassen sich nicht hochladen.
-        Assert.False(shell.UploadFromLocal([]));
-        Assert.False(shell.UploadFromLocal([new LocalEntry("C:\\", "C:\\", true, 0, null, IsDrive: true)]));
+        Assert.False(shell.UploadFromLocal(session.Files.Place, []));
+        Assert.False(shell.UploadFromLocal(session.Files.Place, [new LocalEntry("C:\\", "C:\\", true, 0, null, IsDrive: true)]));
 
-        Assert.True(shell.UploadFromLocal(shell.Local.Entries.Where(entry => entry.Name is "notes.txt" or "alpha")));
+        Assert.True(shell.UploadFromLocal(session.Files.Place, shell.Local.Entries.Where(entry => entry.Name is "notes.txt" or "alpha")));
         Assert.Equal(
             [(Path.Combine(_root, "alpha"), session.Files.CurrentPath), (Path.Combine(_root, "notes.txt"), session.Files.CurrentPath)],
             files.Uploads.Select(upload => (upload.LocalPath, upload.RemoteDirectory)));
 
         var wanted = session.Files.Entries.Where(entry => !entry.IsDirectory).Take(1).ToList();
-        Assert.True(shell.DownloadToLocal(wanted));
+        Assert.True(shell.DownloadToLocal(session.Files.Place, shell.Local.CurrentPath, wanted));
         Assert.Equal((session.Files.PathOf(wanted[0]), _root), files.Downloads[^1]);
 
         // In die Liste der Laufwerke lässt sich nichts laden.
         shell.Local.NavigateTo(LocalBrowserViewModel.Computer);
-        Assert.False(shell.DownloadToLocal(wanted));
+        Assert.False(shell.DownloadToLocal(session.Files.Place, shell.Local.CurrentPath, wanted));
     }
 }

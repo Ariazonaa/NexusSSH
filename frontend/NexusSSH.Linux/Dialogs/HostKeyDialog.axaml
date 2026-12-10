@@ -1,0 +1,116 @@
+<!--
+    Rückfrage zum Host-Schlüssel oder zum Zertifikat (FTPS). „Abbrechen“ ist die Vorgabe und hat den Fokus: Die Eingabetaste soll
+    nie ungelesen zustimmen. Kennt die App den Server unter einem anderen Schlüssel, braucht es dazu noch ein Häkchen.
+-->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.HostKeyDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <Grid Width="520" Margin="24" RowDefinitions="*,Auto,Auto">
+        <ScrollViewer x:Name="Scroller">
+            <StackPanel Spacing="14">
+                <TextBlock
+                    x:Name="Heading"
+                    AutomationProperties.HeadingLevel="1"
+                    FontSize="18"
+                    FontWeight="SemiBold"
+                    TextWrapping="Wrap" />
+                <Border
+                    x:Name="AlarmBox"
+                    Padding="14,10"
+                    Background="{DynamicResource TransferFailedBackgroundBrush}"
+                    CornerRadius="{DynamicResource CardCornerRadius}"
+                    IsVisible="False">
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            FontWeight="Bold"
+                            Foreground="{DynamicResource TransferFailedTextBrush}"
+                            Text="{loc:Loc Key=HostKeyChangedWarningTitle}" />
+                        <TextBlock
+                            x:Name="AlarmText"
+                            Foreground="{DynamicResource TransferFailedTextBrush}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="Intro" TextWrapping="Wrap" />
+                <Grid
+                    x:Name="Facts"
+                    ColumnDefinitions="Auto,*"
+                    ColumnSpacing="14"
+                    RowDefinitions="Auto,Auto,Auto,Auto"
+                    RowSpacing="6">
+                    <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{loc:Loc Key=HostKeyServer}" />
+                    <SelectableTextBlock
+                        x:Name="ServerText"
+                        Grid.Column="1"
+                        AutomationProperties.Name="{loc:Loc Key=HostKeyServer}"
+                        FontWeight="SemiBold"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        Grid.Row="1"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{loc:Loc Key=HostKeyType}" />
+                    <SelectableTextBlock
+                        x:Name="KindText"
+                        Grid.Row="1"
+                        Grid.Column="1"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        Grid.Row="2"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{loc:Loc Key=HostKeyFingerprint}" />
+                    <SelectableTextBlock
+                        x:Name="FingerprintText"
+                        Grid.Row="2"
+                        Grid.Column="1"
+                        FontFamily="{StaticResource MonoFont}"
+                        TextWrapping="Wrap" />
+                    <!--  Nur bei geändertem Schlüssel: der bisherige Fingerabdruck, zum Vergleich darunter  -->
+                    <TextBlock
+                        x:Name="PreviousLabel"
+                        Grid.Row="3"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        IsVisible="False"
+                        Text="{loc:Loc Key=HostKeyPrevious}" />
+                    <SelectableTextBlock
+                        x:Name="PreviousText"
+                        Grid.Row="3"
+                        Grid.Column="1"
+                        FontFamily="{StaticResource MonoFont}"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        IsVisible="False"
+                        TextWrapping="Wrap" />
+                </Grid>
+                <TextBlock
+                    x:Name="Hint"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </ScrollViewer>
+        <CheckBox
+            x:Name="UnderstoodBox"
+            Grid.Row="1"
+            Margin="0,14,0,0"
+            IsVisible="False">
+            <TextBlock x:Name="UnderstoodText" TextWrapping="Wrap" />
+        </CheckBox>
+        <StackPanel
+            Grid.Row="2"
+            Margin="0,14,0,0"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button x:Name="AcceptButton" />
+            <Button
+                x:Name="CancelButton"
+                Content="{loc:Loc Key=Cancel}"
+                IsCancel="True"
+                IsDefault="True" />
+        </StackPanel>
+    </Grid>
+</dialogs:AppDialog>

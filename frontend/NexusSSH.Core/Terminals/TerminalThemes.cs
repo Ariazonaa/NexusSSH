@@ -26,17 +26,28 @@ public static class TerminalThemes
     public const int MinFontSize = 8;
     public const int MaxFontSize = 32;
 
+    /// <summary>Die Schriften zur Auswahl auf einem System; die erste ist dort der Standard.</summary>
+    public static IReadOnlyList<string> FontsOf(SystemKind system) => system == SystemKind.Windows ? WindowsFonts : LinuxFonts;
+
+    private static readonly IReadOnlyList<string> WindowsFonts = BindableList.Of<string>(["Cascadia Mono", "Cascadia Code", "Consolas", "Lucida Console", "Courier New"]);
+
+    private static readonly IReadOnlyList<string> LinuxFonts = BindableList.Of<string>(["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Ubuntu Mono", "JetBrains Mono", "Fira Code"]);
+
     /// <summary>Schriften zur Auswahl; die erste ist der Standard. Jede eigene, auf dem Rechner installierte geht auch.</summary>
-    public static IReadOnlyList<string> Fonts { get; } = BindableList.Of<string>(["Cascadia Mono", "Cascadia Code", "Consolas", "Lucida Console", "Courier New"]);
+    public static IReadOnlyList<string> Fonts { get; } = FontsOf(HostSystem.Current);
 
     /// <summary>
     /// Der Name einer Schrift, wie er an die Terminal-Seite gehen darf: nur Buchstaben, Ziffern, Leerzeichen, Punkt
-    /// und Bindestrich – er landet dort in einer CSS-Angabe. Alles andere ergibt die Standardschrift.
+    /// und Bindestrich – er landet dort in einer CSS-Angabe. Alles andere ergibt die Standardschrift. Eine Schrift des
+    /// anderen Systems (mitgenommene Einstellungen) bleibt stehen: Sie kann installiert sein, und wo sie fehlt, nimmt
+    /// die Seite die Festbreitenschrift des Rechners.
     /// </summary>
-    public static string Font(string? name)
+    public static string Font(string? name, SystemKind? system = null)
     {
         var trimmed = name?.Trim() ?? string.Empty;
-        return trimmed.Length is > 0 and <= 64 && trimmed.All(character => char.IsLetterOrDigit(character) || character is ' ' or '-' or '.') ? trimmed : Fonts[0];
+        return trimmed.Length is > 0 and <= 64 && trimmed.All(character => char.IsLetterOrDigit(character) || character is ' ' or '-' or '.')
+            ? trimmed
+            : FontsOf(system ?? HostSystem.Current)[0];
     }
 
     public static IReadOnlyList<TerminalTheme> All { get; } = BindableList.Of<TerminalTheme>(

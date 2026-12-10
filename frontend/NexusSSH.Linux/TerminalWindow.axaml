@@ -1,0 +1,65 @@
+<!--
+    Das Terminal eines Tabs in einem eigenen Fenster: eine schmale Zeile mit Zustand, Name und „Zurückholen“, darunter nur das
+    Terminal. Die Sitzung gehört weiter dem Hauptfenster – dort stehen ihr Reiter, ihre Dateien, ihre Server-Info. Rahmen und Leiste
+    zeichnet der Fenstermanager.
+-->
+<Window
+    x:Class="NexusSSH.Linux.TerminalWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    MinWidth="320"
+    MinHeight="200"
+    Background="{DynamicResource WindowBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png"
+    WindowStartupLocation="Manual">
+    <DockPanel>
+        <Grid
+            x:Name="TitleRow"
+            Margin="14,6,8,4"
+            ColumnDefinitions="Auto,*,Auto"
+            DockPanel.Dock="Top">
+            <Ellipse
+                x:Name="StateDot"
+                Width="8"
+                Height="8"
+                VerticalAlignment="Center" />
+            <TextBlock
+                x:Name="TitleText"
+                Grid.Column="1"
+                Margin="10,0"
+                VerticalAlignment="Center"
+                TextTrimming="CharacterEllipsis" />
+            <Button
+                x:Name="ReattachButton"
+                Grid.Column="2"
+                AutomationProperties.Name="{loc:Loc Key=DetachedReattachTip}"
+                Content="{loc:Loc Key=DetachedReattach}"
+                ToolTip.Tip="{loc:Loc Key=DetachedReattachTip}" />
+        </Grid>
+        <!--  Eine Anmeldung läuft: warum keine Taste ankommt, und der Weg hinaus – wie im Hauptfenster  -->
+        <Border
+            x:Name="HoldBar"
+            DockPanel.Dock="Top"
+            IsVisible="False"
+            Theme="{StaticResource NoticeStyle}">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock
+                    x:Name="HoldText"
+                    VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Polite"
+                    Foreground="{DynamicResource ProblemTextBrush}"
+                    TextWrapping="Wrap" />
+                <Button
+                    x:Name="HoldButton"
+                    Grid.Column="1"
+                    Margin="8,0,0,0"
+                    VerticalAlignment="Top"
+                    Content="{loc:Loc Key=PromptLetGo}" />
+            </Grid>
+        </Border>
+        <!--  Wie im Hauptfenster hält das Terminal Abstand zum Rand; die Fläche darum hat die Farbe des Terminals  -->
+        <Border x:Name="TerminalArea" Padding="6,0,6,6" />
+    </DockPanel>
+</Window>

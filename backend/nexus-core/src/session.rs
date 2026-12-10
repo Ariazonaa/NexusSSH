@@ -1,6 +1,7 @@
 //! Eine SSH-Sitzung von Anfang bis Ende: verbinden (auch über Sprung-Server), Host-Schlüssel prüfen, anmelden,
 //! Shell, Datenaustausch.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +20,8 @@ use crate::core::Shared;
 use crate::hostkeys::{Verdict, fingerprint};
 use crate::profiles::Profile;
 use crate::protocol::{CloseReason, Event, SecretField, SecretKind, SessionState};
-use crate::secrets::{passphrase_key, password_key};
+use crate::secrets::{Kind, passphrase_key, password_key};
+use crate::wire::{Ending, Wire, ended};
 
 use crate::dial::CONNECT_TIMEOUT;
 const AGENT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -49,8 +51,16 @@ const MAX_BANNER: usize = 4000;
 /// Endet die Shell so schnell, ohne dass etwas getippt wurde, gilt das Konto als eines ohne Shell.
 const NO_SHELL_WITHIN: Duration = Duration::from_secs(10);
 
+/// So oft wird während einer Rückfrage nachgesehen, ob es die Verbindung noch gibt.
+pub(crate) const STILL_THERE: Duration = Duration::from_millis(250);
+
 /// So oft sieht eine Sitzung ohne Shell nach, ob ihre Verbindung noch steht.
 const ALIVE_CHECK: Duration = Duration::from_secs(2);
+
+/// So viele Bytes hebt eine angehaltene SSH-Sitzung selbst auf, während sie weiter vom Kanal liest: Solange Platz
+/// ist, läuft der Kanalpuffer von russh nicht voll, und SFTP, geteilte Tabs, Auslastung, Tunnel und Keepalive auf
+/// derselben Verbindung stehen nicht mit. Ist er voll, greift der Rückstau, ohne dass ein Byte verloren geht.
+const PAUSE_BUFFER: usize = 4 * 1024 * 1024;
 
 /// Was die App einer laufenden Sitzung schickt.
 pub(crate) enum Command {
@@ -58,8 +68,6 @@ pub(crate) enum Command {
     Resize(u32, u32),
     /// Auslastung des Servers melden oder damit aufhören.
     Monitor(bool),
-    /// Ausgabe anhalten (`true`) oder weiterlaufen lassen: Das Terminal kommt mit dem Zeichnen nicht nach.
-    Flow(bool),
     /// Die SSH-Verbindung unter einem Mosh-Terminal jetzt neu aufbauen (`session.relink`); andere Sitzungen
     /// überhören es.
     Relink,
@@ -677,7 +685,9 @@ impl From<russh::Error> for Failure {
 }
 
 /// Läuft, bis die Sitzung endet, und meldet das Ende. `chain` ist der Weg zum Server: erst die Sprung-Server,
-/// zuletzt das Ziel. `share` nennt eine andere Sitzung, deren stehende Verbindung mitbenutzt werden soll.
+/// zuletzt das Ziel. `share` nennt eine andere Sitzung, deren stehende Verbindung mitbenutzt werden soll. `paused` sagt,
+/// ob die App die Ausgabe angehalten hat, weil ihr Terminal mit dem Zeichnen nicht nachkommt.
+#[allow(clippy::too_many_arguments)] // Was die App beim Öffnen nennt, und die zwei Wege zu ihr.
 pub(crate) async fn run(
     shared: Arc<Shared>,
     session: u64,
@@ -686,8 +696,9 @@ pub(crate) async fn run(
     size: (u32, u32),
     predict: mosh_client::PredictionMode,
     commands: UnboundedReceiver<Command>,
+    paused: watch::Receiver<bool>,
 ) {
-    match drive(&shared, session, &chain, share, size, predict, commands).await {
+    match drive(&shared, session, &chain, share, size, predict, (commands, paused)).await {
         Ok(exit_status) => shared.finish(session, CloseReason::Remote, None, exit_status, None),
         // Ein Ende, das der Benutzer wollte (ein Mosh-Terminal, das ihm zuvorkam), braucht keine Erklärung.
         Err(failure) if failure.reason == CloseReason::User => {
@@ -704,7 +715,7 @@ async fn drive(
     share: Option<u64>,
     size: (u32, u32),
     predict: mosh_client::PredictionMode,
-    mut commands: UnboundedReceiver<Command>,
+    (mut commands, mut paused): (UnboundedReceiver<Command>, watch::Receiver<bool>),
 ) -> Result<Option<u32>, Failure> {
     let Some(profile) = chain.last() else {
         return Err(Failure::new(CloseReason::UnknownProfile, "no profile"));
@@ -712,7 +723,7 @@ async fn drive(
 
     // Telnet ist eine eigene, viel schmalere Sitzung: keine Anmeldung, kein zweiter Kanal, nichts zu teilen.
     if profile.is_telnet() {
-        return crate::telnet::drive(shared, session, profile, size, commands)
+        return crate::telnet::drive(shared, session, profile, size, commands, paused)
             .await
             .map(|()| None)
             .map_err(|(reason, message)| Failure::new(reason, message));
@@ -728,7 +739,7 @@ async fn drive(
 
     // Ebenso die serielle Schnittstelle: gar keine Verbindung im Netz. Sie endet nie von selbst.
     if profile.is_serial() {
-        return match crate::serial::drive(shared, session, profile, commands).await {
+        return match crate::serial::drive(shared, session, profile, commands, paused).await {
             Ok(()) => Ok(None),
             Err((reason, message)) => Err(Failure::new(reason, message)),
         };
@@ -736,7 +747,7 @@ async fn drive(
 
     // Und das lokale Terminal: eine Shell dieses Rechners, die mit ihrem Rückgabewert endet.
     if profile.is_local() {
-        return crate::local::session::drive(shared, session, profile, size, commands)
+        return crate::local::session::drive(shared, session, profile, size, commands, paused)
             .await
             .map_err(|(reason, message)| Failure::new(reason, message));
     }
@@ -786,7 +797,7 @@ async fn drive(
                 let files = open_files(shared, &link, profile).await;
                 shared.connected(session, &profile.id, Arc::clone(&link), files);
                 start_tunnels(&link, profile);
-                return crate::mosh::drive(shared, session, chain, link, terminal, commands)
+                return crate::mosh::drive(shared, session, chain, link, terminal, (commands, paused))
                     .await
                     .map_err(|(reason, message)| Failure::new(reason, message));
             }
@@ -886,35 +897,76 @@ async fn drive(
     let (watching, watched) = watch::channel(false);
     let monitor = crate::monitor::run(shared, session, handle, &link, watched);
 
-    // Kommt das Terminal mit dem Zeichnen nicht nach, hält die App die Ausgabe an.
-    let (flow, mut paused) = watch::channel(false);
-
     let writer = &channel;
     let read = async {
         let mut exit_status = None;
         let mut closed_cleanly = false;
         let mut shell_started = false;
+        let mut queued: VecDeque<Vec<u8>> = VecDeque::new();
+        let mut queued_bytes = 0usize;
+        let mut ended: Option<ShellEnd> = None;
+        let mut is_paused = *paused.borrow_and_update();
+        let mut flow_open = true;
         loop {
-            // Angehalten wird nichts mehr abgeholt; der Rückstau bremst den Server. Endet die Sitzung
-            // währenddessen, endet sie über `finish` – hier muss niemand darauf warten.
-            if *paused.borrow_and_update() && paused.wait_for(|paused| !*paused).await.is_err() {
+            // Sobald es weitergeht, zuerst das Aufgehobene ausliefern – Stück für Stück, damit ein erneutes
+            // Anhalten sofort wieder greift.
+            while !is_paused {
+                let Some(chunk) = queued.pop_front() else {
+                    if queued.capacity() > 0 {
+                        queued = VecDeque::new();
+                    }
+                    break;
+                };
+                queued_bytes -= chunk.len();
+                shared.sink.output(session, &chunk);
+                is_paused = *paused.borrow_and_update();
+            }
+
+            if !is_paused && let Some(end) = ended.take() {
+                return Ok(end);
+            }
+
+            // Angehalten liest der Kern bis zur Puffergrenze weiter, damit die gemeinsame SSH-Verbindung nicht
+            // stehenbleibt; erst darüber greift der Rückstau. Endet die Sitzung währenddessen, endet sie über
+            // `finish` – hier muss niemand darauf warten.
+            let can_read = ended.is_none() && (!is_paused || queued_bytes < PAUSE_BUFFER);
+            if !flow_open && !can_read {
                 std::future::pending::<()>().await;
             }
 
-            match reader.wait().await {
-                Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                    shell_started = true;
-                    shared.sink.output(session, &data);
-                }
-                Some(ChannelMsg::Success) => shell_started = true,
-                Some(ChannelMsg::Failure) if !shell_started => return Ok(ShellEnd::Refused),
-                Some(ChannelMsg::ExitStatus { exit_status: status }) => exit_status = Some(status),
-                Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) => closed_cleanly = true,
-                Some(_) => {}
-                None if closed_cleanly || exit_status.is_some() => return Ok(ShellEnd::Exited(exit_status)),
-                None => {
-                    return Err(Failure::new(CloseReason::ConnectionLost, "the connection was lost"));
-                }
+            tokio::select! {
+                biased;
+                changed = paused.changed(), if flow_open => match changed {
+                    Ok(()) => is_paused = *paused.borrow_and_update(),
+                    Err(_) => flow_open = false,
+                },
+                message = reader.wait(), if can_read => match message {
+                    Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        shell_started = true;
+                        is_paused = *paused.borrow_and_update();
+                        if is_paused {
+                            queued_bytes += data.len();
+                            queued.push_back(data.to_vec());
+                        } else {
+                            shared.sink.output(session, &data);
+                        }
+                    }
+                    Some(ChannelMsg::Success) => shell_started = true,
+                    Some(ChannelMsg::Failure) if !shell_started => return Ok(ShellEnd::Refused),
+                    Some(ChannelMsg::ExitStatus { exit_status: status }) => exit_status = Some(status),
+                    Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) => closed_cleanly = true,
+                    Some(_) => {}
+                    None if closed_cleanly || exit_status.is_some() => {
+                        if is_paused && !queued.is_empty() {
+                            ended = Some(ShellEnd::Exited(exit_status));
+                        } else {
+                            return Ok(ShellEnd::Exited(exit_status));
+                        }
+                    }
+                    None => {
+                        return Err(Failure::new(CloseReason::ConnectionLost, "the connection was lost"));
+                    }
+                },
             }
         }
     };
@@ -930,9 +982,6 @@ async fn drive(
                 Command::Resize(columns, rows) => writer.window_change(columns, rows, 0, 0).await?,
                 Command::Monitor(enabled) => {
                     let _ = watching.send(enabled);
-                }
-                Command::Flow(paused) => {
-                    let _ = flow.send(paused);
                 }
                 // Nur ein Mosh-Terminal baut seine Verbindung neu auf.
                 Command::Relink => {}
@@ -1304,11 +1353,9 @@ where
     // Zuerst um die Art von Schlüssel bitten, die für diesen Server schon hinterlegt ist: Nur dann lässt sich
     // sagen, ob er sich geändert hat (`HostKeys::known_algorithms`).
     let known = shared.host_keys.known_algorithms(&profile.host, profile.port);
-    if !known.is_empty() {
-        let mut keys = preferred.key.to_vec();
-        keys.sort_by_key(|algorithm| !known.contains(algorithm));
-        preferred.key = keys.into();
-    }
+    let mut keys = preferred.key.to_vec();
+    shared.host_keys.known_first(&profile.host, profile.port, &mut keys);
+    preferred.key = keys.into();
 
     if !shared.host_keys.authorities(&profile.host, profile.port).is_empty() {
         preferred.host_key_certificates = preferred.key.clone();
@@ -1348,7 +1395,9 @@ where
             },
         )
     });
-    let rejected = Arc::new(AtomicBool::new(false));
+    let stream = Wire::new(stream);
+    let (rejected, gone) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let wire = stream.watch();
     let handler = Client {
         shared: Arc::clone(shared),
         session,
@@ -1361,10 +1410,14 @@ where
         // Weitergeleitete Ports kennt nur das Ziel; ein Sprung-Server darf hier keine Verbindungen öffnen.
         remotes: is_target.then(|| Arc::clone(remotes)),
         rejected: Arc::clone(&rejected),
+        gone: Arc::clone(&gone),
+        wire: Arc::clone(&wire),
     };
     let mut handle = client::connect_stream(config, stream, handler).await.map_err(|error| {
         if rejected.load(Ordering::Relaxed) {
             Failure::new(CloseReason::HostKeyRejected, "the host key was not trusted")
+        } else if gone.load(Ordering::Relaxed) {
+            lost()
         } else {
             // Kein gemeinsames Verfahren: Das ist der Fall, für den es „ältere Verfahren erlauben“ im Profil gibt.
             let trouble = match error {
@@ -1376,7 +1429,7 @@ where
     })?;
 
     shared.state(session, SessionState::Authenticating, hop);
-    let signed_in = authenticate(shared, session, profile, &mut handle).await;
+    let signed_in = authenticate(shared, session, profile, &mut handle, &*wire).await;
     shared.trace(session, || match &signed_in {
         Ok(()) => format!("{}: signed in as {}", server_name(profile), profile.user),
         Err(failure) => format!("{}: sign-in failed: {}", server_name(profile), failure.message),
@@ -1396,6 +1449,9 @@ struct Client {
     /// Die Ports, um deren Weiterleitung der Server gebeten wurde; `None` bei einem Sprung-Server.
     remotes: Option<crate::tunnels::Remotes>,
     rejected: Arc<AtomicBool>,
+    /// Die Verbindung endete, während nach dem Host-Schlüssel gefragt wurde.
+    gone: Arc<AtomicBool>,
+    wire: Arc<dyn Ending>,
 }
 
 impl client::Handler for Client {
@@ -1452,37 +1508,49 @@ impl client::Handler for Client {
             }
         }
 
-        let (changed, file, line, previous, foreign) = match self.shared.host_keys.check(&self.host, self.port, &key) {
-            Verdict::Trusted => return Ok(true),
-            // Widerrufen: keine Rückfrage, keine Verbindung.
-            Verdict::Revoked => {
-                self.shared.emit(Event::Warning {
-                    code: "host_key_revoked",
-                    message: format!("{}: the host key is revoked in known_hosts", self.host),
-                });
-                self.rejected.store(true, Ordering::Relaxed);
-                return Ok(false);
-            }
-            Verdict::Unknown => (false, None, None, None, None),
-            Verdict::Changed {
-                file,
-                line,
-                previous,
-                own,
-            } => (
-                true,
-                Some(file.display().to_string()),
-                Some(line),
-                Some(previous),
-                Some(!own),
-            ),
-        };
+        let (changed, file, line, previous, foreign, unreadable) =
+            match self.shared.host_keys.check(&self.host, self.port, &key) {
+                Verdict::Trusted => return Ok(true),
+                // Widerrufen: keine Rückfrage, keine Verbindung.
+                Verdict::Revoked => {
+                    self.shared.emit(Event::Warning {
+                        code: "host_key_revoked",
+                        message: format!("{}: the host key is revoked in known_hosts", self.host),
+                    });
+                    self.rejected.store(true, Ordering::Relaxed);
+                    return Ok(false);
+                }
+                Verdict::Unknown => (false, None, None, None, None, None),
+                // Eine `known_hosts` ließ sich nicht lesen: Gefragt wird mit der Warnung eines geänderten Schlüssels, ohne
+                // alten Eintrag, den es nicht zu nennen gibt – aber mit der Datei und dem Grund, damit die Warnung sagt, warum.
+                Verdict::Unreadable { file, reason } => {
+                    (true, Some(file.display().to_string()), None, None, None, Some(reason))
+                }
+                Verdict::Changed {
+                    file,
+                    line,
+                    previous,
+                    own,
+                } => (
+                    true,
+                    Some(file.display().to_string()),
+                    Some(line),
+                    Some(previous),
+                    Some(!own),
+                    None,
+                ),
+            };
 
         let (host, port, session) = (self.host.clone(), self.port, self.session);
         let (algorithm, print) = (key.algorithm().to_string(), fingerprint(&key));
+        let other_types = if changed {
+            Vec::new()
+        } else {
+            self.shared.host_keys.other_types(&self.host, self.port, &key)
+        };
         let answer = self
             .shared
-            .ask(session, |prompt| Event::HostKeyPrompt {
+            .ask(session, ended(&*self.wire), |prompt| Event::HostKeyPrompt {
                 session,
                 prompt,
                 host,
@@ -1494,10 +1562,16 @@ impl client::Handler for Client {
                 known_hosts_line: line,
                 previous_fingerprint: previous,
                 known_hosts_foreign: foreign,
+                known_hosts_unreadable: unreadable,
+                other_types,
             })
             .await;
 
-        if !answer.is_some_and(|answer| answer.accept) {
+        let Some(answer) = answer else {
+            self.gone.store(true, Ordering::Relaxed);
+            return Ok(false);
+        };
+        if !answer.accept {
             self.rejected.store(true, Ordering::Relaxed);
             return Ok(false);
         }
@@ -1620,6 +1694,21 @@ fn cancelled() -> Failure {
     Failure::new(CloseReason::AuthFailed, "the sign-in was cancelled")
 }
 
+/// Die Verbindung endete, während der Benutzer gefragt wurde.
+fn lost() -> Failure {
+    Failure::new(
+        CloseReason::ConnectionLost,
+        "the server closed the connection during sign-in",
+    )
+}
+
+/// Wird fertig, sobald es die Verbindung nicht mehr gibt.
+async fn closed(handle: &Handle<Client>) {
+    while !handle.is_closed() {
+        sleep(STILL_THERE).await;
+    }
+}
+
 /// Meldet den Benutzer an. Reihenfolge wie bei OpenSSH: erst Schlüssel (Datei aus dem Profil, Agent,
 /// Standarddateien), dann Passwort, dann Fragen des Servers.
 async fn authenticate(
@@ -1627,6 +1716,7 @@ async fn authenticate(
     session: u64,
     profile: &Profile,
     handle: &mut Handle<Client>,
+    wire: &dyn Ending,
 ) -> Result<(), Failure> {
     let user = profile.user.as_str();
 
@@ -1703,7 +1793,7 @@ async fn authenticate(
             && !public_only
             && allows(&methods, MethodKind::PublicKey)
             && let Some(path) = profile.key_path.as_deref()
-            && let Some(key) = load_key(shared, session, profile, Path::new(path)).await?
+            && let Some(key) = load_key(shared, session, profile, Path::new(path), handle).await?
         {
             let what = format!("key file {path} ({})", key.algorithm().as_str());
             let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash);
@@ -1754,7 +1844,7 @@ async fn authenticate(
                     break;
                 }
 
-                if let Some(key) = load_key(shared, session, profile, &path).await? {
+                if let Some(key) = load_key(shared, session, profile, &path, handle).await? {
                     let what = format!("key file {} ({})", path.display(), key.algorithm().as_str());
                     let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash);
                     let result = handle.authenticate_publickey(user, key).await?;
@@ -1771,16 +1861,21 @@ async fn authenticate(
     if allows(&methods, MethodKind::Password) {
         let key = password_key(&profile.id);
 
-        // Nur für das Ziel, für das es gespeichert wurde – sonst wird es vergessen und gefragt.
-        if let Some(saved) = crate::secrets::saved_password(&*shared.secrets, profile) {
-            let result = handle.authenticate_password(user, saved).await?;
+        // Nur für das Ziel, für das es gespeichert wurde – sonst wird es vergessen und gefragt. Ist der
+        // Schlüsselbund gesperrt, wartet die Sitzung auf das Entsperren, statt neben dessen Frage zu fragen.
+        if let Some(saved) = shared
+            .saved_password_waiting(profile, closed(handle))
+            .await
+            .map_err(|()| lost())?
+        {
+            let result = handle.authenticate_password(user, saved.secret).await?;
             tried("the saved password".to_owned(), &result);
             match result {
                 russh::client::AuthResult::Success => return Ok(()),
                 russh::client::AuthResult::Failure { remaining_methods, .. } => {
                     // Das gespeicherte Passwort stimmt nicht mehr: entfernen, sonst kostet es bei jeder
                     // Verbindung einen Fehlversuch.
-                    crate::secrets::forget_password(&*shared.secrets, &profile.id);
+                    shared.reject_secret(Kind::Password, &profile.id, saved.id);
                     methods = remaining_methods;
                 }
             }
@@ -1789,7 +1884,7 @@ async fn authenticate(
         let mut attempt = 1;
         while allows(&methods, MethodKind::Password) && attempt <= MAX_SECRET_ATTEMPTS {
             let Some((password, save)) =
-                ask_secret(shared, session, profile, SecretKind::Password, None, attempt).await
+                ask_secret(shared, session, profile, SecretKind::Password, None, attempt, handle).await?
             else {
                 return Err(cancelled());
             };
@@ -1840,8 +1935,9 @@ async fn authenticate(
                             })
                             .collect();
                         let (user, host) = (profile.user.clone(), server_name(profile));
+                        // Bis zur Antwort liest russh nicht (wie beim Host-Schlüssel).
                         let answer = shared
-                            .ask(session, |prompt| Event::SecretPrompt {
+                            .ask(session, ended(wire), |prompt| Event::SecretPrompt {
                                 session,
                                 prompt,
                                 kind: SecretKind::KeyboardInteractive,
@@ -1854,8 +1950,9 @@ async fn authenticate(
                                 can_save: false,
                                 attempt: round,
                             })
-                            .await;
-                        match answer.and_then(|answer| answer.values) {
+                            .await
+                            .ok_or_else(lost)?;
+                        match answer.values {
                             Some(values) => values,
                             None => return Err(cancelled()),
                         }
@@ -2245,6 +2342,7 @@ async fn load_key(
     session: u64,
     profile: &Profile,
     path: &Path,
+    handle: &Handle<Client>,
 ) -> Result<Option<PrivateKey>, Failure> {
     match decode_key(path, None).await {
         Ok(key) => return Ok(Some(key)),
@@ -2264,19 +2362,31 @@ async fn load_key(
     }
 
     let store_key = passphrase_key(&profile.id);
-    if let Some(saved) = shared.secrets.get(&store_key) {
-        match decode_key(path, Some(saved)).await {
+    if let Some(saved) = shared
+        .saved_passphrase_waiting(&profile.id, closed(handle))
+        .await
+        .map_err(|()| lost())?
+    {
+        match decode_key(path, Some(saved.secret)).await {
             Ok(key) => {
                 shared.unlocked.keep(path, &key);
                 return Ok(Some(key));
             }
-            Err(_) => shared.secrets.delete(&store_key),
+            Err(_) => shared.reject_secret(Kind::Passphrase, &profile.id, saved.id),
         }
     }
 
     for attempt in 1..=MAX_SECRET_ATTEMPTS {
-        let Some((passphrase, save)) =
-            ask_secret(shared, session, profile, SecretKind::Passphrase, Some(path), attempt).await
+        let Some((passphrase, save)) = ask_secret(
+            shared,
+            session,
+            profile,
+            SecretKind::Passphrase,
+            Some(path),
+            attempt,
+            handle,
+        )
+        .await?
         else {
             return Err(cancelled());
         };
@@ -2309,11 +2419,16 @@ async fn ask_secret(
     kind: SecretKind,
     key_path: Option<&Path>,
     attempt: u32,
-) -> Option<(String, bool)> {
+    handle: &Handle<Client>,
+) -> Result<Option<(String, bool)>, Failure> {
     let (user, host) = (profile.user.clone(), server_name(profile));
     let key_path = key_path.map(|path| path.display().to_string());
+    shared
+        .prepare_secret_prompt(closed(handle))
+        .await
+        .map_err(|()| lost())?;
     let answer = shared
-        .ask(session, |prompt| Event::SecretPrompt {
+        .ask(session, closed(handle), |prompt| Event::SecretPrompt {
             session,
             prompt,
             kind,
@@ -2329,9 +2444,13 @@ async fn ask_secret(
             can_save: true,
             attempt,
         })
-        .await?;
-    let value = answer.values?.into_iter().next()?;
-    Some((value, answer.save))
+        .await
+        .ok_or_else(lost)?;
+    let save = answer.save;
+    Ok(answer
+        .values
+        .and_then(|values| values.into_iter().next())
+        .map(|value| (value, save)))
 }
 
 fn remember(shared: &Arc<Shared>, key: &str, profile: &Profile, secret: &str) {

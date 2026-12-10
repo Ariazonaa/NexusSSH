@@ -1,0 +1,25 @@
+<!--  Fragt nach einer Zeile Text. Enter nimmt sie, Esc nicht.  -->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.TextDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <StackPanel
+        Width="420"
+        Margin="24"
+        Spacing="12">
+        <TextBlock x:Name="Label" TextWrapping="Wrap" />
+        <TextBox x:Name="Field" MaxLength="200" />
+        <StackPanel
+            Margin="0,8,0,0"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button x:Name="ConfirmButton" IsDefault="True" />
+            <Button x:Name="CancelButton" IsCancel="True" />
+        </StackPanel>
+    </StackPanel>
+</dialogs:AppDialog>

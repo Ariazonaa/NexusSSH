@@ -244,6 +244,25 @@ public sealed class CoreBackendTests
 
         var hostKey = Assert.IsType<ConnectionPrompt.HostKey>(asked);
         Assert.Equal(("SHA256:new", "SHA256:old", true), (hostKey.Fingerprint, hostKey.PreviousFingerprint, hostKey.KnownHostsForeign));
+        Assert.Null(hostKey.KnownHostsUnreadable);
+    }
+
+    [Fact]
+    public void An_unreadable_known_hosts_reaches_the_prompt_with_file_and_reason()
+    {
+        var (backend, transport) = Create($"[{Web01}]");
+        var connection = backend.Connect(backend.GetProfiles()[0]);
+        connection.Terminal.Start();
+        ConnectionPrompt? asked = null;
+        connection.PromptRequested += prompt => asked = prompt;
+
+        transport.Raise(
+            """{"event":"prompt.host_key","session":1,"prompt":9,"host":"h","port":22,"algorithm":"ssh-ed25519","fingerprint":"SHA256:new","changed":true,"known_hosts_file":"/home/a/.ssh/known_hosts","known_hosts_unreadable":"Permission denied (os error 13)"}""");
+
+        var hostKey = Assert.IsType<ConnectionPrompt.HostKey>(asked);
+        Assert.True(hostKey.Changed);
+        Assert.Equal(("/home/a/.ssh/known_hosts", null, null), (hostKey.KnownHostsFile, hostKey.KnownHostsLine, hostKey.PreviousFingerprint));
+        Assert.Equal("Permission denied (os error 13)", hostKey.KnownHostsUnreadable);
     }
 
     [Fact]
@@ -366,8 +385,9 @@ public sealed class CoreBackendTests
         // Kerns steht gesäubert dahinter.
         var known = new[]
         {
-            "profiles_unreadable", "secret_not_saved", "tls_trust_not_saved", "known_hosts_not_saved", "agent_unavailable",
+            "profiles_unreadable", "secret_not_saved", "secret_not_removed", "tls_trust_not_saved", "known_hosts_not_saved", "agent_unavailable",
             "x11_unavailable", "files_over_shell", "host_certificate_invalid", "host_key_revoked", "key_unreadable",
+            "transfers_remembered",
         };
         foreach (var code in known)
         {

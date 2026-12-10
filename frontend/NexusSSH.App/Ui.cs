@@ -219,6 +219,7 @@ public static class Ui
         PaletteKind.Snippet => "\uE943",
         PaletteKind.Server => "\uE756",
         PaletteKind.Tab => "\uE8AB",
+        PaletteKind.Notice => "\uE946",
         _ => "\uE945",
     };
 

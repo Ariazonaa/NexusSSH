@@ -122,18 +122,19 @@ public sealed partial class ShellViewModel
 
     /// <summary>
     /// Die Wahl aus dem Dialog: an <paramref name="chosen"/> anhängen (oder, mit <c>null</c>, nichts tun) und für
-    /// diesen Server merken, was künftig nach dem Verbinden geschieht.
+    /// diesen Server merken, was künftig nach dem Verbinden geschieht. „Von selbst anhängen“ braucht eine Sitzung, an die
+    /// angehängt wird – ohne Wahl bleibt es beim Anbieten.
     /// </summary>
     /// <param name="control">Bei tmux: im Steuermodus anhängen – die Fenster stehen dann als Tabs der App.</param>
     public void ChooseMux(SessionViewModel session, MuxSession? chosen, MuxStep step, bool control = false)
     {
         switch (step)
         {
-            case MuxStep.Offer:
-                Settings.MuxSteps[session.Profile.Id] = MuxSteps.Offer;
-                break;
             case MuxStep.Attach when chosen is not null:
                 Settings.MuxSteps[session.Profile.Id] = MuxSteps.For(chosen, control);
+                break;
+            case MuxStep.Offer or MuxStep.Attach:
+                Settings.MuxSteps[session.Profile.Id] = MuxSteps.Offer;
                 break;
             default:
                 Settings.MuxSteps.Remove(session.Profile.Id);

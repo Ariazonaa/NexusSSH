@@ -1,0 +1,159 @@
+<!--
+    Übersicht – eine Seite der Startseite: je offener Sitzung eine Zeile mit CPU, Arbeitsspeicher, Platte und Last. Solange sie zu sehen
+    ist, messen alle Sitzungen (ShellViewModel.IsOverviewShown); die Werte kommen aus dem Inspector jeder Sitzung. Eine Zeile ist ein
+    Knopf: Klick, Eingabe oder Leertaste öffnen die Sitzung.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.OverviewView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <UserControl.Styles>
+        <Style Selector="Button.session">
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{DynamicResource RaisedBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
+        </Style>
+        <Style Selector="Ellipse.dot">
+            <Setter Property="Fill" Value="{DynamicResource StatusOfflineBrush}" />
+        </Style>
+        <Style Selector="Ellipse.dot.online">
+            <Setter Property="Fill" Value="{DynamicResource StatusOnlineBrush}" />
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style Selector="TextBlock.value">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+    </UserControl.Styles>
+    <DockPanel>
+        <TextBlock
+            Margin="0,0,0,8"
+            AutomationProperties.HeadingLevel="1"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=HomeOverview}"
+            Theme="{StaticResource PageTitleStyle}" />
+        <TextBlock
+            Margin="0,0,0,12"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=OverviewHint}"
+            Theme="{StaticResource PageHintStyle}" />
+        <TextBlock
+            x:Name="OverviewEmptyText"
+            DockPanel.Dock="Top"
+            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+            Text="{loc:Loc Key=OverviewEmpty}" />
+        <ScrollViewer>
+            <ItemsControl
+                x:Name="SessionsList"
+                MaxWidth="1100"
+                AutomationProperties.Name="{loc:Loc Key=OverviewList}"
+                ItemsSource="{Binding Sessions}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SessionViewModel">
+                        <Button
+                            x:Name="OverviewSession"
+                            AutomationProperties.Name="{Binding Converter={x:Static views:ManageLooks.OverviewName}}"
+                            Classes="session"
+                            Tag="{Binding}">
+                            <Grid ColumnDefinitions="Auto,2*,*,*,*,Auto" ColumnSpacing="18">
+                                <Ellipse
+                                    Width="8"
+                                    Height="8"
+                                    VerticalAlignment="Center"
+                                    Classes="dot"
+                                    Classes.online="{Binding Inspector.IsOnline}" />
+                                <!--  Name und Adresse; der Name kann vom Server stammen und steht als Text da  -->
+                                <StackPanel
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Spacing="1">
+                                    <TextBlock Text="{Binding Title, Converter={x:Static views:TabLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                        Text="{Binding Profile.Address, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <!--  Ohne Werte steht hier, warum: misst noch, nicht verbunden, keine Auslastung  -->
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Grid.ColumnSpan="4"
+                                    VerticalAlignment="Center"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    IsVisible="{Binding !Inspector.HasMetrics}">
+                                    <TextBlock.Text>
+                                        <MultiBinding Converter="{x:Static views:ManageLooks.OverviewNote}">
+                                            <Binding Path="CanMeasure" />
+                                            <Binding Path="State" />
+                                            <Binding Path="Inspector.HasMetrics" />
+                                            <Binding Path="Inspector.IsUnavailable" />
+                                        </MultiBinding>
+                                    </TextBlock.Text>
+                                </TextBlock>
+                                <StackPanel
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding Inspector.HasMetrics}"
+                                    Spacing="3">
+                                    <TextBlock Classes="label" Text="{loc:Loc Key=Cpu}" />
+                                    <TextBlock Classes="value" Text="{Binding Inspector.CpuText, Converter={x:Static views:TabLooks.Visible}}" />
+                                    <ProgressBar
+                                        MinWidth="0"
+                                        AutomationProperties.Name="{loc:Loc Key=Cpu}"
+                                        Maximum="100"
+                                        Value="{Binding Inspector.CpuPercent}" />
+                                </StackPanel>
+                                <StackPanel
+                                    Grid.Column="3"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding Inspector.HasMetrics}"
+                                    Spacing="3">
+                                    <TextBlock Classes="label" Text="{loc:Loc Key=Memory}" />
+                                    <TextBlock Classes="value" Text="{Binding Inspector.MemoryText, Converter={x:Static views:TabLooks.Visible}}" />
+                                    <ProgressBar
+                                        MinWidth="0"
+                                        AutomationProperties.Name="{loc:Loc Key=Memory}"
+                                        Maximum="100"
+                                        Value="{Binding Inspector.MemoryPercent}" />
+                                </StackPanel>
+                                <StackPanel
+                                    Grid.Column="4"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding Inspector.HasMetrics}"
+                                    Spacing="3">
+                                    <TextBlock Classes="label" Text="{loc:Loc Key=Disk}" />
+                                    <TextBlock Classes="value" Text="{Binding Inspector.DiskText, Converter={x:Static views:TabLooks.Visible}}" />
+                                    <ProgressBar
+                                        MinWidth="0"
+                                        AutomationProperties.Name="{loc:Loc Key=Disk}"
+                                        Maximum="100"
+                                        Value="{Binding Inspector.DiskPercent}" />
+                                </StackPanel>
+                                <StackPanel
+                                    Grid.Column="5"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding Inspector.HasMetrics}"
+                                    Spacing="1">
+                                    <TextBlock Classes="label" Text="{loc:Loc Key=LoadAverage}" />
+                                    <TextBlock Classes="value" Text="{Binding Inspector.LoadText, Converter={x:Static views:TabLooks.Visible}}" />
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

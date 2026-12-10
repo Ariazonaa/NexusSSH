@@ -54,6 +54,20 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
 
     public event Action<string>? Warning;
 
+    // -1: Der Kern hat noch nichts dazu gesagt – dann gilt, was unter Windows immer gilt.
+    private int _secretsPersistent = -1;
+
+    public bool SecretsPersistent => Volatile.Read(ref _secretsPersistent) != 0;
+
+    public event Action? SecretsPersistentChanged;
+
+    // -1: Der Kern hat noch nichts dazu gesagt – dann gilt, dass nicht entsperrt wird.
+    private int _secretsUnlocking = -1;
+
+    public bool SecretsUnlocking => Volatile.Read(ref _secretsUnlocking) == 1;
+
+    public event Action? SecretsUnlockingChanged;
+
     public void SetX11Display(int display) => Send(new RequestDto("x11.display") { Display = Math.Clamp(display, 0, 63) });
 
     public void SetKeepAlive(int seconds, int missed) => Send(new RequestDto("keepalive.set") { Interval = seconds, Max = missed });
@@ -307,9 +321,14 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
 
     public void ForgetSecrets(string id)
     {
-        Send(new RequestDto("secrets.forget") { Id = id });
+        // Auch wenn etwas liegen blieb, gilt es vielleicht nicht mehr: Was zu sehen ist, kommt in jedem Fall neu.
+        var response = Send(new RequestDto("secrets.forget") { Id = id });
         Reload();
         Changed?.Invoke();
+        if (!response.Ok)
+        {
+            throw new BackendException(response.Error ?? "unknown", response.Message ?? string.Empty);
+        }
     }
 
     public IServerConnection Connect(ServerProfile profile, IServerConnection? share = null)
@@ -326,6 +345,11 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
     {
         _transport.Event -= OnEvent;
         _transport.Output -= OnOutput;
+        if (Interlocked.Exchange(ref _secretsUnlocking, 0) == 1)
+        {
+            SecretsUnlockingChanged?.Invoke();
+        }
+
         _transport.Dispose();
     }
 
@@ -463,6 +487,19 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
     private void Reload()
     {
         var response = Send(new RequestDto("profiles.list"));
+
+        // Was der Kern meldete, bevor dieses Objekt zuhörte. Danach zählt nur noch die Meldung selbst: Eine Antwort, die
+        // gerade unterwegs war, kann älter sein.
+        if (response.SecretsPersistent is { } persistent)
+        {
+            Interlocked.CompareExchange(ref _secretsPersistent, persistent ? 1 : 0, -1);
+        }
+
+        if (response.Ok)
+        {
+            Interlocked.CompareExchange(ref _secretsUnlocking, response.SecretsUnlocking == true ? 1 : 0, -1);
+        }
+
         if (response is { Ok: true, Profiles: { } profiles })
         {
             _profiles =
@@ -493,6 +530,7 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
     {
         "profiles_unreadable" => L.Get("WarnProfilesUnreadable"),
         "secret_not_saved" => L.Get("WarnSecretNotSaved"),
+        "secret_not_removed" => L.Get("WarnSecretNotRemoved"),
         "tls_trust_not_saved" => L.Get("WarnTlsTrustNotSaved"),
         "known_hosts_not_saved" => L.Get("WarnKnownHostsNotSaved"),
         "agent_unavailable" => L.Get("WarnAgentUnavailable"),
@@ -508,6 +546,7 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
         "mosh_unavailable" => L.Get("WarnMoshUnavailable"),
         "mosh_locale" => L.Get("WarnMoshLocale"),
         "mosh_blocked" => L.Get("WarnMoshBlocked"),
+        "transfers_remembered" => L.Get("WarnTransfersRemembered"),
         _ => null,
     };
 
@@ -531,6 +570,8 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
                     "ftp_active" => $"{L.Get("WarnFtpActive")} ({Format.Visible(message.Message ?? string.Empty)})",
                     // Der Server hält die Stelle zum Fortsetzen nicht (FileZilla Server) – sonst merkte das niemand.
                     "ftp_no_restart" => $"{L.Get("WarnFtpNoRestart")} ({Format.Visible(message.Message ?? string.Empty)})",
+                    // Ein Transfer ließ eine Datei aus: Sie heißt wie die Teil-Datei einer anderen im selben Ordner.
+                    "left_out" => L.Get("ImportSkipped", Format.Visible(message.Message ?? string.Empty)),
                     _ => Translated(message.Code) is { } sentence
                         ? $"{sentence} ({Format.Visible(message.Message ?? string.Empty)})"
                         : $"{message.Code}: {message.Message}",
@@ -543,6 +584,23 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
                     tunnel,
                     message.State switch { "listening" => TunnelState.Listening, "failed" => TunnelState.Failed, _ => TunnelState.Stopped },
                     message.Message));
+                break;
+
+            case "secrets.persistent" when message.Persistent is { } persistent:
+                if (Interlocked.Exchange(ref _secretsPersistent, persistent ? 1 : 0) != (persistent ? 1 : 0))
+                {
+                    SecretsPersistentChanged?.Invoke();
+                }
+
+                break;
+
+            case "secrets.unlock" when message.State is "unlocking" or "unlocked" or "declined":
+                var unlocking = message.State == "unlocking" ? 1 : 0;
+                if ((Interlocked.Exchange(ref _secretsUnlocking, unlocking) == 1) != (unlocking == 1))
+                {
+                    SecretsUnlockingChanged?.Invoke();
+                }
+
                 break;
 
             case "profiles.changed":
@@ -571,7 +629,7 @@ public sealed class CoreBackend : INexusBackend, IProfileStore, IDisposable
                 break;
 
             case "session.state" or "session.files_only" or "session.banner" or "session.trace" or "session.mosh" or "session.link_lost" or "session.linked"
-                or "prompt.host_key" or "prompt.secret" or "monitor.stats" or "monitor.unavailable"
+                or "prompt.host_key" or "prompt.secret" or "prompt.withdrawn" or "monitor.stats" or "monitor.unavailable"
                 when message.Session is { } session && _connections.TryGetValue(session, out var connection):
                 connection.OnEvent(message);
                 break;
@@ -593,6 +651,9 @@ internal sealed class CoreConnection(CoreBackend backend, ulong session, ServerP
     private bool _started;
     private bool _disposed;
     private CoreServerMonitor? _monitor;
+
+    // Offene Rückfragen nach ihrer Nummer, bis sie beantwortet oder hinfällig sind.
+    private readonly ConcurrentDictionary<ulong, CancellationTokenSource> _prompts = new();
 
     public event Action<ReadOnlyMemory<byte>>? Output;
 
@@ -793,9 +854,14 @@ internal sealed class CoreConnection(CoreBackend backend, ulong session, ServerP
                     message.Changed ?? false,
                     message.KnownHostsFile,
                     message.KnownHostsLine,
-                    accept => backend.Send(new RequestDto("prompt.answer") { Prompt = prompt, Accept = accept }),
+                    accept => Answer(new RequestDto("prompt.answer") { Prompt = prompt, Accept = accept }),
                     message.PreviousFingerprint,
-                    message.KnownHostsForeign ?? false));
+                    message.KnownHostsForeign ?? false)
+                {
+                    OtherTypes = message.OtherTypes ?? [],
+                    KnownHostsUnreadable = message.KnownHostsUnreadable,
+                    Withdrawn = Withdrawable(prompt),
+                });
                 break;
 
             case "prompt.secret" when message.Prompt is { } prompt:
@@ -814,14 +880,30 @@ internal sealed class CoreConnection(CoreBackend backend, ulong session, ServerP
                     [.. (message.Fields ?? []).Select(field => new SecretField(field.Text ?? string.Empty, field.Echo))],
                     message.CanSave ?? false,
                     message.Attempt ?? 1,
-                    answer => backend.Send(new RequestDto("prompt.answer")
+                    answer => Answer(new RequestDto("prompt.answer")
                     {
                         Prompt = prompt,
                         Values = answer?.Values,
                         Save = answer?.Save,
-                    })));
+                    }))
+                {
+                    Withdrawn = Withdrawable(prompt),
+                });
+                break;
+
+            // Die Verbindung, für die gefragt wurde, ist zu Ende; der Kern wartet nicht mehr auf eine Antwort.
+            case "prompt.withdrawn" when message.Prompt is { } prompt && _prompts.TryRemove(prompt, out var withdrawn):
+                withdrawn.Cancel();
                 break;
         }
+    }
+
+    private CancellationToken Withdrawable(ulong prompt) => _prompts.GetOrAdd(prompt, _ => new CancellationTokenSource()).Token;
+
+    private void Answer(RequestDto request)
+    {
+        _prompts.TryRemove(request.Prompt!.Value, out _);
+        backend.Send(request);
     }
 
     private void SetStatus(ConnectionStatus status)

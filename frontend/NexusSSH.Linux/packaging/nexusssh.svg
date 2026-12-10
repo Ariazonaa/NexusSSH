@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="256" height="256">
+  <!-- Das Symbol von NexusSSH als Vektor, mit den Maßen aus tools/make-icon.ps1 (in Hundertsteln der Kantenlänge). -->
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262C3A"/>
+      <stop offset="1" stop-color="#0E1118"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="92" height="92" rx="22" ry="22" fill="url(#back)"/>
+  <polyline points="25,31 47,50 25,69" fill="none" stroke="#60A5FA" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="56" y1="69" x2="76" y2="69" stroke="#F0F3F8" stroke-width="10.5" stroke-linecap="round"/>
+</svg>

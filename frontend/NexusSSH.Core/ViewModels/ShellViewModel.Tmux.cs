@@ -366,7 +366,7 @@ public sealed partial class ShellViewModel
                 known.Title = title;
                 foreach (var member in known.Members)
                 {
-                    member.Tab.Rename(title);
+                    member.Tab.Rename(title, fromServer: true);
                 }
             }
 
@@ -376,7 +376,9 @@ public sealed partial class ShellViewModel
         UpdateLayout();
 
         // Beim ersten Mal: Der Benutzer wollte zu tmux – also das erste Fenster nach vorn. Später folgt die App
-        // nur einem Fenster, das er selbst verlangt hat.
+        // nur einem Fenster, das er selbst verlangt hat, und nur, solange er noch in dieser tmux-Sitzung ist: Wann tmux
+        // es meldet, entscheidet der Server. Ist der Benutzer inzwischen auf der Startseite oder in einem anderen Tab,
+        // tippt er dort – ein Wechsel nähme ihm Seite und Fokus, und sein Text ginge in die Shell des neuen Fensters.
         if (first && windows.Count > 0 && ReferenceEquals(ActiveSession, link.Carrier))
         {
             ActiveSession = link.Windows[windows[0].Id].Members[0].Tab;
@@ -384,7 +386,10 @@ public sealed partial class ShellViewModel
         else if (link.FollowNew && added is not null && !first)
         {
             link.FollowNew = false;
-            ActiveSession = added;
+            if (ReferenceEquals(TmuxOf(ActiveSession), link))
+            {
+                ActiveSession = added;
+            }
         }
     }
 

@@ -1838,7 +1838,7 @@ mod tests {
                   2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global dynamic eth0\\  valid_lft 80000sec\n\
                   2: eth0    inet6 2001:db8::5/64 scope global \\  valid_lft forever\n\
                   2: eth0    inet6 fe80::5054:ff:fe12:3456/64 scope link \\  valid_lft forever\n\
-                  5: wg0@if3    inet 10.66.0.2/32 scope global wg0\\  valid_lft forever\n\
+                  5: wg0@if3    inet 10.200.0.2/32 scope global wg0\\  valid_lft forever\n\
                   6: evil\u{1b}[31m    inet 10.9.9.9/8 scope global\n\
                   7: odd0    inet not-an-address/8 scope global\n\
                   7: odd0    inet 0.0.0.0/8 scope global";
@@ -1861,7 +1861,7 @@ mod tests {
             stats.interfaces,
             [
                 interface("eth0", 100_000, 10_000, &["10.0.0.5", "2001:db8::5"]),
-                interface("wg0", 0, 0, &["10.66.0.2"]),
+                interface("wg0", 0, 0, &["10.200.0.2"]),
             ]
         );
         assert_eq!(stats.net_rx, 100_000, "die Summe bleibt, was sie war");

@@ -1,0 +1,112 @@
+<!--
+    Das Hauptfenster: Titelleiste mit der Palette, darunter Hinweise vom Start, die Karten und die Zeile unten. Um alles eine Linie, denn ohne Compositor
+    gibt es keinen Schatten; an ihr die Griffe, mit denen sich das Fenster größer und kleiner ziehen lässt.
+-->
+<Window
+    x:Class="NexusSSH.Linux.MainWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:NexusSSH.Linux.Controls"
+    xmlns:linux="using:NexusSSH.Linux"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    x:DataType="linux:Notices"
+    Background="{DynamicResource WindowBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png"
+    WindowStartupLocation="Manual">
+    <Panel>
+        <Border
+            x:Name="Edge"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="1">
+            <DockPanel>
+                <controls:TitleBar x:Name="TitleBar" DockPanel.Dock="Top" />
+                <ItemsControl
+                    x:Name="NoticeList"
+                    DockPanel.Dock="Top"
+                    ItemsSource="{Binding Items}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="linux:Notice">
+                            <Border Theme="{StaticResource NoticeStyle}">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.LiveSetting="Assertive"
+                                        Foreground="{DynamicResource ProblemTextBrush}"
+                                        Text="{Binding Text}"
+                                        TextWrapping="Wrap" />
+                                    <Button
+                                        Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        VerticalAlignment="Top"
+                                        AutomationProperties.Name="{Binding CloseName}"
+                                        Command="{Binding DismissCommand}"
+                                        Content="{loc:Loc Key=Close}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <!--  Eine Anmeldung läuft: warum keine Taste ankommt, und der Weg hinaus  -->
+                <Border
+                    x:Name="HoldBar"
+                    DockPanel.Dock="Top"
+                    IsVisible="False"
+                    Theme="{StaticResource NoticeStyle}">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock
+                            x:Name="HoldText"
+                            VerticalAlignment="Center"
+                            AutomationProperties.LiveSetting="Polite"
+                            Foreground="{DynamicResource ProblemTextBrush}"
+                            TextWrapping="Wrap" />
+                        <Button
+                            x:Name="HoldButton"
+                            Grid.Column="1"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Top"
+                            Content="{loc:Loc Key=PromptLetGo}" />
+                    </Grid>
+                </Border>
+                <!--  Eine neuere Version gibt es: ihre Seite bei GitHub, oder weg damit (ShellViewModel.AvailableUpdate)  -->
+                <Border
+                    x:Name="UpdateBar"
+                    Margin="{StaticResource CardMargin}"
+                    Padding="14,8,8,8"
+                    DockPanel.Dock="Top"
+                    IsVisible="False"
+                    Theme="{StaticResource CardStyle}">
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock
+                            x:Name="UpdateText"
+                            VerticalAlignment="Center"
+                            AutomationProperties.LiveSetting="Polite"
+                            TextWrapping="Wrap" />
+                        <Button
+                            x:Name="UpdateOpenButton"
+                            Grid.Column="1"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Top"
+                            Content="{loc:Loc Key=UpdateDownload}" />
+                        <Button
+                            x:Name="UpdateCloseButton"
+                            Grid.Column="2"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Top"
+                            Content="{loc:Loc Key=Close}" />
+                    </Grid>
+                </Border>
+                <!--  Die Zeile unten: Auslastung, Transfers, Probleme (kommt im Code dazu)  -->
+                <ContentControl x:Name="StatusSlot" DockPanel.Dock="Bottom" />
+                <Border
+                    x:Name="CardFrame"
+                    Margin="{StaticResource CardMargin}"
+                    Theme="{StaticResource CardStyle}">
+                    <!--  Ohne aktiven Tab die Startseite, sonst das Terminal, darüber die Einstellungen (kommen im Code dazu)  -->
+                    <Panel x:Name="Card" />
+                </Border>
+            </DockPanel>
+        </Border>
+        <controls:ResizeGrips x:Name="Grips" />
+    </Panel>
+</Window>

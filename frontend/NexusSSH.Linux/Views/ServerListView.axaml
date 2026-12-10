@@ -1,0 +1,423 @@
+<!--
+    Die Server der Startseite (Entwurf A): im Kopf der Titel, das Suchfeld, „+ Neuer Server“ und „⋯“ (Tabelle, Mehrere auswählen,
+    Reihenfolge, Importieren, lokales Terminal). Darunter die Gruppen mit ihren Kacheln oder – als Tabelle und beim Auswählen
+    mehrerer – eine Liste. Ein Klick verbindet; das Menü eines Servers öffnen „⋯“, Rechtsklick, die Menütaste und Umschalt+F10.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.ServerListView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:models="using:NexusSSH.Core.Models"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <DockPanel>
+        <!--  Kopf  -->
+        <Grid
+            Margin="0,0,0,12"
+            ColumnDefinitions="*,Auto,Auto,Auto"
+            ColumnSpacing="12"
+            DockPanel.Dock="Top">
+            <TextBlock
+                VerticalAlignment="Center"
+                AutomationProperties.HeadingLevel="1"
+                FontSize="22"
+                FontWeight="SemiBold"
+                Text="{loc:Loc Key=Servers}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBox
+                x:Name="FilterBox"
+                Grid.Column="1"
+                Width="300"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{loc:Loc Key=HomeFilterPlaceholder}"
+                IsVisible="{Binding HasProfiles}"
+                MaxLength="200"
+                PlaceholderText="{loc:Loc Key=HomeFilterPlaceholder}"
+                Text="{Binding HomeFilter, Mode=TwoWay}" />
+            <Button
+                x:Name="NewServerButton"
+                Grid.Column="2"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{loc:Loc Key=NewServer}"
+                Theme="{StaticResource DraftButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path
+                        VerticalAlignment="Center"
+                        Data="M6,0 V12 M0,6 H12"
+                        Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1.4" />
+                    <TextBlock VerticalAlignment="Center" Text="{loc:Loc Key=NewServer}" />
+                </StackPanel>
+            </Button>
+            <Button
+                x:Name="HomeMoreButton"
+                Grid.Column="3"
+                Width="32"
+                Height="32"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{loc:Loc Key=MoreActions}"
+                Theme="{StaticResource PlainButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=MoreActions}">
+                <Path
+                    Margin="4,0"
+                    Data="M1,0 A1.2,1.2 0 1 0 1,0.01 M7,0 A1.2,1.2 0 1 0 7,0.01 M13,0 A1.2,1.2 0 1 0 13,0.01"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeLineCap="Round"
+                    StrokeThickness="2.4" />
+            </Button>
+        </Grid>
+
+        <!--  Mehrere ausgewählt: was mit ihnen geschehen soll  -->
+        <Border
+            x:Name="BulkBar"
+            Margin="0,0,0,10"
+            Padding="12,6"
+            Background="{DynamicResource TileBackgroundBrush}"
+            BorderBrush="{DynamicResource TileBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="{DynamicResource CardCornerRadius}"
+            DockPanel.Dock="Top"
+            IsVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock
+                    x:Name="BulkCount"
+                    MinWidth="100"
+                    VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="BulkConnectButton" Content="{loc:Loc Key=BulkConnect}" />
+                <Button x:Name="BulkGroupButton" Content="{loc:Loc Key=BulkGroup}" />
+                <Button x:Name="BulkTagsButton" Content="{loc:Loc Key=BulkTags}" />
+                <Button x:Name="BulkDeleteButton" Content="{loc:Loc Key=BulkDelete}" />
+                <Button x:Name="BulkAllButton" Content="{loc:Loc Key=BulkAll}" />
+            </StackPanel>
+        </Border>
+
+        <!--  In einer Gruppe: der Weg zurück  -->
+        <ItemsControl
+            x:Name="Crumbs"
+            Margin="0,0,0,8"
+            AutomationProperties.Name="{loc:Loc Key=AllServers}"
+            DockPanel.Dock="Top"
+            IsVisible="False"
+            ItemsSource="{Binding HomeCrumbs}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="2" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:HomeCrumb">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button
+                            x:Name="Crumb"
+                            Content="{Binding Name, Converter={x:Static views:TabLooks.Visible}}"
+                            Tag="{Binding Path}"
+                            Theme="{StaticResource PlainButtonStyle}" />
+                        <Path
+                            Margin="2,0"
+                            VerticalAlignment="Center"
+                            Data="M0,0 L4,4 L0,8"
+                            Stroke="{DynamicResource MutedTextBrush}"
+                            StrokeThickness="1.2" />
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!--  Kein Server passt; ist der Text ein Ziel, verbindet der Knopf (oder Enter im Feld) dorthin  -->
+        <StackPanel
+            x:Name="NoMatches"
+            Margin="0,16,0,0"
+            DockPanel.Dock="Top"
+            IsVisible="False"
+            Spacing="10">
+            <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{loc:Loc Key=HomeNoMatches}" />
+            <Button
+                x:Name="QuickButton"
+                IsVisible="False"
+                ToolTip.Tip="{loc:Loc Key=QuickConnectDetail}" />
+        </StackPanel>
+
+        <Panel>
+            <!--  Noch kein Server: die Einführung  -->
+            <ScrollViewer x:Name="IntroPanel" IsVisible="{Binding HasNoProfiles}">
+                <StackPanel MaxWidth="640" HorizontalAlignment="Left" Spacing="14">
+                    <TextBlock
+                        x:Name="IntroTitle"
+                        AutomationProperties.HeadingLevel="2"
+                        FontSize="18"
+                        FontWeight="SemiBold"
+                        Text="{loc:Loc Key=IntroTitle}" />
+                    <TextBlock Text="{loc:Loc Key=IntroLead}" TextWrapping="Wrap" />
+                    <TextBlock FontWeight="SemiBold" Text="{loc:Loc Key=IntroStepAdd}" />
+                    <TextBlock
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{loc:Loc Key=IntroStepAddText}"
+                        TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="IntroAddButton" Content="{loc:Loc Key=AddServer}" />
+                        <Button x:Name="IntroImportButton" Content="{loc:Loc Key=IntroImportConfig}" />
+                    </StackPanel>
+                    <TextBlock FontWeight="SemiBold" Text="{loc:Loc Key=IntroStepConnect}" />
+                    <TextBlock
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{loc:Loc Key=IntroStepConnectText}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!--  Als Tabelle und beim Auswählen mehrerer: eine Zeile je Server, ein Klick auf einen Kopf sortiert  -->
+            <DockPanel x:Name="TablePanel" IsVisible="False">
+                <Grid
+                    Margin="12,0,12,4"
+                    ColumnDefinitions="*,220,160,110,36"
+                    ColumnSpacing="12"
+                    DockPanel.Dock="Top">
+                    <Button
+                        x:Name="TableNameHeader"
+                        Tag="Name"
+                        Theme="{StaticResource PlainButtonStyle}" />
+                    <Button
+                        x:Name="TableAddressHeader"
+                        Grid.Column="1"
+                        Tag="Address"
+                        Theme="{StaticResource PlainButtonStyle}" />
+                    <Button
+                        x:Name="TableGroupHeader"
+                        Grid.Column="2"
+                        Tag="Group"
+                        Theme="{StaticResource PlainButtonStyle}" />
+                    <Button
+                        x:Name="TableRecentHeader"
+                        Grid.Column="3"
+                        Tag="Recent"
+                        Theme="{StaticResource PlainButtonStyle}" />
+                </Grid>
+                <ListBox
+                    x:Name="ProfileTable"
+                    AutomationProperties.Name="{loc:Loc Key=Servers}"
+                    Background="Transparent"
+                    ItemsSource="{Binding HomeTable}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="models:ServerProfile">
+                            <Grid
+                                AutomationProperties.Name="{Binding Converter={x:Static views:HomeLooks.TileName}}"
+                                ColumnDefinitions="*,220,160,110,36"
+                                ColumnSpacing="12">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Border
+                                        Width="3"
+                                        Height="16"
+                                        VerticalAlignment="Center"
+                                        Background="{Binding ShownColor, Converter={x:Static views:TabLooks.Color}}"
+                                        CornerRadius="1.5" />
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    Text="{Binding Converter={x:Static views:HomeLooks.Subtitle}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    Text="{Binding Group, Converter={x:Static views:TabLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="3"
+                                    VerticalAlignment="Center"
+                                    Foreground="{DynamicResource SecondaryTextBrush}"
+                                    Text="{Binding LastConnected, Converter={x:Static views:HomeLooks.LastSeen}}" />
+                                <Button
+                                    x:Name="TileMore"
+                                    Grid.Column="4"
+                                    Width="28"
+                                    Height="28"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:HomeLooks.MoreName}}"
+                                    IsTabStop="False"
+                                    Tag="{Binding}"
+                                    Theme="{StaticResource PlainButtonStyle}"
+                                    ToolTip.Tip="{loc:Loc Key=MoreActions}">
+                                    <Path
+                                        Margin="2,0"
+                                        Data="M1,0 A1.2,1.2 0 1 0 1,0.01 M7,0 A1.2,1.2 0 1 0 7,0.01 M13,0 A1.2,1.2 0 1 0 13,0.01"
+                                        Stroke="{Binding $parent[Button].Foreground}"
+                                        StrokeLineCap="Round"
+                                        StrokeThickness="2.4" />
+                                </Button>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <!--  Die Kacheln: je Abschnitt die Überschrift und darunter bis zu vier Spalten, die die Breite füllen  -->
+            <ScrollViewer x:Name="TileScroller" IsVisible="False">
+                <ItemsControl x:Name="Sections" ItemsSource="{Binding HomeGroups}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProfileGroup">
+                            <StackPanel Margin="0,4,0,8">
+                                <!--  Eine Kachel lässt sich auf die Überschrift ziehen: Sie wechselt in diese Gruppe  -->
+                                <StackPanel
+                                    x:Name="GroupHeader"
+                                    Margin="-4,0,0,8"
+                                    Background="Transparent"
+                                    Orientation="Horizontal"
+                                    Spacing="2"
+                                    Tag="{Binding}">
+                                    <Button
+                                        x:Name="GroupToggle"
+                                        AutomationProperties.Name="{Binding Name, Converter={x:Static views:HomeLooks.GroupToggleName}}"
+                                        Tag="{Binding}"
+                                        Theme="{StaticResource PlainButtonStyle}"
+                                        ToolTip.Tip="{Binding Summary}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="10"
+                                                FontWeight="Bold"
+                                                IsVisible="{Binding Mark, Converter={x:Static views:HomeLooks.HasGroupLetters}}"
+                                                Text="{Binding Mark, Converter={x:Static views:HomeLooks.GroupLetters}}" />
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}" />
+                                            <Path
+                                                VerticalAlignment="Center"
+                                                Data="M0,0 L4,4 L8,0"
+                                                IsVisible="{Binding !IsCollapsed}"
+                                                Stroke="{Binding $parent[Button].Foreground}"
+                                                StrokeThickness="1.2" />
+                                            <Path
+                                                VerticalAlignment="Center"
+                                                Data="M0,0 L4,4 L0,8"
+                                                IsVisible="{Binding IsCollapsed}"
+                                                Stroke="{Binding $parent[Button].Foreground}"
+                                                StrokeThickness="1.2" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button
+                                        x:Name="GroupOpen"
+                                        AutomationProperties.Name="{Binding Name, Converter={x:Static views:HomeLooks.GroupOpenName}}"
+                                        IsVisible="{Binding HasSubgroups}"
+                                        Tag="{Binding}"
+                                        Theme="{StaticResource PlainButtonStyle}"
+                                        ToolTip.Tip="{loc:Loc Key=GroupOpen}">
+                                        <Path
+                                            VerticalAlignment="Center"
+                                            Data="M0,5 H10 M6,1 L10,5 L6,9"
+                                            Stroke="{Binding $parent[Button].Foreground}"
+                                            StrokeThickness="1.2" />
+                                    </Button>
+                                </StackPanel>
+                                <ItemsControl ItemsSource="{Binding Profiles}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Columns="{Binding $parent[views:ServerListView].TileColumns}" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="models:ServerProfile">
+                                            <Button
+                                                x:Name="Tile"
+                                                AutomationProperties.Name="{Binding Converter={x:Static views:HomeLooks.TileName}}"
+                                                Tag="{Binding}"
+                                                Theme="{StaticResource TileStyle}"
+                                                ToolTip.Tip="{Binding Converter={x:Static views:HomeLooks.Summary}}">
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                                    <!--  Das Quadrat: eigenes Zeichen, Logo des Systems, Terminal oder Anfangsbuchstabe  -->
+                                                    <Border
+                                                        Width="38"
+                                                        Height="38"
+                                                        VerticalAlignment="Center"
+                                                        CornerRadius="8"
+                                                        Theme="{StaticResource AvatarStyle}"
+                                                        ToolTip.Tip="{Binding System, Converter={x:Static views:HomeLooks.SystemName}}">
+                                                        <Panel>
+                                                            <TextBlock
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                FontSize="13"
+                                                                FontWeight="Bold"
+                                                                IsVisible="{Binding Converter={x:Static views:HomeLooks.ShowsLetters}}"
+                                                                Text="{Binding Converter={x:Static views:HomeLooks.TileText}}" />
+                                                            <Path
+                                                                Width="20"
+                                                                Height="20"
+                                                                Data="{Binding System, Converter={x:Static views:HomeLooks.SystemIcon}}"
+                                                                Fill="{DynamicResource IconBrush}"
+                                                                IsVisible="{Binding Converter={x:Static views:HomeLooks.ShowsSystem}}"
+                                                                Stretch="Uniform"
+                                                                Tag="system" />
+                                                            <Path
+                                                                HorizontalAlignment="Center"
+                                                                VerticalAlignment="Center"
+                                                                Data="M1,1 L6,6 L1,11 M8,11 H15"
+                                                                IsVisible="{Binding Converter={x:Static views:HomeLooks.ShowsTerminal}}"
+                                                                Stroke="{DynamicResource IconBrush}"
+                                                                StrokeThickness="1.5" />
+                                                        </Panel>
+                                                    </Border>
+                                                    <StackPanel
+                                                        Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        Spacing="2">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <Border
+                                                                Width="3"
+                                                                Height="12"
+                                                                VerticalAlignment="Center"
+                                                                Background="{Binding ShownColor, Converter={x:Static views:TabLooks.Color}}"
+                                                                CornerRadius="1.5"
+                                                                IsVisible="{Binding ShownColor, Converter={x:Static views:TabLooks.HasColor}}" />
+                                                            <TextBlock
+                                                                FontSize="13"
+                                                                FontWeight="SemiBold"
+                                                                Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                        <TextBlock
+                                                            FontSize="12"
+                                                            Foreground="{DynamicResource SecondaryTextBrush}"
+                                                            Text="{Binding Converter={x:Static views:HomeLooks.Subtitle}}"
+                                                            TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                    <Button
+                                                        x:Name="TileMore"
+                                                        Grid.Column="2"
+                                                        Width="28"
+                                                        Height="28"
+                                                        VerticalAlignment="Center"
+                                                        AutomationProperties.Name="{Binding Name, Converter={x:Static views:HomeLooks.MoreName}}"
+                                                        IsTabStop="False"
+                                                        Tag="{Binding}"
+                                                        Theme="{StaticResource PlainButtonStyle}"
+                                                        ToolTip.Tip="{loc:Loc Key=MoreActions}">
+                                                        <Path
+                                                            Margin="2,0"
+                                                            Data="M1,0 A1.2,1.2 0 1 0 1,0.01 M7,0 A1.2,1.2 0 1 0 7,0.01 M13,0 A1.2,1.2 0 1 0 13,0.01"
+                                                            Stroke="{Binding $parent[Button].Foreground}"
+                                                            StrokeLineCap="Round"
+                                                            StrokeThickness="2.4" />
+                                                    </Button>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Panel>
+    </DockPanel>
+</UserControl>

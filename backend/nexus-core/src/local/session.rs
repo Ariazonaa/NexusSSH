@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedReceiver;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, timeout};
 
 use super::{Pty, PtyReader};
@@ -74,6 +74,7 @@ pub(crate) async fn drive(
     profile: &Profile,
     size: (u32, u32),
     mut commands: UnboundedReceiver<Command>,
+    mut flow: watch::Receiver<bool>,
 ) -> Result<Option<u32>, (CloseReason, String)> {
     shared.state(session, SessionState::Connecting, None);
     let id = profile.host.clone();
@@ -108,7 +109,7 @@ pub(crate) async fn drive(
         .map_err(|error| (CloseReason::ConnectFailed, format!("{}: {error}", shell.name)))?;
     shared.connected_without_link(session, &profile.id);
 
-    let mut paused = false;
+    let mut paused = *flow.borrow_and_update();
     loop {
         tokio::select! {
             // Angehalten wird nichts abgeholt; der Rückstau bremst die Shell.
@@ -121,6 +122,7 @@ pub(crate) async fn drive(
                 last_words(shared, session, &mut reader).await;
                 return Ok(exit_status(code));
             }
+            Ok(()) = flow.changed() => paused = *flow.borrow_and_update(),
             command = commands.recv() => match command {
                 // Endet die Shell gerade, geht Getipptes ins Leere; ihr Ende kommt gleich über `wait`.
                 Some(Command::Input(bytes)) => {
@@ -129,7 +131,6 @@ pub(crate) async fn drive(
                 Some(Command::Resize(columns, rows)) => {
                     let _ = pty.resize(columns, rows);
                 }
-                Some(Command::Flow(pause)) => paused = pause,
                 Some(Command::Monitor(true)) => shared.emit(Event::MonitorUnavailable {
                     session,
                     message: "a local terminal has no server to measure".to_owned(),

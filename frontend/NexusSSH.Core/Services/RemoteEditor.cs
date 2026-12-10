@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using NexusSSH.Core.Models;
 
 namespace NexusSSH.Core.Services;
@@ -8,6 +9,9 @@ public interface IEditorHost
 {
     /// <summary>Öffnet die lokale Datei im Editor. <c>false</c>, wenn er sich nicht starten ließ.</summary>
     bool Launch(string localPath);
+
+    /// <summary>Ob es einen Editor gibt: einen eingestellten oder den des Systems. Ohne ihn wird nichts geholt.</summary>
+    bool HasEditor => true;
 
     /// <summary>Meldet jedes Speichern der Datei, bis das Ergebnis fallen gelassen wird. Beliebiger Thread.</summary>
     IDisposable Watch(string localPath, Action saved);
@@ -43,6 +47,12 @@ public enum EditOutcome
 
     /// <summary>Aus dem Namen lässt sich auf diesem Rechner kein Dateiname machen.</summary>
     BadName,
+
+    /// <summary>Es ist kein Editor eingestellt, und auf diesem Rechner fand sich keiner.</summary>
+    NoEditor,
+
+    /// <summary>Der Arbeitsordner ist nicht privat zu bekommen; es wurde nichts geholt.</summary>
+    NoFolder,
 }
 
 /// <summary>
@@ -73,6 +83,9 @@ public sealed class RemoteEditor : IDisposable
         _workDirectory = workDirectory;
         queue.Changed += OnTransfersChanged;
     }
+
+    /// <summary>Wohin geholt wird.</summary>
+    public string WorkFolder => _workDirectory;
 
     /// <summary>Die Datei ist geholt und im Editor offen: Name und Server.</summary>
     public event Action<string, string>? Opened;
@@ -120,6 +133,11 @@ public sealed class RemoteEditor : IDisposable
             return EditOutcome.TooLarge;
         }
 
+        if (!_host.HasEditor)
+        {
+            return EditOutcome.NoEditor;
+        }
+
         Edit? existing;
         lock (_gate)
         {
@@ -148,7 +166,15 @@ public sealed class RemoteEditor : IDisposable
             return EditOutcome.BadName;
         }
 
-        Directory.CreateDirectory(folder);
+        try
+        {
+            WorkFolders.Create(_workDirectory, folder);
+        }
+        catch (WorkFolderException)
+        {
+            return EditOutcome.NoFolder;
+        }
+
         var edit = new Edit(files, server, remotePath, local) { Stamp = modified is { } time ? (size, time) : null };
 
         // Vor dem Start eintragen: Das Ende des Downloads kann schneller gemeldet werden, als Download() zurückkehrt.
@@ -200,10 +226,22 @@ public sealed class RemoteEditor : IDisposable
             // Ein Upload ist durch: Wie die Datei am Server jetzt aussieht, ist der neue Stand zum Vergleichen.
             foreach (var edit in _edits.Where(edit => edit.Upload is not null))
             {
-                if (items.FirstOrDefault(item => item.Id == edit.Upload) is { State: TransferState.Completed or TransferState.Failed or TransferState.Cancelled })
+                if (items.FirstOrDefault(item => item.Id == edit.Upload) is { State: TransferState.Completed or TransferState.Failed or TransferState.Cancelled } done)
                 {
                     edit.Upload = null;
-                    _ = RefreshAsync(edit);
+                    var before = edit.Before;
+                    edit.Before = null;
+                    if (done.State == TransferState.Completed)
+                    {
+                        _ = RefreshAsync(edit);
+                    }
+                    else if (before is { } stand)
+                    {
+                        // Wie weit er kam, weiß hier niemand (oder ein anderer Transfer brachte die Datei): Was dort jetzt
+                        // anders steht, hat nicht dieser Editor geschrieben. Es gilt der Stand von davor – das nächste
+                        // Speichern fragt, statt still zu überschreiben.
+                        (edit.Stamp, edit.Content) = stand;
+                    }
                 }
             }
 
@@ -231,6 +269,13 @@ public sealed class RemoteEditor : IDisposable
 
         foreach (var edit in ready)
         {
+            // Bevor der Editor sie anfasst: Das ist, was am Server steht.
+            var content = HashOf(edit.LocalPath);
+            lock (_gate)
+            {
+                edit.Content = content;
+            }
+
             if (!_host.Launch(edit.LocalPath))
             {
                 lock (_gate)
@@ -258,6 +303,7 @@ public sealed class RemoteEditor : IDisposable
         // der Benutzer. Verglichen wird nur, wenn der Stand bekannt ist: Während ein eigener Upload läuft, ist er es
         // nicht – der ändert die Datei ja gerade selbst.
         (long Size, DateTimeOffset Modified)? known;
+        byte[]? content;
         lock (_gate)
         {
             if (edit.Asking)
@@ -265,7 +311,7 @@ public sealed class RemoteEditor : IDisposable
                 return;
             }
 
-            known = edit.Stamp;
+            (known, content) = (edit.Stamp, edit.Content);
             edit.Asking = OverwriteChanged is not null && known is not null;
         }
 
@@ -273,7 +319,7 @@ public sealed class RemoteEditor : IDisposable
         {
             try
             {
-                if (await StampAsync(edit).ConfigureAwait(false) != stamp && !await ask(edit.Name, edit.Server).ConfigureAwait(false))
+                if (await ChangedAsync(edit, stamp, content).ConfigureAwait(false) && !await ask(edit.Name, edit.Server).ConfigureAwait(false))
                 {
                     Kept?.Invoke(edit.Name, edit.Server);
                     return;
@@ -294,13 +340,57 @@ public sealed class RemoteEditor : IDisposable
         }
 
         Uploading?.Invoke(edit.Name, edit.Server);
+        content = HashOf(edit.LocalPath);
+        (string? Upload, (long Size, DateTimeOffset Modified)? Stamp, byte[]? Content) previous;
         lock (_gate)
         {
-            edit.Stamp = null;
+            // Beginnt dieser nicht, gilt wieder, was davor galt – auch ein Upload, der noch läuft.
+            previous = (edit.Upload, edit.Stamp, edit.Content);
+
+            // Läuft schon einer, bleibt der Stand von vor dem ersten: Was der brachte, ist nicht sicher dort.
+            if (edit.Upload is null)
+            {
+                edit.Before = (edit.Stamp, edit.Content);
+            }
+
+            // Ab hier läuft einer, auch wenn seine Kennung erst gleich kommt: Bis dahin kann der vorige fertig werden. Dessen Ende
+            // zählt dann nicht mehr (er legte sonst seinen Stand über den des neuen), und ein Nachsehen nach ihm setzt keinen Stand.
+            (edit.Stamp, edit.Content, edit.Upload) = (null, content, string.Empty);
         }
 
-        // Zurück unter dem Namen, den die Datei auf dem Server hat – hier kann sie anders heißen.
-        var upload = edit.Files.Upload(edit.LocalPath, RemotePath.Parent(edit.RemotePath) ?? RemotePath.Root, RemotePath.Name(edit.RemotePath));
+        // Zurück unter dem Namen, den die Datei auf dem Server hat – hier kann sie anders heißen. Nur der Inhalt: Die Rechte der
+        // Arbeitskopie sind die dieses Rechners (umask), mit „Zeit und Rechte erhalten“ würde aus 0600 am Server sonst 0644.
+        string upload;
+        try
+        {
+            upload = edit.Files.Upload(edit.LocalPath, RemotePath.Parent(edit.RemotePath) ?? RemotePath.Root, RemotePath.Name(edit.RemotePath), preserve: false);
+        }
+        catch
+        {
+            // Begonnen hat keiner: Ohne Kennung bliebe der Platzhalter für immer, und kein Ende gäbe den Stand von davor zurück. Lief
+            // schon einer, behält er seine Kennung – sein Ende setzt den Stand –, und der Stand von vor ihm bleibt für den Fall, dass er
+            // nicht fertig wird. Lief keiner, gilt wieder der Stand von davor.
+            lock (_gate)
+            {
+                if (edit.Upload == string.Empty)
+                {
+                    (edit.Upload, edit.Stamp, edit.Content) = previous.Upload is null ? (null, edit.Before?.Stamp, edit.Before?.Content) : previous;
+                    if (previous.Upload is null)
+                    {
+                        edit.Before = null;
+                    }
+                }
+            }
+
+            // Wurde der laufende fertig, solange er keine Kennung hatte, sieht das erst ein neuer Blick.
+            if (previous.Upload is not null)
+            {
+                OnTransfersChanged();
+            }
+
+            throw;
+        }
+
         lock (_gate)
         {
             edit.Upload = upload;
@@ -309,13 +399,55 @@ public sealed class RemoteEditor : IDisposable
         OnTransfersChanged();
     }
 
-    // Größe und Änderungszeit der Datei am Server, wie die Liste ihres Verzeichnisses sie nennt; `null`, wenn es
-    // sie dort nicht mehr gibt.
-    private static async Task<(long Size, DateTimeOffset Modified)?> StampAsync(Edit edit)
+    // Ob die Datei am Server eine andere ist als die mit diesem Stand und diesem Inhalt. Nennt die Liste die Zeit nur grob
+    // oder gar nicht, entscheidet der Inhalt; ist einer der beiden nicht bekannt, gilt sie nicht als unverändert.
+    private static async Task<bool> ChangedAsync(Edit edit, (long Size, DateTimeOffset Modified) known, byte[]? content)
+    {
+        if (await EntryAsync(edit).ConfigureAwait(false) is not { } entry || (entry.Size, entry.Modified) != known)
+        {
+            return true;
+        }
+
+        if (entry.TimeTells)
+        {
+            return false;
+        }
+
+        try
+        {
+            return content is null
+                || await RemoteContent.HashAsync(edit.Files, edit.RemotePath, entry.Size).ConfigureAwait(false) is not { } there
+                || !there.AsSpan().SequenceEqual(content);
+        }
+        catch (RemoteFileException)
+        {
+            return true;
+        }
+    }
+
+    // Die Datei am Server, wie die Liste ihres Verzeichnisses sie nennt; `null`, wenn es sie dort nicht mehr gibt.
+    private static async Task<RemoteEntry?> EntryAsync(Edit edit)
     {
         var name = RemotePath.Name(edit.RemotePath);
         var entries = await edit.Files.ListAsync(RemotePath.Parent(edit.RemotePath) ?? RemotePath.Root).ConfigureAwait(false);
-        return entries.FirstOrDefault(entry => entry.Name == name) is { } entry ? (entry.Size, entry.Modified) : null;
+        return entries.FirstOrDefault(entry => entry.Name == name);
+    }
+
+    private static async Task<(long Size, DateTimeOffset Modified)?> StampAsync(Edit edit)
+        => await EntryAsync(edit).ConfigureAwait(false) is { } entry ? (entry.Size, entry.Modified) : null;
+
+    // Was in der lokalen Datei steht; `null`, wenn sie sich gerade nicht lesen lässt.
+    private static byte[]? HashOf(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return SHA256.HashData(stream);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private async Task RefreshAsync(Edit edit)
@@ -362,6 +494,17 @@ public sealed class RemoteEditor : IDisposable
         /// <summary>Größe und Änderungszeit am Server, wie zuletzt gesehen; <c>null</c>: unbekannt, es wird nicht verglichen.</summary>
         public (long Size, DateTimeOffset Modified)? Stamp { get; set; }
 
+        /// <summary>
+        /// Was nach allem, was hier bekannt ist, in der Datei am Server steht (SHA-256): das Geholte oder zuletzt
+        /// Hochgeladene; <c>null</c>: unbekannt.
+        /// </summary>
+        public byte[]? Content { get; set; }
+
+        /// <summary>
+        /// <see cref="Stamp"/> und <see cref="Content"/> von vor dem laufenden Upload; gelten wieder, wenn er nicht fertig wird.
+        /// </summary>
+        public ((long Size, DateTimeOffset Modified)? Stamp, byte[]? Content)? Before { get; set; }
+
         /// <summary>Der Benutzer wird gerade gefragt; ein weiteres Speichern wartet auf seine Antwort.</summary>
         public bool Asking { get; set; }
 
@@ -371,10 +514,78 @@ public sealed class RemoteEditor : IDisposable
 }
 
 /// <summary>
+/// Welches Programm gestartet wird – je System. Nie wird die Datei dem System zum Öffnen gegeben (<c>xdg-open</c>):
+/// Dann bestimmte ihr Typ, also der Server, das Programm.
+/// </summary>
+public static class EditorChoice
+{
+    /// <summary>Die Editoren, nach denen unter Linux gesucht wird, wenn keiner eingestellt ist – in dieser Reihenfolge.</summary>
+    public static IReadOnlyList<string> LinuxEditors { get; } = ["gnome-text-editor", "kate", "kwrite", "mousepad", "xed", "gedit"];
+
+    /// <summary>Der eingestellte Editor, sonst der des Systems; <c>null</c>, wenn es keinen gibt.</summary>
+    /// <param name="find">Findet unter Linux ein Programm nach seinem Namen (<see cref="ProgramFinder.Find"/>).</param>
+    public static string? Editor(string? configured, SystemKind system, Func<string, string?> find)
+        => !string.IsNullOrWhiteSpace(configured) ? Program(configured, system, find)
+            : system == SystemKind.Windows ? ProcessEditorHost.DefaultEditor
+            : LinuxEditors.Select(find).FirstOrDefault(path => path is not null);
+
+    /// <summary>
+    /// Was der Benutzer eingetragen hat, zum Starten. Unter Windows genau das; unter Linux ein absoluter Pfad oder ein
+    /// Name, der im <c>PATH</c> gesucht wird – ein relativer Pfad hinge am aktuellen Ordner und gilt nicht.
+    /// </summary>
+    public static string? Program(string configured, SystemKind system, Func<string, string?> find)
+        => system == SystemKind.Windows ? configured
+            : configured.Trim() is var name && name.StartsWith('/') ? name
+            : find(name);
+}
+
+/// <summary>
 /// Der echte Rechner: startet den eingestellten Editor als Prozess und beobachtet die Datei mit dem Dateisystem.
 /// </summary>
-public sealed class ProcessEditorHost(Func<string> editorPath, Func<string>? comparePath = null) : IEditorHost
+/// <param name="editorPath">Der eingestellte Editor; leer = der des Systems (<see cref="EditorChoice"/>).</param>
+/// <param name="comparePath">Das eingestellte Vergleichsprogramm.</param>
+/// <param name="system">Das System, nach dem sich die Auswahl richtet; sonst das laufende.</param>
+/// <param name="find">Findet ein Programm nach seinem Namen; sonst <see cref="ProgramFinder.Find"/>.</param>
+/// <param name="start">Startet einen Prozess und sagt, ob es ging; sonst wirklich.</param>
+public sealed class ProcessEditorHost(
+    Func<string> editorPath,
+    Func<string>? comparePath = null,
+    SystemKind? system = null,
+    Func<string, string?>? find = null,
+    Func<ProcessStartInfo, bool>? start = null) : IEditorHost
 {
+    private readonly SystemKind _system = system ?? HostSystem.Current;
+    private readonly Func<string, string?> _find = find ?? ProgramFinder.Find;
+    private readonly Func<ProcessStartInfo, bool> _start = start ?? Run;
+
+    public bool HasEditor => !string.IsNullOrWhiteSpace(editorPath()) || EditorChoice.Editor(null, _system, _find) is not null;
+
+    private static bool Run(ProcessStartInfo info)
+    {
+        using var process = Process.Start(info);
+        return process is not null;
+    }
+
+    // Das Programm mit Argumenten als Liste, nie als Befehlszeile – die Namen der Dateien kommen vom Server.
+    // UseShellExecute bleibt aus: Gestartet wird das Programm, nie das, was der Server geliefert hat.
+    private bool TryStart(string program, IEnumerable<string> arguments)
+    {
+        try
+        {
+            var info = new ProcessStartInfo(program) { UseShellExecute = false };
+            foreach (var argument in arguments)
+            {
+                info.ArgumentList.Add(argument);
+            }
+
+            return _start(info);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Die Argumente für das Vergleichsprogramm: die beiden Dateien – bei VS Code mit <c>--diff</c> davor, sonst
     /// öffnete es sie nur nebeneinander. WinMerge, Beyond Compare, Meld und KDiff3 nehmen zwei Pfade.
@@ -404,25 +615,12 @@ public sealed class ProcessEditorHost(Func<string> editorPath, Func<string>? com
             return CompareOutcome.NotAProgram;
         }
 
-        try
-        {
-            // Wie beim Editor: Gestartet wird das Programm, die Dateien sind nur Argumente.
-            var start = new ProcessStartInfo(program) { UseShellExecute = false };
-            foreach (var argument in CompareArguments(program, left, right))
-            {
-                start.ArgumentList.Add(argument);
-            }
-
-            using var process = Process.Start(start);
-            return process is not null ? CompareOutcome.Started : CompareOutcome.Failed;
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-        {
-            return CompareOutcome.Failed;
-        }
+        return EditorChoice.Program(program, _system, _find) is { } found && TryStart(found, CompareArguments(found, left, right))
+            ? CompareOutcome.Started
+            : CompareOutcome.Failed;
     }
 
-    /// <summary>Editor, wenn nichts eingestellt ist. Unter Windows überall vorhanden.</summary>
+    /// <summary>Der Editor von Windows, wenn nichts eingestellt ist – dort überall vorhanden.</summary>
     public const string DefaultEditor = "notepad.exe";
 
     /// <summary>
@@ -435,72 +633,153 @@ public sealed class ProcessEditorHost(Func<string> editorPath, Func<string>? com
 
     public bool Launch(string localPath)
     {
-        var editor = string.IsNullOrWhiteSpace(editorPath()) ? DefaultEditor : editorPath();
-
         // Ein Skript als Editor nur mit einem Namen ohne Sonderzeichen; und nur eine Datei – hat der Server statt
         // ihrer ein Verzeichnis geliefert, bekommt der Editor es nicht als Ordner zu öffnen.
-        if ((IsScript(editor) && !IsPlainPath(localPath)) || !File.Exists(localPath))
-        {
-            return false;
-        }
-
-        try
-        {
-            // UseShellExecute bleibt aus und die Datei ist nur ein Argument: Gestartet wird der Editor, nie das,
-            // was der Server geliefert hat.
-            var start = new ProcessStartInfo(editor) { UseShellExecute = false };
-            start.ArgumentList.Add(localPath);
-            using var process = Process.Start(start);
-            return process is not null;
-        }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-        {
-            return false;
-        }
+        return EditorChoice.Editor(editorPath(), _system, _find) is { } editor
+            && (!IsScript(editor) || IsPlainPath(localPath))
+            && File.Exists(localPath)
+            && TryStart(editor, [localPath]);
     }
 
     public IDisposable Watch(string localPath, Action saved) => new SaveWatcher(localPath, saved);
+}
+
+/// <summary>
+/// Meldet ein Speichern erst, wenn die Datei kurz zur Ruhe gekommen ist: Editoren schreiben in mehreren
+/// Schritten (leeren, schreiben, umbenennen), und jeder davon löst ein Ereignis aus.
+/// <para>
+/// Geht das Beobachten nicht (unter Linux sind die Beobachter je Benutzer knapp: „user limit … inotify instances“) oder läuft
+/// es über, schaut er jede Sekunde selbst nach Größe und Zeit der Datei – still nichts mehr hochzuladen wäre schlimmer.
+/// </para>
+/// </summary>
+internal sealed class SaveWatcher : IDisposable
+{
+    private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan Every = TimeSpan.FromSeconds(1);
+
+    private readonly TimeSpan _every;
+
+    private readonly string _path;
+    private readonly FileSystemWatcher _watcher;
+    private readonly Timer _timer;
+    private readonly Lock _gate = new();
+    private Timer? _poll;
+    private (long Size, DateTime Written)? _seen;
+
+    // Ein neuer Stand, den erst ein Blick sah; gemeldet wird er, wenn der nächste ihn wieder sieht.
+    private (long Size, DateTime Written)? _moving;
+
+    /// <param name="path">Die Datei.</param>
+    /// <param name="saved">Wird nach jedem Speichern gerufen, beliebiger Thread.</param>
+    /// <param name="enable">Schaltet die Ereignisse des Beobachters an; die Tests lassen das scheitern.</param>
+    /// <param name="every">Wie oft er ohne Beobachter nachsieht; die Tests sehen selbst nach (<see cref="Look"/>).</param>
+    public SaveWatcher(string path, Action saved, Action<FileSystemWatcher>? enable = null, TimeSpan? every = null)
+    {
+        _path = path;
+        _every = every ?? Every;
+        _timer = new Timer(_ => saved());
+        _watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+        };
+        _watcher.Changed += (_, _) => Touch();
+        _watcher.Created += (_, _) => Touch();
+        _watcher.Renamed += (_, _) => Touch();
+
+        // Was dabei verloren ging, kann ein Speichern gewesen sein.
+        _watcher.Error += (_, _) =>
+        {
+            Touch();
+            Poll();
+        };
+        try
+        {
+            (enable ?? (watcher => watcher.EnableRaisingEvents = true))(_watcher);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            Poll();
+        }
+    }
+
+    public void Dispose()
+    {
+        _watcher.Dispose();
+        lock (_gate)
+        {
+            _poll?.Dispose();
+            _poll = null;
+        }
+
+        _timer.Dispose();
+    }
+
+    // Von jetzt an selbst nachsehen; was die Datei gerade ist, gilt als gesehen.
+    private void Poll()
+    {
+        lock (_gate)
+        {
+            if (_poll is not null)
+            {
+                return;
+            }
+
+            _seen = Stamp();
+            _poll = new Timer(_ => Look(), null, _every, _every);
+        }
+    }
 
     /// <summary>
-    /// Meldet ein Speichern erst, wenn die Datei kurz zur Ruhe gekommen ist: Editoren schreiben in mehreren
-    /// Schritten (leeren, schreiben, umbenennen), und jeder davon löst ein Ereignis aus.
+    /// Einmal nachsehen (sonst der Timer). Gemeldet wird erst, wenn zwei Blicke nacheinander denselben neuen Stand sehen: Schreibt der
+    /// Editor gerade noch, sähe der erste Blick eine halbe Datei, und die ginge hoch.
     /// </summary>
-    private sealed class SaveWatcher : IDisposable
+    internal void Look()
     {
-        private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(500);
-
-        private readonly FileSystemWatcher _watcher;
-        private readonly Timer _timer;
-
-        public SaveWatcher(string path, Action saved)
+        var now = Stamp();
+        lock (_gate)
         {
-            _timer = new Timer(_ => saved());
-            _watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
+            // Fehlt die Datei gerade (ein Editor schreibt sie neu), ist das kein Stand: Zwei Blicke ins Leere sind kein Speichern.
+            if (_poll is null || now is null || now == _seen)
             {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
-            };
-            _watcher.Changed += (_, _) => Touch();
-            _watcher.Created += (_, _) => Touch();
-            _watcher.Renamed += (_, _) => Touch();
-            _watcher.EnableRaisingEvents = true;
+                _moving = null;
+                return;
+            }
+
+            if (_moving != now)
+            {
+                _moving = now;
+                return;
+            }
+
+            (_seen, _moving) = (now, null);
         }
 
-        public void Dispose()
-        {
-            _watcher.Dispose();
-            _timer.Dispose();
-        }
+        Touch();
+    }
 
-        private void Touch()
+    // Größe und Zeit der Datei; `null`, solange sie fehlt (ein Editor schreibt sie gerade neu).
+    private (long Size, DateTime Written)? Stamp()
+    {
+        try
         {
-            try
-            {
-                _timer.Change(Quiet, Timeout.InfiniteTimeSpan);
-            }
-            catch (ObjectDisposedException)
-            {
-                // Das Ereignis kam, während aufgeräumt wurde.
-            }
+            var file = new FileInfo(_path);
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private void Touch()
+    {
+        try
+        {
+            _timer.Change(Quiet, Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Das Ereignis kam, während aufgeräumt wurde.
         }
     }
 }

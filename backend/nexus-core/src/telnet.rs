@@ -6,10 +6,12 @@
 //!
 //! [`Telnet`] ist die Aushandlung als reine Zustandsmaschine (ohne Netz, also prüfbar), [`drive`] die Sitzung.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 
 use crate::core::Shared;
 use crate::profiles::Profile;
@@ -32,6 +34,12 @@ const WINDOW_SIZE: u8 = 31;
 
 /// Länger als das ist keine Unterverhandlung, die hier jemand versteht; der Rest wird verworfen.
 const MAX_SUBNEGOTIATION: usize = 256;
+
+/// Stehen so viele Bytes an Antworten aus, wird erst weitergelesen, wenn der Server sie abgeholt hat.
+const MAX_ANSWERS: usize = 64 * 1024;
+
+/// So viel Platz behält die Sitzung nicht, wenn nichts mehr hinaus muss.
+const LARGE: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -223,6 +231,16 @@ impl Telnet {
     }
 }
 
+/// So viele Bytes sind hinaus; `true`, wenn nichts mehr wartet. Der Platz für etwas Großes (Eingefügtes) geht dann zurück.
+fn written(outgoing: &mut VecDeque<u8>, count: usize) -> bool {
+    outgoing.drain(..count);
+    if outgoing.is_empty() && outgoing.capacity() >= LARGE {
+        *outgoing = VecDeque::new();
+    }
+
+    outgoing.is_empty()
+}
+
 fn clamp(size: (u32, u32)) -> (u16, u16) {
     let side = |value: u32| u16::try_from(value.max(1)).unwrap_or(u16::MAX);
     (side(size.0), side(size.1))
@@ -236,6 +254,7 @@ pub(crate) async fn drive(
     profile: &Profile,
     size: (u32, u32),
     mut commands: UnboundedReceiver<Command>,
+    mut flow: watch::Receiver<bool>,
 ) -> Result<(), (CloseReason, String)> {
     shared.state(session, SessionState::Connecting, None);
     let stream = match crate::dial::tcp(profile).await {
@@ -251,26 +270,43 @@ pub(crate) async fn drive(
     let mut telnet = Telnet::new(size).terminal(profile.term.as_deref().unwrap_or(crate::profiles::DEFAULT_TERM));
     let mut buffer = vec![0_u8; 16 * 1024];
     let (mut output, mut reply) = (Vec::new(), Vec::new());
-    let mut paused = false;
+    let mut paused = *flow.borrow_and_update();
+
+    // Was noch hinaus muss. Geschrieben wird neben dem Lesen, nie darauf gewartet: Ein Server, der erst alles schreibt und
+    // dann liest, nähme es sonst nicht ab, solange hier niemand liest.
+    let mut outgoing = VecDeque::new();
+    let mut answers = 0;
     loop {
         tokio::select! {
-            // Angehalten wird nichts mehr abgeholt; der Rückstau bremst den Server.
-            read = reader.read(&mut buffer), if !paused => {
+            // Angehalten wird nichts mehr abgeholt; der Rückstau bremst den Server. Ebenso, wenn er lauter Fragen stellt
+            // und die Antworten nicht abholt – sonst wüchsen sie ohne Grenze.
+            read = reader.read(&mut buffer), if !paused && answers < MAX_ANSWERS => {
                 let count = read.map_err(lost)?;
                 if count == 0 {
                     return Ok(());
                 }
 
                 telnet.receive(&buffer[..count], &mut output, &mut reply);
+                answers += reply.len();
                 if !output.is_empty() {
                     shared.sink.output(session, &output);
                     output.clear();
                 }
             }
+            sent = writer.write(outgoing.as_slices().0), if !outgoing.is_empty() => {
+                let count = sent.map_err(lost)?;
+                if count == 0 {
+                    return Err(lost(std::io::ErrorKind::WriteZero.into()));
+                }
+
+                if written(&mut outgoing, count) {
+                    answers = 0;
+                }
+            }
+            Ok(()) = flow.changed() => paused = *flow.borrow_and_update(),
             command = commands.recv() => match command {
-                Some(Command::Input(bytes)) => writer.write_all(&telnet.encode(&bytes)).await.map_err(lost)?,
+                Some(Command::Input(bytes)) => outgoing.extend(telnet.encode(&bytes)),
                 Some(Command::Resize(columns, rows)) => telnet.resize((columns, rows), &mut reply),
-                Some(Command::Flow(pause)) => paused = pause,
                 // Über Telnet lässt sich nichts messen: Das sagt die Sitzung einmal, statt zu schweigen.
                 Some(Command::Monitor(true)) => shared.emit(Event::MonitorUnavailable {
                     session,
@@ -284,8 +320,7 @@ pub(crate) async fn drive(
         }
 
         if !reply.is_empty() {
-            writer.write_all(&reply).await.map_err(lost)?;
-            reply.clear();
+            outgoing.extend(reply.drain(..));
         }
     }
 }
@@ -298,6 +333,20 @@ mod tests {
         let (mut output, mut reply) = (Vec::new(), Vec::new());
         telnet.receive(input, &mut output, &mut reply);
         (output, reply)
+    }
+
+    #[test]
+    fn the_room_for_something_large_is_given_back_once_it_is_sent() {
+        let mut outgoing = VecDeque::from(vec![0; LARGE]);
+        assert!(!written(&mut outgoing, LARGE - 1));
+        assert_eq!(outgoing.len(), 1);
+        assert!(written(&mut outgoing, 1));
+        assert!(outgoing.capacity() < LARGE);
+
+        // Der für Getipptes bleibt.
+        outgoing.extend([0; 100]);
+        assert!(written(&mut outgoing, 100));
+        assert!(outgoing.capacity() >= 100);
     }
 
     #[test]

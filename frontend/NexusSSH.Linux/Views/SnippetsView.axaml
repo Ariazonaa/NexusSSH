@@ -1,0 +1,174 @@
+<!--
+    Gespeicherte Befehle (Snippets) verwalten – eine Seite der Startseite. Links die Liste, nach Ordnern gegliedert (die erste Zeile eines
+    Ordners trägt seinen Namen), rechts der gewählte Befehl samt Ordner. ↑ ↓ (auch Alt+Pfeil in der Liste) verschieben ihn in seinem
+    Ordner. Gespeichert wird bei jeder Änderung; einen Knopf dafür gibt es nicht.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.SnippetsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:SnippetsEditorViewModel">
+    <DockPanel>
+        <Grid
+            Margin="0,0,0,12"
+            ColumnDefinitions="*,Auto,Auto,Auto,Auto"
+            ColumnSpacing="6"
+            DockPanel.Dock="Top">
+            <TextBlock
+                AutomationProperties.HeadingLevel="1"
+                Text="{loc:Loc Key=SnippetsTitle}"
+                Theme="{StaticResource PageTitleStyle}" />
+            <!--  Im Ordner nach oben und nach unten  -->
+            <Button
+                x:Name="SnippetMoveUpButton"
+                Grid.Column="1"
+                Width="32"
+                Height="32"
+                AutomationProperties.Name="{loc:Loc Key=SnippetMoveUp}"
+                IsEnabled="{Binding CanMoveUp}"
+                ToolTip.Tip="{loc:Loc Key=SnippetMoveUp}">
+                <Path
+                    Data="M0,6 L5,1 L10,6 M5,1 V12"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1.4" />
+            </Button>
+            <Button
+                x:Name="SnippetMoveDownButton"
+                Grid.Column="2"
+                Width="32"
+                Height="32"
+                AutomationProperties.Name="{loc:Loc Key=SnippetMoveDown}"
+                IsEnabled="{Binding CanMoveDown}"
+                ToolTip.Tip="{loc:Loc Key=SnippetMoveDown}">
+                <Path
+                    Data="M0,6 L5,11 L10,6 M5,11 V0"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1.4" />
+            </Button>
+            <Button
+                x:Name="SnippetRemoveButton"
+                Grid.Column="3"
+                AutomationProperties.Name="{loc:Loc Key=SnippetRemove}"
+                Content="{loc:Loc Key=SnippetRemove}"
+                IsEnabled="{Binding HasSelection}" />
+            <Button
+                x:Name="SnippetAddButton"
+                Grid.Column="4"
+                Margin="6,0,0,0"
+                AutomationProperties.Name="{loc:Loc Key=SnippetAdd}"
+                Theme="{StaticResource DraftButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path
+                        VerticalAlignment="Center"
+                        Data="M6,0 V12 M0,6 H12"
+                        Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1.4" />
+                    <TextBlock VerticalAlignment="Center" Text="{loc:Loc Key=SnippetAdd}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+        <Grid ColumnDefinitions="280,*" ColumnSpacing="20">
+            <ListBox
+                x:Name="SnippetList"
+                AutomationProperties.Name="{loc:Loc Key=SnippetsTitle}"
+                Background="{DynamicResource RaisedBackgroundBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource CardCornerRadius}"
+                ItemsSource="{Binding Rows}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SnippetRow">
+                        <StackPanel>
+                            <!--  Die erste Zeile eines Ordners trägt seinen Namen  -->
+                            <StackPanel
+                                Margin="0,6,0,4"
+                                IsVisible="{Binding HasHeading}"
+                                Orientation="Horizontal"
+                                Spacing="6">
+                                <Path
+                                    VerticalAlignment="Center"
+                                    Data="M1,3 H6 L7.5,4.5 H15 V13 H1 Z"
+                                    Stroke="{DynamicResource FolderIconBrush}"
+                                    StrokeThickness="1.2" />
+                                <TextBlock
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Foreground="{DynamicResource SecondaryTextBrush}"
+                                    Text="{Binding Heading, Converter={x:Static views:TabLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock
+                                Margin="{Binding Folder, Converter={x:Static views:ManageLooks.SnippetIndent}}"
+                                Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}"
+                                TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <!--  Noch kein Befehl  -->
+            <TextBlock
+                Grid.Column="1"
+                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                IsVisible="{Binding !HasSelection}"
+                Text="{loc:Loc Key=SnippetsEmpty}"
+                TextWrapping="Wrap" />
+            <!--  Das Formular hat den gewählten Befehl als Quelle; ohne gewählten ist es nicht zu sehen  -->
+            <Panel Grid.Column="1" IsVisible="{Binding HasSelection}">
+                <Grid
+                    x:Name="SnippetForm"
+                    x:DataType="vm:SnippetRow"
+                    RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto"
+                    RowSpacing="6">
+                    <TextBlock Text="{loc:Loc Key=SnippetName}" />
+                    <TextBox
+                        x:Name="SnippetNameBox"
+                        Grid.Row="1"
+                        AutomationProperties.Name="{loc:Loc Key=SnippetName}"
+                        MaxLength="200"
+                        Text="{Binding Name, Mode=TwoWay}" />
+                    <!--
+                        Der Ordner: schlägt die vorhandenen vor, ein neuer Name legt einen an, leer heißt ohne. Er gilt erst mit Enter oder
+                        beim Verlassen des Feldes – sonst wanderte die Zeile links bei jedem Buchstaben in einen anderen Ordner.
+                    -->
+                    <TextBlock
+                        Grid.Row="2"
+                        Margin="0,6,0,0"
+                        Text="{loc:Loc Key=SnippetFolder}" />
+                    <AutoCompleteBox
+                        x:Name="SnippetFolderBox"
+                        Grid.Row="3"
+                        AutomationProperties.Name="{loc:Loc Key=SnippetFolder}"
+                        FilterMode="ContainsOrdinal"
+                        MinimumPrefixLength="0"
+                        PlaceholderText="{loc:Loc Key=SnippetNoFolder}" />
+                    <!--  Der Befehl selbst: mehrere Zeilen sind erlaubt, jede wird wie mit Enter abgeschickt  -->
+                    <DockPanel Grid.Row="4" Margin="0,6,0,0">
+                        <TextBlock DockPanel.Dock="Top" Text="{loc:Loc Key=SnippetText}" />
+                        <TextBox
+                            x:Name="SnippetTextBox"
+                            MinHeight="120"
+                            Margin="0,6,0,0"
+                            AcceptsReturn="True"
+                            AutomationProperties.Name="{loc:Loc Key=SnippetText}"
+                            FontFamily="{StaticResource MonoFont}"
+                            Text="{Binding Text, Mode=TwoWay}"
+                            TextWrapping="NoWrap" />
+                    </DockPanel>
+                    <CheckBox
+                        Grid.Row="5"
+                        Content="{loc:Loc Key=SnippetRun}"
+                        IsChecked="{Binding Run, Mode=TwoWay}" />
+                    <TextBlock
+                        Grid.Row="6"
+                        FontSize="12"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{loc:Loc Key=SnippetsHint}"
+                        TextWrapping="Wrap" />
+                </Grid>
+            </Panel>
+        </Grid>
+    </DockPanel>
+</UserControl>

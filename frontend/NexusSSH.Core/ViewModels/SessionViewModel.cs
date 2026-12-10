@@ -36,6 +36,9 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
     private readonly Func<SessionViewModel, IServerConnection?>? _share;
     private IServerConnection _connection;
     private CancellationTokenSource _promptCancellation = new();
+
+    // Fällt, sobald die Verbindung gerade nichts mehr fragen kann (ConnectionPrompt.Settled).
+    private TaskCompletionSource _settled = NewSettled();
     private int _columns = 80;
     private int _rows = 24;
     private readonly Func<SessionViewModel, SessionViewModel?>? _leader;
@@ -76,6 +79,9 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
 
     /// <summary>Die Sitzung versucht gerade von selbst, eine abgerissene Verbindung wieder aufzubauen.</summary>
     public bool IsRetrying => _attempt > 0;
+
+    /// <summary>Der wievielte Versuch das ist; 0, wenn sie gerade nichts von selbst versucht.</summary>
+    public int Attempt => _attempt;
 
     private DateTimeOffset? _retryDue;
 
@@ -165,6 +171,13 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
     [NotifyPropertyChangedFor(nameof(Title))]
     public partial string? CustomTitle { get; private set; }
 
+    /// <summary>
+    /// Ob <see cref="CustomTitle"/> vom Server kommt (der Name eines Fensters von tmux) und nicht vom Benutzer. Am Reiter
+    /// macht das keinen Unterschied; in den Titel des Fensters kommt er dann nicht (<see cref="Services.WindowTitle"/>).
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsTitleFromServer { get; private set; }
+
     /// <summary>Der Titel, den ein Programm auf dem Server gesetzt hat (OSC 0/2) – fremder Text, schon gesäubert.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Title))]
@@ -250,10 +263,19 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
     public const int MaxTitleLength = 60;
 
     /// <summary>Gibt dem Tab einen eigenen Namen; leer nimmt ihn wieder weg.</summary>
-    public void Rename(string? title)
+    /// <param name="fromServer">Der Name kommt vom Server, nicht vom Benutzer (<see cref="IsTitleFromServer"/>).</param>
+    public void Rename(string? title, bool fromServer = false)
     {
         var text = TitleText(title);
+
+        // In dieser Reihenfolge, damit ein Name vom Server nie auch nur kurz als einer vom Benutzer dasteht.
+        if (fromServer)
+        {
+            IsTitleFromServer = true;
+        }
+
         CustomTitle = text.Length > 0 ? text : null;
+        IsTitleFromServer = fromServer;
     }
 
     /// <summary>Das Terminal meldet den Titel, den der Server gesetzt hat. Er gilt, bis der Server einen anderen setzt.</summary>
@@ -725,6 +747,15 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
         _promptCancellation.Cancel();
         _promptCancellation.Dispose();
         _promptCancellation = new CancellationTokenSource();
+        SettlePrompts();
+    }
+
+    private static TaskCompletionSource NewSettled() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private void SettlePrompts()
+    {
+        _settled.TrySetResult();
+        _settled = NewSettled();
     }
 
     private void OnOutput(ReadOnlyMemory<byte> data)
@@ -1097,11 +1128,13 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
                 Files.Attach(connection.Files);
                 Inspector.Attach(connection.Monitor);
                 _ = Files.LoadAsync();
+                SettlePrompts();
                 Settled?.Invoke();
                 break;
 
             case ConnectionState.Closed:
                 _promptCancellation.Cancel();
+                SettlePrompts();
                 Files.Attach(null);
                 Inspector.Attach(null);
                 Print(StatusText);
@@ -1206,25 +1239,59 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
         var connection = _connection;
         _dispatcher.Post(() =>
         {
-            if (!_disposed && ReferenceEquals(connection, _connection))
+            // Nach dem Ende fragt niemand mehr, und was schon hinfällig ist, geht gar nicht erst auf.
+            if (!_disposed && ReferenceEquals(connection, _connection) && !IsClosed && !prompt.Withdrawn.IsCancellationRequested)
             {
                 _ = AnswerAsync(prompt, _promptCancellation.Token);
             }
         });
     }
 
-    private async Task AnswerAsync(ConnectionPrompt prompt, CancellationToken cancellation)
+    /// <summary>
+    /// So lange wartet die App höchstens auf das Ende des Schlüsselbund-Dialogs, falls der Kern kein Ende meldet –
+    /// dieselbe Frist wie im Kern.
+    /// </summary>
+    internal static readonly TimeSpan KeyringUnlockLimit = TimeSpan.FromSeconds(60);
+
+    /// <summary>Uhr für <see cref="KeyringUnlockLimit"/>; in Tests verstellbar.</summary>
+    internal TimeProvider KeyringTime { get; set; } = TimeProvider.System;
+
+    private async Task AnswerAsync(ConnectionPrompt prompt, CancellationToken ended)
     {
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ended);
+        var cancellation = either.Token;
+        var open = true;
+
+        // Die Nachricht kommt vom Kern auf irgendeinem Thread; einen Dialog schließt nur der der Oberfläche.
+        using var withdrawn = prompt.Withdrawn.Register(() => _dispatcher.Post(() =>
+        {
+            if (open)
+            {
+                either.Cancel();
+            }
+        }));
         try
         {
             switch (prompt)
             {
                 case ConnectionPrompt.HostKey hostKey:
-                    hostKey.Answer(await _prompts.ConfirmHostKeyAsync(hostKey, cancellation));
+                    hostKey.Answer(await _prompts.ConfirmHostKeyAsync(hostKey with { Settled = _settled.Task, SessionId = Id }, cancellation));
                     break;
 
                 case ConnectionPrompt.Secret secret:
-                    secret.Answer(await _prompts.AskSecretAsync(secret, cancellation));
+                    // Solange der Schlüsselbund entsperrt wird, hält die App eigene Passwort-Rückfragen zurück.
+                    await WaitForKeyringAsync(cancellation);
+                    if (prompt.Withdrawn.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    // Wo Gespeichertes das Programmende nicht überstünde, sagt das Kästchen, warum – und was der
+                    // Dialog auch antwortet, gespeichert wird dann nichts. Es zählt der Schlüsselbund bei der Antwort:
+                    // Solange der Dialog offen steht, kann er ausfallen und wiederkommen.
+                    var notKept = secret.CanSave && !_backend.SecretsPersistent ? L.Get("SecretsNotKept") : null;
+                    var entered = await _prompts.AskSecretAsync(secret with { NotKept = notKept, Settled = _settled.Task, SessionId = Id }, cancellation);
+                    secret.Answer(entered is { Save: true } && !_backend.SecretsPersistent ? entered with { Save = false } : entered);
                     break;
             }
         }
@@ -1237,7 +1304,7 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
             // Lässt sich die Rückfrage nicht anzeigen, gilt sie als abgelehnt – sonst hinge die Verbindung
             // für immer im Aufbau, und „nicht gefragt“ darf nie „zugestimmt“ heißen. Warum, steht im Terminal:
             // Sonst sähe es aus, als hätte der Benutzer selbst abgelehnt.
-            Print(L.Get("TerminalPromptFailed", Format.Visible($"{error.GetType().Name}: {error.Message}")));
+            Print(error is PromptRefusedException ? error.Message : L.Get("TerminalPromptFailed", Format.Visible($"{error.GetType().Name}: {error.Message}")));
             switch (prompt)
             {
                 case ConnectionPrompt.HostKey hostKey:
@@ -1248,6 +1315,61 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
                     secret.Answer(null);
                     break;
             }
+        }
+        finally
+        {
+            open = false;
+        }
+    }
+
+    // Hält eine Passwort-Rückfrage zurück, solange der Schlüsselbund des Systems gerade entsperrt wird – sonst gingen
+    // beide Dialoge zugleich auf. Spätestens nach KeyringUnlockLimit fragt die App trotzdem, falls der Kern kein Ende
+    // meldet.
+    private async Task WaitForKeyringAsync(CancellationToken cancellation)
+    {
+        if (!_backend.SecretsUnlocking)
+        {
+            return;
+        }
+
+        // Der Kern meldet Änderungen von einem beliebigen Thread; hier bleibt alles auf dem Faden der Oberfläche.
+        // Ohne RunContinuationsAsynchronously läuft die Fortsetzung noch im Post-Aufruf (wichtig für den UI-Faden
+        // und für Tests mit ImmediateDispatcher).
+        var done = new TaskCompletionSource();
+
+        void OnChanged()
+        {
+            if (!_backend.SecretsUnlocking)
+            {
+                _dispatcher.Post(() => done.TrySetResult());
+            }
+        }
+
+        _backend.SecretsUnlockingChanged += OnChanged;
+        try
+        {
+            if (!_backend.SecretsUnlocking)
+            {
+                return;
+            }
+
+            using var timer = KeyringTime.CreateTimer(
+                static state =>
+                {
+                    var (dispatcher, completion) = ((IUiDispatcher, TaskCompletionSource))state!;
+                    dispatcher.Post(() => completion.TrySetResult());
+                },
+                (_dispatcher, done),
+                KeyringUnlockLimit,
+                Timeout.InfiniteTimeSpan);
+            using var cancelled = cancellation.Register(() => _dispatcher.Post(() => done.TrySetCanceled(cancellation)));
+
+            await done.Task;
+            cancellation.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            _backend.SecretsUnlockingChanged -= OnChanged;
         }
     }
 }

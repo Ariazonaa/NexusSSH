@@ -6,6 +6,7 @@ using NexusSSH.Core.ViewModels;
 
 namespace NexusSSH.Core.Tests;
 
+[Collection(LanguageCollection.Name)]
 public class DiagnosticBundleTests
 {
     private static readonly DateTimeOffset Now = new(2026, 10, 10, 14, 30, 0, TimeSpan.FromHours(2));
@@ -135,6 +136,39 @@ public class DiagnosticBundleTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    // Protokoll und Einstellungen kommen aus dem Datenordner der Shell – in den Tests nie aus dem echten des Benutzers.
+    [Fact]
+    public void The_shell_reads_log_and_settings_from_its_own_data_folder()
+    {
+        var shell = TestShell.Create(out _);
+        Assert.NotEqual(AppDataLocation.Root, shell.DataRoot);
+        var root = Directory.CreateTempSubdirectory("nexusssh-diag-root-").FullName;
+        var path = Path.Combine(root, "package.zip");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "logs"));
+            File.WriteAllText(Path.Combine(root, "logs", "app.log"), "marker-from-this-data-folder");
+            File.WriteAllText(Path.Combine(root, "settings.json"), """{ "Language": "German" }""");
+            shell.DataRoot = root;
+
+            Assert.True(shell.SaveDiagnostics(path, "1.2.3", isDemo: true));
+
+            using var zip = ZipFile.OpenRead(path);
+            string Read(string name)
+            {
+                using var reader = new StreamReader(zip.GetEntry(name)!.Open());
+                return reader.ReadToEnd();
+            }
+
+            Assert.Contains("marker-from-this-data-folder", Read("app.log"), StringComparison.Ordinal);
+            Assert.Contains("German", Read("settings.json"), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 

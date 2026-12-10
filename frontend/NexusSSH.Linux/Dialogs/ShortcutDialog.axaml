@@ -1,0 +1,61 @@
+<!--
+    Ein Tastenkürzel ändern: drücken (Strg, auf Wunsch Umschalt, und eine Taste) oder die Taste wählen. Was nicht geht, steht darunter,
+    und „Speichern“ geht erst, wenn es passt. Der Name des Befehls steht im Dialog, nicht als Titel: Ein Plugin nennt seine Befehle selbst.
+-->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.ShortcutDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <Grid
+        Width="400"
+        Margin="24"
+        RowDefinitions="*,Auto"
+        RowSpacing="12">
+        <ScrollViewer x:Name="Scroller">
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Name="Heading"
+                    FontWeight="SemiBold"
+                    TextWrapping="Wrap" />
+                <TextBox
+                    x:Name="PressBox"
+                    AutomationProperties.Name="{loc:Loc Key=ShortcutPress}"
+                    IsReadOnly="True"
+                    PlaceholderText="{loc:Loc Key=ShortcutPress}" />
+                <StackPanel Spacing="2">
+                    <TextBlock Text="{loc:Loc Key=ShortcutKey}" />
+                    <ComboBox
+                        x:Name="KeyBox"
+                        MinWidth="200"
+                        AutomationProperties.Name="{loc:Loc Key=ShortcutKey}" />
+                </StackPanel>
+                <CheckBox x:Name="ShiftBox" Content="{loc:Loc Key=ShortcutWithShift}" />
+                <TextBlock x:Name="Preview" FontFamily="{StaticResource MonoFont}" />
+                <TextBlock
+                    x:Name="Problem"
+                    AutomationProperties.LiveSetting="Polite"
+                    Foreground="{DynamicResource ProblemTextBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel
+            Grid.Row="1"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button
+                x:Name="SaveButton"
+                Content="{loc:Loc Key=Save}"
+                IsDefault="True" />
+            <Button
+                x:Name="CancelButton"
+                Content="{loc:Loc Key=Cancel}"
+                IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</dialogs:AppDialog>

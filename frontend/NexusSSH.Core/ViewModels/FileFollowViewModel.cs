@@ -56,7 +56,7 @@ public sealed partial class FileFollowViewModel : ObservableObject, IDisposable
     public partial string Status { get; private set; } = string.Empty;
 
     /// <summary>Alle Zeilen, die gerade gezeigt werden – gefiltert.</summary>
-    public IReadOnlyList<FollowLine> Shown => [.. _lines.Where(Matches).Select(Line)];
+    public IReadOnlyList<FollowLine> Shown => BindableList.Of(_lines.Where(Matches).Select(Line));
 
     /// <summary>Beginnt, eine Datei mitzulesen; was davor mitgelesen wurde, endet.</summary>
     public bool Start(IRemoteFileSystem files, string path, string server)

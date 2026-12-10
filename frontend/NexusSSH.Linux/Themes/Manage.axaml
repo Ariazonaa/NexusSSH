@@ -1,0 +1,30 @@
+<!--
+    Die Seiten der Verwaltung auf der Startseite (Tunnel, Schlüssel, Identitäten, bekannte Server, Abgleiche, Übersicht, Snippets): ein
+    Titel, ein Hinweis darunter und je Eintrag eine Zeile als eigene Fläche mit Rand – wie unter Windows.
+-->
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ControlTheme x:Key="PageTitleStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </ControlTheme>
+
+    <ControlTheme x:Key="PageHintStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="MaxWidth" Value="760" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+    </ControlTheme>
+
+    <!--  Eine Zeile einer Liste: eigene Fläche, feiner Rand, Rundung 10  -->
+    <ControlTheme x:Key="RowStyle" TargetType="Border">
+        <Setter Property="Padding" Value="14,10,10,10" />
+        <Setter Property="Margin" Value="0,0,0,8" />
+        <Setter Property="Background" Value="{DynamicResource RaisedBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
+    </ControlTheme>
+</ResourceDictionary>

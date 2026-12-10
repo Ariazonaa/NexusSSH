@@ -1,0 +1,192 @@
+<!--
+    Die Zeile unten im Fenster, wie unter Windows: links die Auslastung des Servers der aktiven Sitzung mit dem Kästchen, das die Messung
+    abschaltet; rechts „Transfers“ (was läuft, TransferBadge) und – nur, wenn es welche gibt – „Probleme n“. Die Werte kommen vom Server
+    und stehen nur gesäubert da.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.StatusRowView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.value">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style Selector="Border.track">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="6" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{DynamicResource BarTrackBrush}" />
+        </Style>
+        <Style Selector="Border.track > Border">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Background" Value="{DynamicResource DraftAccentBrush}" />
+        </Style>
+        <!--  Eine Pille 22 hoch mit Rundung 11; jede Schrift auf ihrer Fläche, auch unter der Maus  -->
+        <Style Selector="Button.pill">
+            <Setter Property="MinHeight" Value="22" />
+            <Setter Property="Padding" Value="10,1" />
+            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{DynamicResource ToggleOnBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ToggleOnTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource ToggleOnBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ToggleOnTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.running">
+            <Setter Property="Background" Value="{DynamicResource TransferRunningBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TransferRunningTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.running:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource TransferRunningBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TransferRunningTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.paused">
+            <Setter Property="Background" Value="{DynamicResource ProblemBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ProblemTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.paused:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource ProblemBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ProblemTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.problems">
+            <Setter Property="Background" Value="{DynamicResource ProblemBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ProblemTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.problems:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource ProblemBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ProblemTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.done">
+            <Setter Property="Background" Value="{DynamicResource TransferDoneBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TransferDoneTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.done:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource TransferDoneBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TransferDoneTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.failed">
+            <Setter Property="Background" Value="{DynamicResource TransferFailedBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TransferFailedTextBrush}" />
+        </Style>
+        <Style Selector="Button.pill.failed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource TransferFailedBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TransferFailedTextBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid
+        MinHeight="30"
+        Margin="14,0,14,4"
+        ColumnDefinitions="Auto,*,Auto"
+        ColumnSpacing="18">
+        <!--  Ohne Beschriftung, wie im Bild – der Name steht für eine Sprachausgabe und im Tooltip  -->
+        <CheckBox
+            x:Name="MonitorToggle"
+            MinWidth="0"
+            Padding="0"
+            VerticalAlignment="Center"
+            AutomationProperties.Name="{loc:Loc Key=MonitorBarToggle}"
+            IsChecked="{Binding MonitorBar}"
+            IsVisible="{Binding ShowsMonitorBar}"
+            ToolTip.Tip="{loc:Loc Key=MonitorBarToggle}" />
+
+        <StackPanel
+            x:Name="MonitorValues"
+            Grid.Column="1"
+            ClipToBounds="True"
+            Orientation="Horizontal"
+            Spacing="18">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Classes="value" Text="{loc:Loc Key=Cpu}" />
+                <Border Classes="track">
+                    <Border Width="{Binding ActiveSession.Inspector.CpuPercent, Converter={x:Static views:StatusLooks.BarWidth}, FallbackValue=0}" />
+                </Border>
+                <TextBlock Classes="value" Text="{Binding ActiveSession.Inspector.CpuText, Converter={x:Static views:TabLooks.Visible}, FallbackValue=''}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Classes="value" Text="{loc:Loc Key=Memory}" />
+                <Border Classes="track">
+                    <Border Width="{Binding ActiveSession.Inspector.MemoryPercent, Converter={x:Static views:StatusLooks.BarWidth}, FallbackValue=0}" />
+                </Border>
+                <TextBlock Classes="value" Text="{Binding ActiveSession.Inspector.MemoryShortText, Converter={x:Static views:TabLooks.Visible}, FallbackValue=''}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Classes="value" Text="{loc:Loc Key=BarNetwork}" />
+                <TextBlock Classes="value" Text="{Binding ActiveSession.Inspector.NetworkShortText, Converter={x:Static views:TabLooks.Visible}, FallbackValue=''}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock Classes="value" Text="{loc:Loc Key=BarDisk}" />
+                <TextBlock Classes="value" Text="{Binding ActiveSession.Inspector.DiskShortText, Converter={x:Static views:TabLooks.Visible}, FallbackValue=''}" />
+            </StackPanel>
+            <TextBlock
+                Classes="value"
+                Text="{Binding ActiveSession.Profile.User, Converter={x:Static views:TabLooks.Visible}, FallbackValue=''}"
+                ToolTip.Tip="{loc:Loc Key=ProfileUser}" />
+            <TextBlock Classes="value" Text="{Binding ActiveSession.Inspector.UptimeSinceText, Converter={x:Static views:TabLooks.Visible}, FallbackValue=''}" />
+        </StackPanel>
+
+        <!--  Bevor es Werte gibt: „Messe …“ oder warum es keine gibt  -->
+        <TextBlock
+            x:Name="MonitorWaiting"
+            Grid.Column="1"
+            Classes="value"
+            TextTrimming="CharacterEllipsis" />
+
+        <StackPanel
+            Grid.Column="2"
+            VerticalAlignment="Center"
+            Orientation="Horizontal"
+            Spacing="12">
+            <!--  „Details“ öffnet die Seite „Server-Details“ der aktiven Sitzung – oder schließt sie  -->
+            <Button
+                x:Name="DetailsPill"
+                Classes="pill"
+                Content="{loc:Loc Key=Details}"
+                IsVisible="{Binding CanShowDetails}"
+                ToolTip.Tip="{loc:Loc Key=DetailsHint}" />
+            <Button
+                x:Name="TransfersPill"
+                AutomationProperties.LiveSetting="Polite"
+                Classes="pill">
+                <Grid RowDefinitions="Auto,Auto">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock
+                            x:Name="TransfersText"
+                            MaxWidth="200"
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="TransfersNumber" FontWeight="Bold" />
+                    </StackPanel>
+                    <ProgressBar
+                        x:Name="TransfersProgress"
+                        Grid.Row="1"
+                        Height="2"
+                        MinHeight="2"
+                        Background="Transparent"
+                        Foreground="{DynamicResource TransferRunningTextBrush}"
+                        Maximum="100" />
+                </Grid>
+            </Button>
+            <Button
+                x:Name="ProblemsPill"
+                Classes="pill problems"
+                IsVisible="{Binding HasProblems}"
+                ToolTip.Tip="{loc:Loc Key=StatusShowProblems}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="{loc:Loc Key=Problems}" />
+                    <TextBlock x:Name="ProblemsNumber" FontWeight="Bold" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

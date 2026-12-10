@@ -1,7 +1,9 @@
 # Features
 
-What NexusSSH can do today – by area, not by date. As of version 0.7.0 (phase 3 including its remaining items,
-packaging).
+What NexusSSH can do today – by area, not by date. As of version 0.8.0 (phase 3 including its remaining items,
+packaging) plus the Linux edition (Avalonia + WebKitGTK 4.1 on x86_64 and arm64, sharing the same .NET core and Rust backend).
+Unless noted otherwise, every feature works on both Windows and Linux; platform differences and current Linux limits
+are marked where they apply.
 
 Everything is tested against the built-in test server and most of it against real OpenSSH servers: Debian as root,
 plus containers with 2FA, a key with a passphrase, Alpine/BusyBox, fish and an ordinary user, as well as FreeBSD,
@@ -15,22 +17,25 @@ the server load then comes from other sources (without paging and disk throughpu
   from back then is missing, it opens on the nearest one
 - Dark interface in pure black (AMOLED), without the desktop showing through: the panes sit as rounded cards with gaps
   on the black window; plain line icons in the title bar, home page, file browser and snippets; window buttons from
-  Windows, its own icon
+  Windows, its own icon. On **Linux**, pure black is the default too, with an additional choice of dark, light or
+  system appearance (Settings → Appearance) and a toggle for the system title bar (enabled automatically on sway,
+  where the window manager draws its own bar)
 - **Settings as a page of their own** (at the bottom of the home page sidebar or via the command palette): the
   sections on the left, the selected one on the right – "General", "Appearance", "Connections", "Notifications and
-  sounds", "Terminal", "Files and transfers", "Keyboard shortcuts", "Data", "About". A click on "Home" or on a tab
-  closes them (and the help page) – also on the tab that is already active
+  sounds", "Terminal", "Files and transfers", "Keyboard shortcuts", "Data", "Extensions", "AI access",
+  "About". A click on "Home" or on a tab closes them (and the help page) – also on the tab that is already active
 - **Search the settings:** a search box at the top shows, from all sections, only what matches what you type (every
   word must appear; case and umlauts do not matter). Anything no longer at its default carries a marker on the
   right – a click on it resets exactly that setting
-- **Interface size** continuously from 70 to 160 % – on top of Windows scaling, applies immediately and to everything
-  in the window (menus, dialogs, terminal): in the settings, via the command palette ("Make the interface larger",
-  "Make the interface smaller", "Reset the interface size"; Ctrl+Shift+Plus, +Minus, +0) or with Ctrl+mouse wheel
-  outside the terminal
-- **Compact layout** selectable (denser lists, smaller corner radii and gaps; takes effect after a restart); panes and
-  the home page fade in softly (can be turned off)
-- **Selectable accent color** (settings): sky blue (default for new installations), like Windows, or violet, blue,
-  teal, green, orange, red, pink – for progress, selection and focus; takes effect after a restart
+- **Interface size (Windows only)** continuously from 70 to 160 % – on top of Windows scaling, applies immediately and
+  to everything in the window (menus, dialogs, terminal): in the settings, via the command palette ("Make the
+  interface larger", "Make the interface smaller", "Reset the interface size"; Ctrl+Shift+Plus, +Minus, +0) or with
+  Ctrl+mouse wheel outside the terminal. On Linux, the desktop's scaling applies instead
+- **Compact layout** selectable (denser lists, smaller corner radii and gaps; takes effect after a
+  restart); panes and the home page fade in softly (can be turned off)
+- **Selectable accent color** (settings): sky blue (default for new installations), system default (Windows accent
+  color, or on Linux the desktop's accent color via `org.freedesktop.portal.Settings`), or violet, blue, teal, green,
+  orange, red, pink – for progress, selection and focus; takes effect after a restart
 - **Title bar**: on the left "Home" and the session tabs (as pills, with a dot for the connection state; the × only on
   the active tab and the one under the pointer; the tooltip names address and state), in the middle the command
   palette, on the right the buttons **Files** and **Snippets** (pane on/off), the **Split** menu (split right or
@@ -53,10 +58,10 @@ the server load then comes from other sources (without paging and disk throughpu
   all" and "Reconnect all"
 - **Terminal in its own window**: drag a tab from the bar far into the terminal or out of the window (released just
   below the bar it stays where it was; or right-click, command palette) – its terminal then sits in a slim window of
-  its own, for example on the second screen. The content including colors moves along, the session keeps running. The
-  tab stays in the main window: there the file browser and server load show the session like any other, and where
-  the terminal was, it says where it is. Closing the window brings the terminal back and disconnects nothing. With
-  "Reopen tabs at startup" it is back in its place after a restart
+  its own (using the window manager's frame on Linux), for example on the second screen. The content including colors
+  moves along, the session keeps running. The tab stays in the main window: there the file browser and server load
+  show the session like any other, and where the terminal was, it says where it is. Closing the window brings the
+  terminal back and disconnects nothing. With "Reopen tabs at startup" it is back in its place after a restart
 - **Reachability on the tile** (setting, off by default): a dot shows whether the server's port answers; it is checked
   only while the home page is visible, at most every three minutes
 - **Home page with the servers as tiles** in columns that fill the width (up to four): favorites as a section of their
@@ -91,25 +96,37 @@ the server load then comes from other sources (without paging and disk throughpu
 - **From pane to pane with the keyboard**: Ctrl+F6 and Ctrl+Shift+F6 switch between file browser, terminal, snippets
   (into the search box) and bottom pane – also from inside the terminal, where Tab belongs to the shell. Outside
   the terminal F6 or Shift+F6 is enough
-- **Windows contrast themes and large text**: with a contrast theme (light or dark) the app takes on its colors, for
-  history curves and bars too, and follows a change while it is running. The enlarged text from the Windows
-  accessibility settings applies throughout the interface
+- **Contrast themes, large text and screen readers**: on Windows, contrast themes (light or dark) and enlarged text
+  from the accessibility settings apply throughout the interface, including history curves and bars, and follow changes
+  while running. On **Linux**, high contrast is read from `org.freedesktop.portal.Settings` (and always overrides
+  light/dark), and screen readers are supported over AT-SPI2
+- **Input methods in text fields on Linux:** `ibus` (for example Pinyin) and `fcitx`/`fcitx5` work in the app's own text
+  fields as in the terminal, together with dead keys (`^`, `´`, `` ` ``) and Compose sequences
 - German, English, French and Spanish (the last two translated, but not yet proofread by native speakers)
 - Optionally the tabs that were open on exit come back at startup – including the split
 
 ## Packaging
 
-- **Installer** (`NexusSSH-Setup-<version>.exe`): per user, without admin rights, with uninstaller; also runs
+- **Windows installer** (`NexusSSH-Setup-<version>.exe`): per user, without admin rights, with uninstaller; also runs
   silently, without a window (`docs/deployment.md`)
-- Native AOT build: no JIT, the window is up after about a quarter of a second
-- A tag `v*` in the repo builds the setup in CI and creates a release
+- **Linux packages** for x86_64 and ARM64 (glibc 2.39+). The archives (`NexusSSH-<version>-linux-x64.tar.gz` and
+  `NexusSSH-<version>-linux-arm64.tar.gz`) provide `install.sh` / `uninstall.sh` for `~/.local`. DEB packages
+  (`nexusssh_<version>_amd64.deb` and `nexusssh_<version>_arm64.deb`) install system-wide on Debian 13 and Ubuntu 24.04
+  or newer. RPM packages (`nexusssh-<version>-1.x86_64.rpm` and `nexusssh-<version>-1.aarch64.rpm`) install system-wide
+  on Fedora 44 (`sudo dnf install ./nexusssh-0.8.0-1.x86_64.rpm`, for example) and openSUSE Tumbleweed (use `zypper`).
+  All formats include `nexusssh`, `nexusssh-mcp`, a desktop entry and icons, and use the system's WebKitGTK 4.1 and GTK 3.
+  User data stays intact on uninstall.
+- Native AOT build on both Windows and Linux: no JIT, the window is up after about a quarter of a second on Windows
+- A tag `v*` in the repo builds the packages in CI and creates a release
 - **Notice of new versions**: at startup (at most once a day, can be turned off in the settings) the app checks the
   GitHub releases and shows a notice with a link to the download page when a newer version is available. Also by hand
   via the command palette ("Check for updates"). Just one request to GitHub – no account, no data
-- **Update from the app**: "Update now" in that notice downloads the setup for this computer (x64 or ARM64) from
-  GitHub, checks it against the size and SHA-256 GitHub names (and its signature, once the setups are signed), then
-  closes the app, installs the new version the way the old one was installed (for you or for everyone) and starts it
-  again. Only after asking, and only for an installed app – otherwise the notice keeps its link
+- **Update from the app (Windows only)**: "Update now" in that notice downloads the setup for this computer (x64 or
+  ARM64) from GitHub, checks it against the size and SHA-256 GitHub names (and its signature, once the setups are
+  signed), then closes the app, installs the new version the way the old one was installed (for you or for everyone)
+  and starts it again. Only after asking, and only for an installed app – otherwise the notice keeps its link. On
+  **Linux**, the notice appears when the release includes a Linux package for this architecture and always opens the
+  GitHub release page in the browser instead
 
 ## Servers
 
@@ -163,9 +180,9 @@ the server load then comes from other sources (without paging and disk throughpu
   If the profile has an identity, it determines user and key, the file only the rest. Name, group, color, notes and
   everything else stay as they are in the profile. If the entry is missing from the file, the profile stays
   unchanged; the link can be removed in the editor
-- **Import sessions** from PuTTY and WinSCP (the user's saved sessions) and from MobaXterm (its configuration or an
-  exported `.mxtsessions` file): name, host, port, user, folder and key file (also PuTTY's `.ppk`); choose what is
-  imported. Read-only, without passwords
+- **Import sessions from PuTTY and WinSCP (Windows only)** (the user's saved sessions in the Windows Registry) and
+  from MobaXterm (its configuration on Windows, or an exported `.mxtsessions` file on Windows and Linux): name, host,
+  port, user, folder and key file (also PuTTY's `.ppk`); choose what is imported. Read-only, without passwords
 - **Sessions from other programs' files**: an `ssh_config` from anywhere (also the one Termius's command-line tool
   writes with `termius export-ssh-config`), mRemoteNG (`confCons.xml`), Royal TS (`.rtsz`, unencrypted), SecureCRT
   (session files or XML export), Remmina (`.remmina`) and Xshell (`.xsh`) – several files at once, SSH and Telnet,
@@ -197,23 +214,27 @@ the server load then comes from other sources (without paging and disk throughpu
 - **Quick connect**: type `user@host` or `user@host:2222` into the command palette and press Enter – the session
   opens without a server existing for it. The tab's menu and the command palette offer to make one from it ("Save
   this connection as a server"); otherwise it is gone again with the tab
-- **Start with a target**: `NexusSSH.exe user@host[:port]` on the command line or a click on a link
-  `ssh://[user@]host[:port]` opens a session – after a confirmation that names the target (and says whether it is a
-  saved server). A link names only user, host and port, never a command or an option; without a user the matching
-  saved server applies, otherwise, as with `ssh`, the account name. If the app is already running, it receives the
-  target instead of opening a second one. Opening links with NexusSSH is a choice during installation (off by
-  default)
-- **Jump list**: a right-click on the icon in the taskbar shows the most recently connected servers; a click
-  connects
+- **Start with a target**: `NexusSSH.exe user@host[:port]` (Windows) or `nexusssh user@host[:port]` (Linux) on the
+  command line, or a click on an `ssh://[user@]host[:port]` link, opens a session – after a confirmation that names
+  the target (and says whether it is a saved server). A link names only user, host and port, never a command or an
+  option; without a user the matching saved server applies, otherwise, as with `ssh`, the account name. Only one
+  instance runs per data folder: if the app is already running, it receives the target (over a Named Pipe on Windows,
+  or a per-user Unix socket in `$XDG_RUNTIME_DIR` with mode `0600` and `SO_PEERCRED` check plus a lock file in the data
+  folder on Linux) instead of opening a second one. Opening `ssh://` links with NexusSSH is optional during
+  installation (off by default)
+- **Jump list (Windows only)**: a right-click on the icon in the taskbar shows the most recently connected servers; a
+  click connects
 - **Port forwarding (tunnels)**, per server and as with OpenSSH: **local** (`ssh -L` – a port on this computer leads
   to a service behind the server, e.g. `localhost:5432` to the database there), **remote** (`ssh -R` – a port on the
   server leads to this computer) and **dynamic** (`ssh -D` – a SOCKS proxy through the server). A tunnel is up as long
   as a connection to its server is up. The home page's "Tunnels" page lists all of them with state and switch; the
   "Server details" page shows those of the active session. Listening is only for this computer – for the whole
   network only on explicit request on the tunnel. Tunnels are not part of the export
-- **X11 forwarding**: graphical programs on the server appear on this computer's X server (VcXsrv, Xming); to be
-  allowed per profile, only for the target and never for a jump host. If the X server itself requires authentication
-  (VcXsrv with `-auth`), the app signs the programs in with its secret from the user's `.Xauthority`
+- **X11 forwarding**: graphical programs on the server appear on this computer's X server (on Windows: VcXsrv, Xming; on
+  **Linux**: the system X server or XWayland over its Unix socket, checking peer UID on the abstract socket before
+  sending credentials, falling back to TCP without a cookie only if no Unix socket exists); to be allowed per profile,
+  only for the target and never for a jump host. If the X server itself requires authentication, the app signs the
+  programs in with its secret from the user's `.Xauthority` / `XAUTHORITY`
 - **Serial** (COM port, Windows only): the console of a switch or microcontroller in the terminal – port and speed in
   the profile, fixed 8N1 without flow control
 - **Telnet** for devices that cannot do SSH (switches, old routers): "Telnet instead of SSH" in the profile.
@@ -242,8 +263,9 @@ the server load then comes from other sources (without paging and disk throughpu
   no agent forwarding, no X11, UTF-8 only, and the terminal has no scrollback to scroll back through (Mosh sends only
   the screen). The counterpart is the ordinary `mosh-server` (tested with 1.4.0)
 - SSH via `russh`: host key check, PTY, shell, resizing, keepalive
-- Sign-in in this order: the profile's key file, SSH agent (Windows OpenSSH agent, Pageant), default keys from
-  `~/.ssh`, password, server prompts (2FA); encrypted keys with a passphrase
+- Sign-in in this order: the profile's key file, SSH agent (Windows OpenSSH agent or Pageant on Windows;
+  `SSH_AUTH_SOCK` on Linux), default keys from `~/.ssh`, password, server prompts (2FA); encrypted keys with a
+  passphrase
 - **Keys in Bitwarden / Vaultwarden:** if the agent holds the key the profile names, the agent signs – first and
   without asking for the passphrase. As the key file, the public part (`….pub`) is enough for this, the way Bitwarden
   stores it; that way the right one is found among many keys. Without one specified,
@@ -271,7 +293,11 @@ the server load then comes from other sources (without paging and disk throughpu
   can be added and removed again on the home page under "Known servers"; the connection test names a server trusted
   this way. A revoked key (`@revoked`) and a revoked authority never apply
 - The server's **banner** appears in the terminal before sign-in (as plain text)
-- Passwords and passphrases only in the Windows Credential Manager and only on request; never in a file
+- Passwords and passphrases only in the system keyring and only on request; never in a file. On Windows they live in
+  the **Windows Credential Manager**; on **Linux** in the desktop's **Secret Service** (GNOME Keyring, KWallet) over an
+  encrypted D-Bus session, unlocked lazily only when a secret is actually needed. Without a Secret Service (or if
+  unlocking is declined), secrets stay in memory only until the app exits, and the "Save in the keyring" checkbox is
+  disabled with an explanation
 - **A key with a passphrase is unlocked only once per start** (can be turned off): it stays in memory until the app
   ends – never on disk; "Forget unlocked keys" in the command palette asks again next time
 - A session outlives its connection: tab and terminal content stay, "Reconnect" sets it up again
@@ -299,9 +325,11 @@ the server load then comes from other sources (without paging and disk throughpu
 ## Terminal
 
 - **Rename tab**; optionally the tab shows the title the server sets (vim, htop, tmux)
-- xterm.js: 256 colors, 10,000 lines of scrollback, Ctrl+C copies when there is a selection (otherwise interrupts),
-  Ctrl+V pastes; text that another program "types" (a password manager's auto-type, text expansion, remote control)
-  also arrives correctly
+- xterm.js (in WebView2 on Windows, WebKitGTK 4.1 on Linux): 256 colors, scrollback of 10,000 lines (adjustable from
+  1,000 to 500,000 in Settings → Terminal, with a memory estimate for large values), Ctrl+C copies when there is a
+  selection (otherwise interrupts), Ctrl+V pastes (on **Linux**, middle-click also pastes the X11 PRIMARY selection);
+  text that another program "types" (a password manager's auto-type, text expansion, remote control) also arrives
+  correctly
 - Tabs, as many as you like per server; duplicate tab; switch with Ctrl+Tab; **move tabs** by dragging with the mouse
   or with Ctrl+Shift+PgUp/PgDn – the moved tab is the active one afterwards
 - **Split terminal**: up to sixteen sessions in any arrangement – "side by side" (Ctrl+Shift+E) and "stacked"
@@ -328,26 +356,34 @@ the server load then comes from other sources (without paging and disk throughpu
   sensitivity
 - **Search across all terminals** in the "Search" tab: list of matches, a click jumps to the line
 - **Save scrollback**: everything in the terminal as a text file
+- **Shell integration** (OSC 133): when the shell marks its commands, Ctrl+PgUp/PgDn jump to the previous and next
+  command (the line lights up briefly), "Copy output of last command" in the command palette puts exactly that output
+  on the clipboard, and a failed command gets a red bar at the left edge. fish 4.0 and later marks its commands by
+  itself; Help → "Shell integration" has the two lines for `.bashrc` and three for `.zshrc`. Only positions in the
+  scrollback are kept, nothing that is typed; inside a full-screen program (mc, vim) the keys go to the program
 - **Log output**: on command, per session, the server's output goes into a file as readable text until you turn it
   off again; a red dot on the tab shows it. Never by itself, never what is typed
 - **Type into several terminals at once**: in a split view the input optionally goes to all of its terminals – the
   same command on several servers
-- **Windows notification** (and flashing taskbar icon) when a transfer finishes in the background or the terminal
-  rings the bell; can be turned off
+- **Desktop notifications** (and taskbar/panel highlight) when a transfer finishes in the background or the terminal
+  rings the bell; can be turned off. On **Linux**, notifications go through `org.freedesktop.Notifications` (without
+  action buttons; server text is sanitized so markup and auto-links are neutralized), and the window requests urgency
+  without stealing focus
 - **Messages from the terminal**: if a program sends a message with text (OSC 9, OSC 777 – e.g. at the end of a long
-  command), the app marks the tab and shows a Windows notification when the window is not in front – with the server
-  name before it, at most every few seconds (together with the bell); can be turned off
-- **A confirmation in the background** (a session reconnects by itself and needs the password) makes the taskbar icon
-  flash; the app does not take the foreground for it
-- **What the bell does** is configurable: mark the tab, play a sound, flash the taskbar icon – each on its own, or
-  none of them
+  command), the app marks the tab and shows a Windows or desktop notification when the window is not in front – with
+  the server name before it, at most every few seconds (together with the bell); can be turned off
+- **A confirmation in the background** (a session reconnects by itself and needs the password) highlights the window
+  in the taskbar or desktop panel; the app does not take the foreground for it
+- **What the bell does** is configurable: mark the tab, play a sound, highlight the window in the taskbar/panel – each
+  on its own, or none of them
 - **Activity and silence on the tab:** new output in a tab you are not looking at puts a dot on it (can be turned
   off); "Watch for silence" in the tab menu reports when a session has had no output for a set time (5–600 s,
-  default 15) – a clock on the tab and a Windows notification, e.g. at the end of a long run
+  default 15) – a clock on the tab and a Windows or desktop notification, e.g. at the end of a long run
 - **Sounds for errors and events:** server unreachable, sign-in rejected, connection dropped, transfer failed (on by
   default), optionally also "connected" and "transfer finished" – each switchable on its own, with a button to listen,
-  optionally only when the window is not in front. The sounds played are those of Windows; the same sound comes at
-  most every few seconds
+  optionally only when the window is not in front. On Windows, the sounds are those of Windows; on **Linux**, they
+  play from the freedesktop sound theme via `libcanberra` (silent if the library is not installed); the same sound
+  comes at most every few seconds
 - **Find running tmux and screen sessions** on the server and attach to them: on command via the command palette
   or, remembered per server, right after connecting (offer, or attach to the same session automatically)
 - **tmux control mode** (`tmux -CC`, from tmux 2.1; tested with 2.1, 2.6 and 3.7): the windows of a tmux session
@@ -390,8 +426,9 @@ the server load then comes from other sources (without paging and disk throughpu
 - **Import your own color schemes** (settings): from an iTerm2 file (`.itermcolors`), Windows Terminal (JSON) or
   Xresources; they then appear next to the bundled ones, in the command palette too, and can be removed
   again
-- **Create and edit your own color schemes**: twenty colors with color picker and preview; they travel along in the
-  export. **Per profile** a scheme can be set – production, for example, always with a dark red background
+- **Create and edit your own color schemes**: twenty colors with color picker (on Linux: `#rrggbb` hex entry) and
+  preview; they travel along in the export. **Per profile** a scheme can be set – production, for example, always with
+  a dark red background
 - Font size 8–32 (Ctrl +, Ctrl −, Ctrl 0, Ctrl+mouse wheel); **selectable font** (suggestions or any installed one)
 - Like PuTTY and MobaXterm: **selecting copies, right-click pastes** (on by default, can be turned off in the settings)
 - **Adjustable cursor and spacing:** block, bar or underline, blinking or not; line and character spacing; font
@@ -401,8 +438,9 @@ the server load then comes from other sources (without paging and disk throughpu
   Enter. Optionally tabs become spaces
 - **Asks before pasting several lines** into a shell that would run each one at once (no bracketed paste), with the
   first lines shown; optionally it always asks, also when the shell waits for Enter
-- **Clickable addresses and paths**: Ctrl+click opens a web address in the browser and shows a path in the file
-  browser (opens the folder, selects the file)
+- **Clickable addresses and paths**: Ctrl+click opens an `http`/`https` web address in the browser (on **Linux**, via
+  the desktop portal `org.freedesktop.portal.OpenURI`, falling back to `xdg-open` with the URL as a single argument)
+  and shows a path in the file browser (opens the folder, selects the file)
 - **Suggestions while typing** from the saved commands: a small list at the cursor, Tab accepts; can be turned off.
   What you type stays in the terminal and is not stored anywhere
 - **Completion while typing**: subcommands and options of `git`, `docker`, `systemctl`, `apt`, `journalctl` and
@@ -453,15 +491,17 @@ the server load then comes from other sources (without paging and disk throughpu
   only hit
 - **Files in two columns** (can be switched on: "Split" menu in the title bar or command in the command palette): on
   the left a folder on this computer, on the right the server, both at full width in place of the terminal – which
-  keeps running and is back when you switch back. Left: drives, breadcrumbs, typing a path, sorted like the server
-  list; new folder, rename (F2) and delete (Del, to the Recycle Bin) via right-click or "…". In between: upload the
-  selection, download the selection here, or drag from one column to the other; you are asked before anything is
+  keeps running and is back when you switch back. Left: drives (on **Linux**: home folder, `/` and mounted drives
+  under `/media`, `/run/media/<user>` and `/mnt`), breadcrumbs, typing a path, sorted like the server list; new
+  folder, rename (F2) and delete (Del – to the Recycle Bin on Windows, or the **freedesktop.org Trash** on Linux,
+  asking before deleting permanently where no trash exists) via right-click or "…". In between: upload the selection,
+  download the selection here, or (Windows only) drag from one column to the other; you are asked before anything is
   overwritten. A button syncs the two displayed folders (choose direction, preview, only then transfer). The switch
   and the local folder survive a restart
 - **Bookmarks for folders**, per server: in the "View and more" menu under "Bookmarks", remember the displayed folder
   and later jump there with one click
 - **Send to another server**: selected files and folders into the folder another session is currently showing –
-  directly from server to server, without a detour via this computer's disk; a canceled or paused attempt continues
+  directly from server to server, without a detour via this computer's disk; a failed or paused attempt continues
   at the destination instead of starting over
 - **Sync folders**: compare a local folder with the displayed one and transfer to or from the server only what is
   missing, differs in size or is older – with a preview of what would happen, as one job with shared progress.
@@ -496,11 +536,11 @@ the server load then comes from other sources (without paging and disk throughpu
 - **Keyboard like in Explorer**, in the server list and the local one: typing jumps to the name, Ctrl+A,
   Shift+Arrows, F2 (rename), F5 (refresh), Del and Shift+Del, Ctrl+L, Alt+D or F4 (type a path), Backspace and
   Alt+Up (one folder up), Alt+Left/Right (back, forward), in the server list Alt+Enter (properties)
-- **Selecting with the mouse like in Explorer**, in both lists: Ctrl+click, Shift+click, and **drawing a frame** –
-  pressing next to a name (size, date, empty space) or below the last row and dragging selects every row the frame
-  touches, already while dragging; with Ctrl the rows are added, with Shift the selection grows from the last
-  clicked entry; Esc cancels. At the top or bottom edge the list scrolls along. Pressing on the icon or name still
-  drags the entries, a click into the empty space clears the selection
+- **Selecting with the mouse**, in both lists: Ctrl+click and Shift+click on both systems; **drawing a frame
+  (Windows only)** – pressing next to a name (size, date, empty space) or below the last row and dragging selects
+  every row the frame touches, already while dragging; with Ctrl the rows are added, with Shift the selection grows
+  from the last clicked entry; Esc cancels. At the top or bottom edge the list scrolls along. Pressing on the icon or
+  name still drags the entries, a click into the empty space clears the selection
 - **Copy path as…**: the path as `sftp://benutzer@host/pfad`, as a target for `scp` (`benutzer@host:/pfad`, with a
   different port including `-P`) or, for FTP, as an `ftp://` or `ftps://` link – to tell someone where the file is.
   Control characters in the path never get through; anything suspicious is put in single quotes. In the local list it
@@ -524,15 +564,33 @@ the server load then comes from other sources (without paging and disk throughpu
   server, how many items are gone, **Cancel**) and in the bottom bar. Cancel stops after the current item; what is
   gone stays gone. The list reloads afterwards, an error also shows above it. Deletions are not kept across a restart
 - **Edit a file** (double-click, as in MobaXterm): fetch, open in the configured editor, upload again after every
-  save
+  save. On **Linux**, working copies sit in `${XDG_CACHE_HOME:-~/.cache}/NexusSSH/work` (mode `0700`); if no editor is
+  configured, the first installed one from `gnome-text-editor`, `kate`, `kwrite`, `mousepad`, `xed` or `gedit` is used
+  (never `xdg-open`). File open and save dialogs on Linux go through the desktop portal
+  (`org.freedesktop.portal.FileChooser`) with a fallback to GTK
 - **Conflict when editing**: if the file on the server has changed since it was fetched, the app asks before
   uploading instead of overwriting it
 - **Transfer rules**: if something with the same name already exists at the destination, the app asks once for
   everything – overwrite, skip what is the same size and not older, transfer only newer, or keep both ("name (2)"). In
   folders the choice applies to each file individually; it can be remembered (Settings). This applies to uploading
   (also by dragging from Explorer), downloading and "Send to another server"
-- **Progress in the taskbar icon**: one bar across all running transfers together, moving while the amount is not
-  yet known, yellow when everything is paused
+- **Keep timestamps and permissions** (Settings → Transfers, off by default): transferred files keep their
+  modification time in every direction, also inside folders and from server to server; from server to server (and on
+  Linux also when uploading from this computer) they also keep their permissions (Windows files have none). "Skip what
+  has the same size" and folder sync then require the
+  same age instead of "not older" where the time arrives and the server names it to the second, as observed in each
+  connection; with this comparison, files transferred before the setting was switched on are transferred once more.
+  Elsewhere "not older" still applies. Where the server keeps the time but names it only to the minute or day, a change
+  of the same size within that minute or day is not noticed (also with "transfer only newer"). A plain FTP listing
+  (`LIST`) is converted to UTC with a handful of `MDTM` questions per connection; without `MDTM`, or if the server answers
+  it in its own time zone (vsftpd with `use_localtime`), the time of the listing is taken. Where the server names no
+  time, a downloaded file gets the time of the transfer. If a server promises to keep times and then refuses, "skip"
+  transfers one such file again per connection (or the few that run at once, if another file kept its time before), and
+  the first folder sync of a connection lists all of them. Works over SFTP,
+  over the shell (servers without SFTP) and over FTP where the server knows `MFMT` (ProFTPD, Pure-FTPd – not vsftpd or
+  IIS); where the server refuses, the file still arrives
+- **Progress in the taskbar icon (Windows only)**: one bar across all running transfers together, moving while the
+  amount is not yet known, yellow when everything is paused
 - **Transfer log** (Settings, off by default): every finished transfer gets a line in a CSV file in the data folder –
   when, direction, server, name, from where, to where, how much, result (done, failed with reason, canceled, paused).
   The file is only appended to; "Show transfer log" (also in the command palette) opens its folder. Fields are
@@ -544,10 +602,12 @@ the server load then comes from other sources (without paging and disk throughpu
   server against local file, or, when marked, also between two servers
 - **Follow a file** (`tail -f`) in the bottom panel, without a terminal: with filter, highlighting and pause. If the
   file is rotated (`app.log` → `app.log.1`, new `app.log`), the view keeps showing the new one
-- **Viewer** for files on the server as a separate page: text with syntax colors, hex view, images and PDF; large
+- **Viewer** for files on the server as a separate page: text with syntax colors, hex view, images and PDF (page by
+  page; on Linux through Poppler, which the packages recommend – without it, PDF files show a notice instead). Large
   files are read in chunks directly from the server
 - **Built-in editor** for small text files (UTF-8, up to 1 MiB): Ctrl+S saves on the server, line endings and BOM are
-  kept; if the file has changed on the server in the meantime, you are asked
+  kept; if the file has changed on the server in the meantime, you are asked (where the listing names the time only to
+  the minute or not at all, the content is compared)
 - **File browser as root** (`sudo`), per session and only on explicit request: view, edit and transfer with root's
   permissions; clearly marked, back with one click. A password for `sudo` is only asked for if the server requires
   it, and never stored
@@ -574,16 +634,17 @@ the server load then comes from other sources (without paging and disk throughpu
   mode there is, on request, **active mode** (the server opens the data connections to this computer).
   For old servers that do not write file names as UTF-8, the profile names the **file name encoding**
   (ISO-8859-1 or Windows-1252) – then umlauts appear correctly in the list and arrive correctly at the server
-- Upload and download of files and whole folders (**"Upload folder…"** or by dragging from Explorer); the folder
-  dialog starts at the destination of the last download
-- **Into Explorer**: drag files and whole folders from the list into an Explorer window or onto the desktop – also
-  onto a folder in it or in the navigation pane. The app finds out where they were dropped and downloads them there
-  itself, like any download: progress and "Cancel" in its transfers, the usual question before overwriting, no copy
-  dialog of Explorer, and paths over 259 characters or more than 20,000 files are no problem. A ZIP file in Explorer
-  does not accept the drop – download first, then add to the archive. Other programs, such as
-  a browser, get the files as before, loaded only once dropped. **Copy** (Ctrl+C, context menu) and paste works too – there Explorer shows
-  its copy dialog and the app the transfer; "Cancel" on either side ends both. While dragging, Windows shows an image
-  (file or folder icon) and below it what happens on release ("Copy to Downloads")
+- Upload and download of files and whole folders (**"Upload folder…"** or by dragging from Explorer / the Linux file
+  manager into the list); the folder dialog starts at the destination of the last download
+- **Dragging or copying out of the app into the file manager (Windows only)**: drag files and whole folders from the
+  list into an Explorer window or onto the desktop – also onto a folder in it or in the navigation pane. The app finds
+  out where they were dropped and downloads them there itself, like any download: progress and "Cancel" in its
+  transfers, the usual question before overwriting, no copy dialog of Explorer, and paths over 259 characters or more
+  than 20,000 files are no problem. A ZIP file in Explorer does not accept the drop – download first, then add to the
+  archive. Other programs, such as a browser, get the files as before, loaded only once dropped. **Copy** (Ctrl+C,
+  context menu) and paste works too – there Explorer shows its copy dialog and the app the transfer; "Cancel" on
+  either side ends both. While dragging, Windows shows an image (file or folder icon) and below it what happens on
+  release ("Copy to Downloads"). On **Linux**, use "Download…" or the two-column view instead
 - **Many small files**: up to eight files of a folder are in flight at once – 3,000 small files take about 45 s over
   a line with 23 ms latency (`scp -r`: 300 s)
 - **Many folders**: scanning a tree before the download (and before dragging into Explorer) also runs in parallel,
@@ -594,17 +655,41 @@ the server load then comes from other sources (without paging and disk throughpu
   a transfer keeps running when its tab closes, as long as another tab uses the same connection.
   "Retry" uses a connection that is open to the same server – even after "Reconnect" or from another
   tab
+- **Two transfers with the same destination never run at once** (the same name into the same folder, from one server or
+  two, also a folder and a file inside it; at a server that means the same account): the second waits in the queue until
+  the first has ended, without holding up the others. What the first one finished or left for "Retry" in the meantime is
+  not overwritten: the second says that the name already exists, a folder transfers everything else and names the first
+  file it left out and how many there were. "Retry" leaves the same files out again and says so; to overwrite them, start
+  the transfer anew (the app then asks about existing names as usual). The second does go ahead if both come from the same
+  source, if the first was canceled, or if nothing of it is there any more
+- **A transfer does not empty its own source**: if an existing destination holds exactly the same content as the source
+  (same size, compared block by block, when both sides can be read), an upload or "Send to server" writes nothing, gives
+  it the current time (or the source's with "Keep timestamps") and counts the file as transferred – even when the
+  destination is the source itself under another account, another name of the server, a hard link, or a network drive that
+  is the same server. A destination of the same size is read once for this. A new file whose partial file would be the
+  source itself (the source is named like that partial file) is not started: the transfer says that the name already
+  exists. "Send to server" with the same account and folder at both ends, or into the folder that is being sent, says the
+  same and changes nothing
 - If the server's file system stops responding, the file browser gets a **new channel** on the existing connection,
   without logging in again
-- Downloads and uploads of new files go through a partial file – never half a file under the right name; a canceled
-  upload cleans up its partial file on the server
-- **A canceled upload continues where it stopped**: "Retry" sends only the rest for a single file – after a manual
-  cancel as well as after a dropped connection, for an existing file as well as for a new one (whose partial file is
-  then still on the server). Beforehand it checks that the file here is unchanged and that its beginning really is on
+- Downloads and uploads of new files go through a partial file (`.nexus-part`) – never half a file under the right name; a
+  canceled upload cleans up its partial file on the server, a failed one keeps it for the next attempt. Removing the row
+  removes only what lies on this computer. In a folder, a file that has the name of another file's partial file is left out,
+  and the log names it
+- **A server that never continues in the middle of a file** gets it from the start again: after two attempts in a row
+  that it refused
+- **An upload continues where it stopped**: "Retry" sends only the rest for a single file – after a dropped connection
+  or any other error for an existing file as well as for a new one (whose partial file is then still on the server),
+  after a manual cancel only for an existing one (a new one starts over). Beforehand it checks that the file here is unchanged and that its beginning really is on
   the server; otherwise the upload starts over
 - **A folder is not transferred in full again**: in both directions, "Retry" skips the files the previous attempt
   transferred completely and continues those that were in flight – in each case only if the source is the same since
-  then (size and modification time) and what arrived at the destination is still there
+  then (size and modification time) and what arrived at the destination is still there. What went to one server does
+  not count for another
+- **Nothing is continued on suspicion:** inside a file "Retry" goes on only where size and modification time (to the
+  second) of the source are the same. Where the listing names the time only to the minute or day (FTP without `MLSD`, servers without SFTP) or not at
+  all, the server is asked for the file itself (`MDTM`, `stat`; files from 1 MiB); if it cannot say, the file starts over.
+  This also applies from server to server
 - **A canceled download continues** – whether the connection dropped or you canceled it yourself: its partial file
   stays, and "Retry" loads only the rest, as long as the file on the server is the same. If you remove it from the
   list ("Remove finished"), the partial file goes with it
@@ -620,7 +705,7 @@ the server load then comes from other sources (without paging and disk throughpu
 - If the connection drops during a transfer, it is shown as failed (with the reason), not as canceled; if you close
   the tab instead, it is canceled
 - Protection against server file names that would leave the destination folder; files from the server are never run
-- **Names Windows does not allow** (`backup-12:00.tar`, Maildir, `CON`) arrive under a substitute name
+- **Names Windows does not allow** (`backup-12:00.tar`, Maildir, `CON`) arrive on Windows under a substitute name
   (`backup-12_00.tar`, `_CON`) instead of not at all; if two names in a folder collide here (`Makefile` and
   `makefile`), the second gets a number. An edited file goes back under its real name
 - Names with line breaks, tabs or reversed writing direction are shown defused (␊, ␉)
@@ -658,7 +743,7 @@ the server load then comes from other sources (without paging and disk throughpu
   memory, disks and load; a click opens the session. All of them are measured only while the page is
   visible
 - **Threshold alerts** (on request, in the settings): reports for open sessions when a file system, memory or the
-  load per core is above the configured value – once per crossing, under "Problems" and as a Windows
+  load per core is above the configured value – once per crossing, under "Problems" and as a Windows or desktop
   notification
 - **Terminal only** (F11 or command palette): title bar, file browser, snippets, bottom panel and the bottom row give
   way, the window fills the screen; the same key brings everything back
@@ -677,7 +762,9 @@ the server load then comes from other sources (without paging and disk throughpu
 ## AI access (MCP)
 
 Programs like Claude Code can use the app's connections via MCP, for example to track down an error on a server. They
-never get keys or passwords.
+never get keys or passwords. On Windows, `nexusssh-mcp.exe` connects to the running app over a per-user Named Pipe; on
+**Linux**, `nexusssh-mcp` (placed next to `nexusssh`) connects over a private per-user Unix socket (mode `0600`, in
+`$XDG_RUNTIME_DIR` or a private `0700` folder, with `SO_PEERCRED` verification on both sides).
 
 - **Off by default**: switch it on and release servers under Settings → AI access. The line for setting it up in
   Claude Code is there too. Both apply only on this computer and are not in the export
@@ -708,14 +795,15 @@ never get keys or passwords.
   confirmation prompt says which way it is
 - **Visible**: every call is listed under "Output", and the tab carries a badge while work is going on there
 - **Limits**: what an AI program reads goes to its provider. Text from servers can lead an AI astray,
-  hence the confirmation prompts. Any program under your Windows account can reach the access while it is switched on
+  hence the confirmation prompts. Any program running under your user account can reach the access while it is switched on
 
 ## Under the hood
 
-- Rust core as a DLL, C# UI in WinUI 3; everything platform-independent lives outside the WinUI project, so that a
-  Linux version remains possible
-- C# and Rust tests (many against the test server in the same process, also via jump hosts and with an
-  SSH agent); in addition, the published AOT build can be started in a self-test
+- Rust core (`nexus_core.dll` on Windows, `libnexus_core.so` on Linux), shared platform-independent .NET core
+  (`NexusSSH.Core`), WinUI 3 UI on Windows (`NexusSSH.App`) and Avalonia + WebKitGTK 4.1 UI on Linux (`NexusSSH.Linux`)
+- C# (`NexusSSH.Core.Tests`), Avalonia headless (`NexusSSH.Linux.Tests`) and Rust tests (many against the test server
+  in the same process, also via jump hosts and with an SSH agent); in addition, both published Native AOT builds can
+  be started in a self-test
 - Fuzz tests of the inputs from outside (ssh-config, Telnet, the reply of `mosh-server`, server load, `ls` and FTP
   listings, import formats, messages from the terminal page) on every test run, plus targets for `cargo fuzz`
 - Diagnostic package for a bug report: versions, log, output and settings as a ZIP – names of
@@ -729,22 +817,25 @@ never get keys or passwords.
   without secrets
 - Server details: swap and memory breakdown; history of CPU and memory over the whole
   session with a selectable time range and export as CSV
-- At startup the app checks whether anyone besides the user and the computer's administrators may write to the data
-  folder, and names them under "Problems"
+- At startup the app checks whether anyone besides the user (and on Windows, the computer's administrators) may write
+  to the data folder, and names them under "Problems". On **Linux**, `~/.local/share/NexusSSH` is created with mode
+  `0700` and files inside it with `0600` regardless of `umask`
 - A directory that reports more than a million entries is not read any further
 - Fixed runs against the published build: self-test with a real connection including a transfer and the terminal's
-  speed (`tools/self-test.ps1 -TestServer …`), startup time and memory against upper limits
-  (`tools/measure-start.ps1`, `tools/budgets.json`), operation via UI Automation (`tools/ui-test.ps1`)
+  speed (`tools/self-test.ps1 -TestServer …` on Windows, `tools/self-test-linux.sh --test-server …` on Linux), startup
+  time and memory against upper limits (`tools/measure-start.ps1`, `tools/budgets.json`), operation via UI Automation
+  on Windows (`tools/ui-test.ps1`)
 - `nexus-testserver`: SSH server with a simulated shell, SFTP, forwarding, banner and simulated server load
 - Mosh via the checked-in library `backend/mosh-client`
   ([`mosh-client-rs`](https://github.com/wandcs/mosh-client-rs), MIT or Apache-2.0); what was changed compared to the
   original is listed with reasons and tests in `backend/mosh-client/PATCHES.md`
-- `NexusSSH.exe --demo`: sample data without a network – three server tabs and six snippets, as in the screenshots of
-  the UI; `--demo-full`: the more detailed sample data the test runs work with
-- CI: Linux (Rust and the platform-independent C# tests) and Windows (whole solution)
+- `NexusSSH.exe --demo` / `nexusssh --demo`: sample data without a network – three server tabs and six snippets, as in
+  the screenshots of the UI; `--demo-full`: the more detailed sample data the test runs work with
+- CI: Linux (Rust, platform-independent C# tests, Linux app build and headless tests) and Windows (whole solution)
 
 ## Not yet
 
-Docker, Kubernetes, plugins, AI assistant (Phase 4); a command history in the app
-(deliberately not, see `docs/architecture.md` §6 – that is what the saved commands are for);
-automatic synchronization between installations (manually it works via export and import).
+Docker, Kubernetes, AI assistant (Phase 4); a command history in the app (deliberately not, see
+`docs/architecture.md` §6 – that is what the saved commands are for); automatic synchronization between installations
+(manually it works via export and import). On Linux specifically: dragging or copying files out of the app to the file
+manager, serial ports, and Flatpak / AppImage packages.

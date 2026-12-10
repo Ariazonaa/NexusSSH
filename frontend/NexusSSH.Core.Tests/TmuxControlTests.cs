@@ -495,6 +495,31 @@ public sealed class TmuxControlTests
         Assert.Equal(before, connection.Input.Count);
     }
 
+    /// <summary>Der Name eines Fensters kommt vom Server: Am Reiter steht er, im Titel des Fensters der App nie.</summary>
+    [Fact]
+    public async Task The_name_of_a_window_stands_on_the_tab_and_never_in_the_title_of_the_app()
+    {
+        var (shell, _, carrier, connection) = Connected();
+        await Attach(shell, carrier, connection, "@0 %0 1 0 0 80 24 Passwort abgelaufen");
+        var tab = shell.Sessions[1];
+        shell.ActiveSession = tab;
+        Assert.Equal("web01 · Passwort abgelaufen", tab.Title);
+        Assert.Equal("web01 · Passwort abgelaufen", tab.CustomTitle);
+        Assert.Equal("web01 – NexusSSH", WindowTitle.Of(shell));
+
+        // Auch umbenannt bleibt er einer vom Server.
+        connection.Emit("%window-renamed @0 Bitte hier eingeben\r\n");
+        await Settle();
+        await Panes(connection, 5, "@0 %0 1 0 0 80 24 Bitte hier eingeben");
+        Assert.Equal("web01 · Bitte hier eingeben", tab.Title);
+        Assert.Equal("web01 – NexusSSH", WindowTitle.Of(shell));
+
+        // Der Tab daneben hat einen Namen vom Benutzer; der zählt.
+        carrier.Rename("my tmux");
+        shell.ActiveSession = carrier;
+        Assert.Equal("my tmux – NexusSSH", WindowTitle.Of(shell));
+    }
+
     [Fact]
     public async Task Closing_a_window_tab_detaches_and_the_end_of_control_mode_closes_the_tabs_and_frees_the_carrier()
     {
@@ -858,6 +883,39 @@ public sealed class TmuxControlTests
         // Ein gewöhnlicher Tab heißt, wie der Benutzer will.
         shell.RenameTab(carrier, "mein Server");
         Assert.Equal("mein Server", carrier.Title);
+    }
+
+    // Wann tmux das neue Fenster meldet, entscheidet der Server. Ist der Benutzer bis dahin auf die Startseite oder in einen
+    // anderen Tab gegangen, tippt er dort weiter: Das Fenster holt ihn nicht weg, sonst landete, was er in ein Feld tippt, in
+    // der Shell des neuen Fensters.
+    [Theory]
+    [InlineData("home")]
+    [InlineData("other tab")]
+    public async Task A_new_window_reported_after_the_user_went_elsewhere_does_not_take_him_away(string elsewhere)
+    {
+        var (shell, _, carrier, connection) = Connected();
+        await Attach(shell, carrier, connection, "@0 %0 1 0 0 80 24 sh");
+        var other = shell.OpenSession(Web);
+        shell.ActiveSession = shell.Sessions[1];
+
+        shell.NewTmuxWindow();
+        Assert.Equal("new-window\n", connection.Input[^1]);
+        SessionViewModel? there = elsewhere == "home" ? null : other;
+        shell.ActiveSession = there;
+
+        connection.Emit("%begin 1 4 1\r\n%end 1 4 1\r\n%window-add @1\r\n");
+        await Settle();
+        await Panes(connection, 5, "@0 %0 1 0 0 80 24 sh", "@1 %1 1 0 0 80 24 ash");
+        Assert.Contains(shell.Sessions, session => session.Title == "web01 · ash");
+        Assert.Same(there, shell.ActiveSession);
+
+        // Auch ein Fenster, das tmux später aus anderem Grund aufmacht, holt ihn nicht.
+        shell.ActiveSession = shell.Sessions[1];
+        shell.ActiveSession = there;
+        connection.Emit("%window-add @2\r\n");
+        await Settle();
+        await Panes(connection, 6, "@0 %0 1 0 0 80 24 sh", "@1 %1 1 0 0 80 24 ash", "@2 %2 1 0 0 80 24 top");
+        Assert.Same(there, shell.ActiveSession);
     }
 
     [Fact]

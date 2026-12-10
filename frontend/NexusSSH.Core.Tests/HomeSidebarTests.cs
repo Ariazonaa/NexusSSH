@@ -3,6 +3,7 @@ using NexusSSH.Core.ViewModels;
 namespace NexusSSH.Core.Tests;
 
 /// <summary>Die Seitenleiste der Startseite: fünf Einträge statt acht, keine Seite fällt weg.</summary>
+[Collection(LanguageCollection.Name)]
 public sealed class HomeSidebarTests
 {
     [Fact]

@@ -1,0 +1,13 @@
+<!--
+    Menüs und Tooltips sind eigene Fenster mit runden Ecken. Ohne Compositor gibt es dort nichts Durchsichtiges; die Ecken
+    wären weiß.
+-->
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style Selector="PopupRoot">
+        <Setter Property="TransparencyBackgroundFallback" Value="{DynamicResource WindowBackgroundBrush}" />
+    </Style>
+    <!--  Die gewählte Schrift in einem Feld hat bei Fluent keine eigene Farbe. Nur der hohe Kontrast nennt eine (Contrast.axaml)  -->
+    <Style Selector="TextBox">
+        <Setter Property="SelectionForegroundBrush" Value="{DynamicResource TextControlSelectionTextBrush}" />
+    </Style>
+</Styles>

@@ -1,0 +1,61 @@
+<!--  Die Knöpfe rechts in der Titelleiste: Dateien, Snippets, Teilen, Farbschema, Suchen. Nur mit einem aktiven Tab.  -->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.TitleButtonsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    x:DataType="views:TitleButtonsView">
+    <StackPanel Orientation="Horizontal" Spacing="2">
+        <Button
+            x:Name="FilesButton"
+            AutomationProperties.Name="{loc:Loc Key=ToggleSftp}"
+            Theme="{StaticResource TitleButtonStyle}"
+            ToolTip.Tip="{loc:Loc Key=ToggleSftp}">
+            <Path
+                Data="M1,3 H6 L7.5,4.5 H15 V13 H1 Z"
+                Stroke="{Binding $parent[Button].Foreground}"
+                StrokeThickness="1.2" />
+        </Button>
+        <Button
+            x:Name="SnippetsButton"
+            AutomationProperties.Name="{loc:Loc Key=ToggleSnippets}"
+            Theme="{StaticResource TitleButtonStyle}"
+            ToolTip.Tip="{loc:Loc Key=ToggleSnippets}">
+            <Path
+                Data="M2,2 H14 V14 H2 Z M5,6 L7,8 L5,10 M8.5,10 H11"
+                Stroke="{Binding $parent[Button].Foreground}"
+                StrokeThickness="1.2" />
+        </Button>
+        <Button
+            x:Name="SplitButton"
+            AutomationProperties.Name="{loc:Loc Key=SplitMenu}"
+            Theme="{StaticResource TitleButtonStyle}"
+            ToolTip.Tip="{loc:Loc Key=SplitMenu}">
+            <Path
+                Data="M1,1.5 H15 V12.5 H1 Z M8,1.5 V12.5"
+                Stroke="{Binding $parent[Button].Foreground}"
+                StrokeThickness="1.2" />
+        </Button>
+        <Button
+            x:Name="LookButton"
+            AutomationProperties.Name="{loc:Loc Key=TerminalThemeLabel}"
+            Theme="{StaticResource TitleButtonStyle}"
+            ToolTip.Tip="{loc:Loc Key=TerminalThemeLabel}">
+            <Path
+                Data="M2,13 L4.5,3 H6 L8.5,13 M3,9.5 H7.5 M10,13 L11.5,7.5 H12.5 L14,13 M10.5,11 H13.5"
+                Stroke="{Binding $parent[Button].Foreground}"
+                StrokeThickness="1.2" />
+        </Button>
+        <Button
+            x:Name="FindButton"
+            AutomationProperties.Name="{loc:Loc Key=CmdFind}"
+            Theme="{StaticResource TitleButtonStyle}"
+            ToolTip.Tip="{loc:Loc Key=CmdFind}">
+            <Path
+                Data="M1,6 A5,5 0 1 0 11,6 A5,5 0 1 0 1,6 M9.5,9.5 L14,14"
+                Stroke="{Binding $parent[Button].Foreground}"
+                StrokeThickness="1.2" />
+        </Button>
+    </StackPanel>
+</UserControl>

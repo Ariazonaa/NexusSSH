@@ -1,0 +1,35 @@
+<!--  Flächen: die Karte eines Bereichs (wie CardStyle der Windows-App; Grid hat in Avalonia keinen Rand, deshalb Border)  -->
+<ResourceDictionary xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <CornerRadius x:Key="CardCornerRadius">10</CornerRadius>
+
+    <!--  Fingerabdrücke und Text von Servern: Zeichen für Zeichen zu vergleichen  -->
+    <FontFamily x:Key="MonoFont">DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, monospace</FontFamily>
+
+    <!--  Abstand zwischen zwei Karten und zum Rand des Fensters  -->
+    <Thickness x:Key="CardMargin">8,0,8,8</Thickness>
+
+    <ControlTheme x:Key="CardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
+    </ControlTheme>
+
+    <!--  Das runde Viereck mit Symbol vor einem Server (Kopfzeile, Kachel der Startseite)  -->
+    <ControlTheme x:Key="AvatarStyle" TargetType="Border">
+        <Setter Property="Width" Value="36" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Background" Value="{DynamicResource PillSelectedBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PillSelectedBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </ControlTheme>
+
+    <!--  Ein Hinweis über den Karten (Datenordner, in den andere schreiben dürfen)  -->
+    <ControlTheme x:Key="NoticeStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource ProblemBackgroundBrush}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
+        <Setter Property="Padding" Value="14,8,8,8" />
+        <Setter Property="Margin" Value="{DynamicResource CardMargin}" />
+    </ControlTheme>
+</ResourceDictionary>

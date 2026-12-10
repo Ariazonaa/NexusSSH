@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <!-- Hängt ein Test, bricht die CI nach einer Frist ab und nennt, was gerade lief (Option hangdump). -->
+    <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
   </ItemGroup>
 
   <ItemGroup>
@@ -24,6 +26,7 @@
     <!-- LocalizationTests sucht in den Quellen nach benutzten Schlüsseln ({loc:Loc Key=…}, L.Get("…")) -->
     <None Include="../NexusSSH.App/**/*.xaml;../NexusSSH.App/**/*.cs" Exclude="../NexusSSH.App/bin/**;../NexusSSH.App/obj/**" LinkBase="Sources/App" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../NexusSSH.Core/**/*.cs" Exclude="../NexusSSH.Core/bin/**;../NexusSSH.Core/obj/**" LinkBase="Sources/Core" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../NexusSSH.Linux/**/*.axaml;../NexusSSH.Linux/**/*.cs" Exclude="../NexusSSH.Linux/bin/**;../NexusSSH.Linux/obj/**" LinkBase="Sources/Linux" CopyToOutputDirectory="PreserveNewest" />
     <!-- TerminalNoticeTests hält die Grenzen der Meldungen in der Terminal-Seite und in Core zusammen -->
     <None Include="../NexusSSH.App/Assets/terminal/terminal.js" Link="Sources/App/Assets/terminal/terminal.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

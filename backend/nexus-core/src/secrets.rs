@@ -1,12 +1,65 @@
 //! Ablage für Passwörter und Passphrasen (Spec §12): nie im Klartext auf der Platte.
 //!
-//! Unter Windows ist das der Credential Manager. Die App sieht gespeicherte Geheimnisse nie – sie gibt nur ein
-//! frisch eingegebenes herein, der Kern liest es bei der nächsten Verbindung selbst.
+//! Unter Windows ist das der Credential Manager, unter Linux der Secret Service (`secrets/linux.rs`). Die App sieht
+//! gespeicherte Geheimnisse nie – sie gibt nur ein frisch eingegebenes herein, der Kern liest es bei der nächsten
+//! Verbindung selbst.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use tokio::sync::{broadcast, watch};
+
+use crate::profiles::Profile;
+use crate::protocol::UnlockState;
+
+#[cfg(target_os = "linux")]
+mod entry;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+#[cfg(target_os = "linux")]
+mod registry;
+#[cfg(target_os = "linux")]
+mod ring;
+
+/// Woran [`SecretStore::reject`] wiedererkennt, was gelesen wurde.
+pub type SecretId = u128;
+
+/// Was zu einem Profil gespeichert sein kann.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Das Passwort, samt dem Ziel, für das es gilt.
+    Password,
+    /// Die Passphrase der Schlüsseldatei.
+    Passphrase,
+}
+
+/// Laufendes oder beendetes Entsperren des Schlüsselbunds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UnlockStatus {
+    /// Zählt jedes begonnene Entsperren hoch (ab 1), damit ein Wartender auch ein sehr schnelles Ende erkennt.
+    pub round: u64,
+    /// Der letzte Stand; `None`, solange in diesem Lauf noch nicht entsperrt wurde.
+    pub state: Option<UnlockState>,
+}
+
+/// Ein gelesenes Geheimnis.
+pub struct Saved {
+    /// Das Geheimnis selbst.
+    pub secret: String,
+    /// `None`: Diese Ablage kennt keine Kennungen und braucht keine.
+    pub id: Option<SecretId>,
+}
+
+impl Saved {
+    fn plain(secret: String) -> Self {
+        Self { secret, id: None }
+    }
+}
+
 /// Schlüssel-Wert-Ablage für Geheimnisse.
+///
+/// Was unten eine Vorgabe hat, ist aus den ersten drei zusammengesetzt. Anders macht es nur eine Ablage, die scheitern
+/// kann: der Dienst eines Desktops, der gesperrt ist, schweigt oder fehlt.
 pub trait SecretStore: Send + Sync {
     /// Das Geheimnis zum Schlüssel, falls eines gespeichert ist.
     fn get(&self, key: &str) -> Option<String>;
@@ -16,6 +69,86 @@ pub trait SecretStore: Send + Sync {
 
     /// Entfernt den Eintrag; kein Fehler, wenn es keinen gab.
     fn delete(&self, key: &str);
+
+    /// Siehe [`saved_password`]. `current` nennt das Ziel, das das Profil jetzt hat – das übergebene kann älter sein. `Err`:
+    /// Es war zu vergessen und ließ sich noch nicht löschen.
+    fn saved_password(&self, profile: &Profile, current: &dyn Fn() -> Option<String>) -> Result<Option<Saved>, String> {
+        let _ = current;
+        Ok(plain::saved_password(self, profile).map(Saved::plain))
+    }
+
+    /// Siehe [`save_password`].
+    fn save_password(&self, profile: &Profile, label: &str, password: &str) -> Result<(), String> {
+        plain::save_password(self, profile, label, password)
+    }
+
+    /// Siehe [`have_saved`].
+    fn have_saved(&self, profiles: &[Profile]) -> Vec<bool> {
+        profiles
+            .iter()
+            .map(|profile| {
+                plain::saved_password(self, profile).is_some() || self.get(&passphrase_key(&profile.id)).is_some()
+            })
+            .collect()
+    }
+
+    /// Die Passphrase der Schlüsseldatei eines Profils.
+    fn saved_passphrase(&self, profile_id: &str) -> Option<Saved> {
+        self.get(&passphrase_key(profile_id)).map(Saved::plain)
+    }
+
+    /// Vergisst ein gelesenes Geheimnis, das nicht stimmte – was seither gespeichert wurde, nicht. `Err` wie bei
+    /// [`Self::saved_password`].
+    fn reject(&self, kind: Kind, profile_id: &str, id: Option<SecretId>) -> Result<(), String> {
+        let _ = id;
+        match kind {
+            Kind::Password => plain::forget_password(self, profile_id),
+            Kind::Passphrase => self.delete(&passphrase_key(profile_id)),
+        }
+
+        Ok(())
+    }
+
+    /// Siehe [`forget_all`].
+    fn forget(&self, profile_id: &str) -> Result<(), String> {
+        plain::forget_password(self, profile_id);
+        self.delete(&passphrase_key(profile_id));
+        Ok(())
+    }
+
+    /// Vor dem Löschen eines Profils: Ab hier gilt nichts mehr davon, auch wenn das Programm gleich endet; gelöscht wird es
+    /// danach mit [`Self::forget`]. `Err`: Es gilt noch. Zu tun hat hier nur, wer Gelten und Liegen trennt.
+    fn revoke(&self, profile_id: &str) -> Result<(), String> {
+        let _ = profile_id;
+        Ok(())
+    }
+
+    /// Siehe [`bind_unbound`].
+    fn bind_unbound(&self, profiles: &[Profile]) {
+        plain::bind_unbound(self, profiles);
+    }
+
+    /// Gleich geht eine Frage nach einem Geheimnis auf, dessen Antwort sich speichern ließe. Ein Schlüsselbund, der seit dem
+    /// Start gesperrt ist, bittet jetzt im Hintergrund ums Entsperren – nicht schon beim Start. Der Aufruf selbst wartet
+    /// nicht; der Kern wartet anschließend über [`Self::unlock_status`], bis das Entsperren beendet ist.
+    fn soon_needed(&self) {}
+
+    /// Ob Gespeichertes das Programmende übersteht, samt jeder Änderung. `None`: Die Ablage kann nicht ausfallen,
+    /// die App wird dazu nicht unterrichtet.
+    fn persistent(&self) -> Option<watch::Receiver<bool>> {
+        None
+    }
+
+    /// Stand des Entsperrens, zum Warten innerhalb des Kerns. `None`: Die Ablage kann nicht gesperrt sein (Windows).
+    fn unlock_status(&self) -> Option<watch::Receiver<UnlockStatus>> {
+        None
+    }
+
+    /// Jede Zustandsänderung beim Entsperren, in Reihenfolge, für die App (`secrets.unlock`). `None`: wie
+    /// [`Self::unlock_status`].
+    fn unlock_events(&self) -> Option<broadcast::Receiver<UnlockState>> {
+        None
+    }
 }
 
 /// Schlüssel für das Passwort eines Profils.
@@ -35,7 +168,7 @@ pub fn target_key(profile_id: &str) -> String {
 
 /// Wohin ein Passwort geschickt wird: Protokoll, Benutzer, Host und Port. Ändert sich eines davon, ist es ein
 /// anderes Ziel.
-pub fn target_of(profile: &crate::profiles::Profile) -> String {
+pub fn target_of(profile: &Profile) -> String {
     format!(
         "{}|{}@{}:{}",
         profile.protocol.as_deref().unwrap_or("ssh"),
@@ -52,55 +185,84 @@ pub fn target_of(profile: &crate::profiles::Profile) -> String {
 /// in `~/.ssh/config`, eine von Hand bearbeitete `profiles.json`). Dann wird das Passwort vergessen statt
 /// verschickt, und der Benutzer wird gefragt. Ein Passwort ohne Vermerk (von einer älteren Version gespeichert)
 /// gilt für das Ziel, das das Profil jetzt hat, und bekommt den Vermerk.
-pub fn saved_password(store: &dyn SecretStore, profile: &crate::profiles::Profile) -> Option<String> {
-    let password = store.get(&password_key(&profile.id))?;
-    // Ein lokales Terminal meldet niemanden an; was von früher (als Server) daliegt, wird vergessen.
-    if profile.is_local() {
-        forget_password(store, &profile.id);
-        return None;
-    }
+pub fn saved_password(store: &dyn SecretStore, profile: &Profile) -> Option<String> {
+    let saved = store.saved_password(profile, &|| Some(target_of(profile)));
+    saved.ok().flatten().map(|saved| saved.secret)
+}
 
-    let target = target_of(profile);
-    match store.get(&target_key(&profile.id)) {
-        Some(bound) if bound == target => Some(password),
-        Some(_) => {
-            forget_password(store, &profile.id);
-            None
-        }
-        None => {
-            let _ = store.set(&target_key(&profile.id), "NexusSSH", &target);
-            Some(password)
-        }
-    }
+/// Zu welchen Profilen ein Passwort oder eine Passphrase gespeichert ist. Wie bei [`saved_password`] wird ein Passwort, das
+/// zu einem anderen Ziel gehört, dabei vergessen – außer unter Linux: Dort fragt die Liste den Schlüsselbund nicht.
+pub fn have_saved(store: &dyn SecretStore, profiles: &[Profile]) -> Vec<bool> {
+    store.have_saved(profiles)
 }
 
 /// Speichert das Passwort eines Profils samt dem Ziel, für das es gilt.
-pub fn save_password(
-    store: &dyn SecretStore,
-    profile: &crate::profiles::Profile,
-    label: &str,
-    password: &str,
-) -> Result<(), String> {
-    if profile.is_local() {
-        return Err("a local terminal has no password".to_owned());
-    }
-
-    store.set(&password_key(&profile.id), label, password)?;
-    store.set(&target_key(&profile.id), "NexusSSH", &target_of(profile))
+pub fn save_password(store: &dyn SecretStore, profile: &Profile, label: &str, password: &str) -> Result<(), String> {
+    store.save_password(profile, label, password)
 }
 
-/// Vergisst das Passwort eines Profils und seinen Vermerk.
-pub fn forget_password(store: &dyn SecretStore, profile_id: &str) {
-    store.delete(&password_key(profile_id));
-    store.delete(&target_key(profile_id));
+/// Vergisst alles zu einem Profil: Passwort, Vermerk und Passphrase. Ein Fehler heißt, dass nicht alles gelöscht ist –
+/// es gilt trotzdem nicht mehr und wird gelöscht, sobald es geht.
+pub fn forget_all(store: &dyn SecretStore, profile_id: &str) -> Result<(), String> {
+    store.forget(profile_id)
 }
 
 /// Gibt jedem gespeicherten Passwort ohne Vermerk das Ziel, das sein Profil jetzt hat. Läuft beim Start, bevor
 /// irgendetwas ein Profil ändern kann – danach folgt kein Passwort mehr einem Profil zu einem anderen Server.
-pub fn bind_unbound(store: &dyn SecretStore, profiles: &[crate::profiles::Profile]) {
-    for profile in profiles {
-        if store.get(&password_key(&profile.id)).is_some() && store.get(&target_key(&profile.id)).is_none() {
-            let _ = store.set(&target_key(&profile.id), "NexusSSH", &target_of(profile));
+pub fn bind_unbound(store: &dyn SecretStore, profiles: &[Profile]) {
+    store.bind_unbound(profiles);
+}
+
+/// Wie eine Ablage, die nur Schlüssel und Geheimnisse kennt, Passwort und Vermerk hält.
+mod plain {
+    use super::{Profile, SecretStore, password_key, target_key, target_of};
+
+    pub(super) fn saved_password<S: SecretStore + ?Sized>(store: &S, profile: &Profile) -> Option<String> {
+        let password = store.get(&password_key(&profile.id))?;
+        // Ein lokales Terminal meldet niemanden an; was von früher (als Server) daliegt, wird vergessen.
+        if profile.is_local() {
+            forget_password(store, &profile.id);
+            return None;
+        }
+
+        let target = target_of(profile);
+        match store.get(&target_key(&profile.id)) {
+            Some(bound) if bound == target => Some(password),
+            Some(_) => {
+                forget_password(store, &profile.id);
+                None
+            }
+            None => {
+                let _ = store.set(&target_key(&profile.id), "NexusSSH", &target);
+                Some(password)
+            }
+        }
+    }
+
+    pub(super) fn save_password<S: SecretStore + ?Sized>(
+        store: &S,
+        profile: &Profile,
+        label: &str,
+        password: &str,
+    ) -> Result<(), String> {
+        if profile.is_local() {
+            return Err("a local terminal has no password".to_owned());
+        }
+
+        store.set(&password_key(&profile.id), label, password)?;
+        store.set(&target_key(&profile.id), "NexusSSH", &target_of(profile))
+    }
+
+    pub(super) fn forget_password<S: SecretStore + ?Sized>(store: &S, profile_id: &str) {
+        store.delete(&password_key(profile_id));
+        store.delete(&target_key(profile_id));
+    }
+
+    pub(super) fn bind_unbound<S: SecretStore + ?Sized>(store: &S, profiles: &[Profile]) {
+        for profile in profiles {
+            if store.get(&password_key(&profile.id)).is_some() && store.get(&target_key(&profile.id)).is_none() {
+                let _ = store.set(&target_key(&profile.id), "NexusSSH", &target_of(profile));
+            }
         }
     }
 }
@@ -128,6 +290,16 @@ impl SecretStore for MemorySecretStore {
         if let Ok(mut entries) = self.entries.lock() {
             entries.remove(key);
         }
+    }
+}
+
+/// Für die Zufallstests: was ein Eintrag des Schlüsselbunds und was die Datei enthält, in der steht, was davon gilt.
+#[cfg(target_os = "linux")]
+pub(crate) fn exercise(entry: bool, data: &[u8]) {
+    if entry {
+        entry::exercise(data);
+    } else {
+        registry::exercise(data);
     }
 }
 
@@ -351,8 +523,37 @@ mod tests {
         assert_eq!(saved_password(&store, &profile).as_deref(), Some("geheim"));
         assert_eq!(saved_password(&store, &moved), None);
 
-        forget_password(&store, "p1");
+        forget_all(&store, "p1").unwrap();
         assert_eq!(store.get(&target_key("p1")), None);
+    }
+
+    #[test]
+    fn the_list_of_profiles_knows_whose_password_or_passphrase_is_saved() {
+        let store = MemorySecretStore::default();
+        let profile = |id: &str| crate::profiles::Profile {
+            id: id.to_owned(),
+            host: "web.example".to_owned(),
+            user: "deploy".to_owned(),
+            port: 22,
+            ..crate::profiles::Profile::default()
+        };
+        let profiles = [profile("a"), profile("b"), profile("c"), profile("d")];
+        save_password(&store, &profiles[0], "label", "geheim").unwrap();
+        store.set(&passphrase_key("b"), "label", "sesam").unwrap();
+        // Für ein anderes Ziel gespeichert: zählt nicht – und ist danach vergessen.
+        save_password(
+            &store,
+            &crate::profiles::Profile {
+                port: 2222,
+                ..profile("d")
+            },
+            "label",
+            "geheim",
+        )
+        .unwrap();
+
+        assert_eq!(have_saved(&store, &profiles), [true, true, false, false]);
+        assert_eq!(store.get(&password_key("d")), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@ using NexusSSH.Core.Localization;
 using NexusSSH.Core.Mock;
 using NexusSSH.Core.Models;
 using NexusSSH.Core.Services;
+using NexusSSH.Core.Settings;
 using NexusSSH.Core.ViewModels;
 
 namespace NexusSSH.Core.Tests;
@@ -377,6 +378,41 @@ public sealed class FileOperationTests
         Assert.Null(entries[3].LinkTarget);
     }
 
+    /// <summary>Ob die Zeiten einer Aufzählung in einer unbekannten Zone stehen, sagt der Kern dazu.</summary>
+    [Theory]
+    [InlineData(",\"zone_unknown\":true", true)]
+    [InlineData("", false)]
+    public async Task A_tree_says_whether_its_times_are_in_an_unknown_zone(string zone, bool unknown)
+    {
+        var (_, transport, files) = Connected();
+
+        var tree = files.TreeAsync("/var/www/a.txt", exactTimes: true);
+        var number = Assert.Single(transport.Sent("sftp.tree")).GetProperty("request").GetUInt64();
+        transport.Raise(
+            $$"""{"event":"sftp.result","request":{{number}},"ok":true,"tree":[{"remote":"/var/www/a.txt","local":"a.txt","directory":false,"size":3,"modified":1790000000{{zone}}}]}""");
+
+        Assert.Equal(unknown, Assert.Single(await tree).ZoneUnknown);
+    }
+
+    /// <summary>Nur eine genaue Zeit sagt, dass sich eine Datei nicht geändert hat: nicht eine auf die Minute, nicht 1970, nicht keine.</summary>
+    [Theory]
+    [InlineData(",\"modified\":1790000000", true)]
+    [InlineData(",\"modified\":1790000000,\"grain\":60", false)]
+    [InlineData(",\"modified\":1790000000,\"grain\":86400", false)]
+    [InlineData(",\"modified\":0", false)]
+    [InlineData("", false)]
+    public async Task A_listed_file_says_whether_its_time_tells_a_change(string time, bool tells)
+    {
+        var (_, transport, files) = Connected();
+
+        var listing = files.ListAsync("/var/www", TestContext.Current.CancellationToken);
+        var number = Assert.Single(transport.Sent("sftp.list")).GetProperty("request").GetUInt64();
+        transport.Raise(
+            $$"""{"event":"sftp.result","request":{{number}},"ok":true,"entries":[{"name":"a.txt","kind":"file","link":false,"size":3{{time}}}]}""");
+
+        Assert.Equal(tells, Assert.Single(await listing).TimeTells);
+    }
+
     [Fact]
     public async Task One_link_target_is_asked_for_with_readlink_and_a_refusal_is_an_error()
     {
@@ -498,6 +534,17 @@ public sealed class FileOperationTests
                 new RemoteTreeEntry("/var/www/a:b.txt", "www/a_b.txt", false, 12, DateTimeOffset.MinValue),
             ],
             await asking);
+
+        // Wer Zeiten vergleicht, fragt, wie genau das geht – sonst steht davon nichts in der Frage.
+        Assert.False(request.TryGetProperty("exact_times", out _));
+        var exact = files.TreeAsync("/var/www", exactTimes: true);
+        var timed = transport.Sent("sftp.tree").Last();
+        Assert.True(timed.GetProperty("exact_times").GetBoolean());
+        transport.Raise(
+            $$"""{"event":"sftp.result","request":{{timed.GetProperty("request").GetUInt64()}},"ok":true,"tree":[{"remote":"/var/www/a","local":"www/a","directory":false,"size":1,"modified":1790000000,"grain":60,"unkept":true,"unkept_here":true}]}""");
+        Assert.Equal(
+            new RemoteTreeEntry("/var/www/a", "www/a", false, 1, DateTimeOffset.FromUnixTimeSeconds(1790000000), TimeSpan.FromMinutes(1), true, true),
+            Assert.Single(await exact));
 
         // Zu viel für eine Auskunft vorab: Das sagt der Kern, statt eine endlose Liste zu schicken.
         var huge = files.TreeAsync("/");
@@ -753,6 +800,64 @@ public sealed class FileOperationTests
         transport.Raise($$"""{"event":"transfer.state","transfer":{{first}},"state":"failed","bytes":0,"total":1,"message":"connection: lost"}""");
         Assert.True(backend.Transfers.Retry(first.ToString()));
         Assert.Equal("same", transport.Sent("transfer.start").Last().GetProperty("keep").GetString());
+    }
+
+    /// <summary>
+    /// Zeit und Rechte mitnehmen: Der Kern hört davon nur, wenn es eingeschaltet ist – beim Start gleich aus den
+    /// Einstellungen –, und ein neuer Versuch trifft die Wahl seines ersten, auch nach einem Neustart.
+    /// </summary>
+    [Fact]
+    public void Keeping_times_reaches_the_core_only_when_switched_on_and_a_retry_keeps_the_first_choice()
+    {
+        var (backend, transport, files) = Connected();
+        var shell = new ShellViewModel(backend, new ImmediateDispatcher(), new AppSettings { TransferPreserve = true }, new FakePrompts());
+        Assert.True(shell.TransferPreserve);
+        Assert.False(shell.IsDefaultSetting("TransferPreserve"));
+
+        files.Upload(LocalPath.Of("kept.txt"), "/srv");
+        files.Download("/srv/c.txt", LocalPath.Of("down"));
+        files.SendTo("/srv/d.txt", files, "/backup");
+        shell.TransferPreserve = false;
+        files.Upload(LocalPath.Of("plain.txt"), "/srv");
+
+        var sent = transport.Sent("transfer.start").ToList();
+        Assert.True(sent[0].GetProperty("preserve").GetBoolean());
+        Assert.True(sent[1].GetProperty("preserve").GetBoolean());
+        Assert.False(sent[^1].TryGetProperty("preserve", out _));
+        Assert.False(shell.Settings.TransferPreserve);
+
+        // Ausgeschaltet, und doch nimmt der neue Versuch des ersten die Zeit mit – wie damals gewählt.
+        var first = sent[0].GetProperty("transfer").GetUInt64();
+        transport.Raise($$"""{"event":"transfer.state","transfer":{{first}},"state":"failed","bytes":0,"total":1,"message":"connection: lost"}""");
+        Assert.True(backend.Transfers.Retry(first.ToString()));
+        Assert.True(transport.Sent("transfer.start").Last().GetProperty("preserve").GetBoolean());
+
+        // Was in transfers.json steht, bringt die Wahl mit; ein älterer Eintrag ohne sie bleibt beim Bisherigen.
+        var request = new TransferRequest(1, "web01", TransferDirection.Upload, "a", LocalPath.Of("a"), "/srv", Preserve: true);
+        var item = new TransferItem("1", "a", "web01", TransferDirection.Upload, TransferState.Failed, 0);
+        Assert.True(SavedTransfer.From(item, request).ToRequest().Preserve);
+        Assert.False(SavedTransfer.From(item, request with { Preserve = null }).ToRequest().Preserve);
+
+        shell.TransferPreserve = true;
+        Assert.True(shell.ResetSetting("TransferPreserve"));
+        Assert.False(shell.TransferPreserve);
+    }
+
+    // Wer es ausdrücklich ausschließt (der Editor), schickt nur den Inhalt – auch wenn die Einstellung an ist; ein neuer Versuch ebenso.
+    [Fact]
+    public void An_upload_that_says_no_keeps_neither_time_nor_rights_whatever_the_setting()
+    {
+        var (backend, transport, files) = Connected();
+        _ = new ShellViewModel(backend, new ImmediateDispatcher(), new AppSettings { TransferPreserve = true }, new FakePrompts());
+
+        files.Upload(LocalPath.Of("edited.conf"), "/etc", "edited.conf", preserve: false);
+        var sent = transport.Sent("transfer.start").Last();
+        Assert.False(sent.TryGetProperty("preserve", out _));
+
+        var id = sent.GetProperty("transfer").GetUInt64();
+        transport.Raise($$"""{"event":"transfer.state","transfer":{{id}},"state":"failed","bytes":0,"total":1,"message":"connection: lost"}""");
+        Assert.True(backend.Transfers.Retry(id.ToString()));
+        Assert.False(transport.Sent("transfer.start").Last().TryGetProperty("preserve", out _));
     }
 
     [Fact]

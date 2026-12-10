@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 
 use crate::core::Shared;
 use crate::profiles::Profile;
@@ -39,6 +40,7 @@ pub(crate) async fn drive(
     session: u64,
     profile: &Profile,
     mut commands: UnboundedReceiver<Command>,
+    mut flow: watch::Receiver<bool>,
 ) -> Result<(), (CloseReason, String)> {
     shared.state(session, SessionState::Connecting, None);
     let Some(path) = port_path(&profile.host) else {
@@ -58,7 +60,7 @@ pub(crate) async fn drive(
     // Der Leser lebt, solange diese Sitzung läuft; endet sie (auch durch Abbruch), fällt er und der Thread hört auf.
     let (mut incoming, _reader) = port.read_in_background().map_err(lost)?;
     let port = Arc::new(port);
-    let mut paused = false;
+    let mut paused = *flow.borrow_and_update();
     loop {
         tokio::select! {
             // Angehalten bleibt, was das Gerät schickt, in der Warteschlange – bei seriellen Geschwindigkeiten
@@ -68,6 +70,7 @@ pub(crate) async fn drive(
                 Some(Err(error)) => return Err(lost(error)),
                 None => return Err((CloseReason::ConnectionLost, "the serial port was closed".to_owned())),
             },
+            Ok(()) = flow.changed() => paused = *flow.borrow_and_update(),
             command = commands.recv() => match command {
                 Some(Command::Input(bytes)) => {
                     let port = Arc::clone(&port);
@@ -76,7 +79,6 @@ pub(crate) async fn drive(
                         .map_err(|error| (CloseReason::ConnectionLost, error.to_string()))?
                         .map_err(lost)?;
                 }
-                Some(Command::Flow(pause)) => paused = pause,
                 Some(Command::Monitor(true)) => shared.emit(Event::MonitorUnavailable {
                     session,
                     message: "a serial port has no way to measure the device".to_owned(),

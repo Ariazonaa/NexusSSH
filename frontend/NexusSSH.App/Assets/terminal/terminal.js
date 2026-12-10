@@ -1,4 +1,4 @@
-// Terminal-Seite im WebView2: eine xterm.js-Instanz je Sitzung. Sichtbar ist das Terminal der aktiven Sitzung –
+// Terminal-Seite im eingebetteten Browser: eine xterm.js-Instanz je Sitzung. Sichtbar ist das Terminal der aktiven Sitzung –
 // oder mehrere, wenn die App die Fläche teilt: als Baum aus Zweigen neben- und untereinander, mit einer
 // verschiebbaren Trennlinie zwischen je zwei Teilen.
 // Die Nachrichten sind in NexusSSH.Core/Terminals/TerminalMessages.cs beschrieben – beide Seiten gemeinsam ändern.
@@ -7,16 +7,31 @@
 
     const root = document.getElementById('terminals');
 
-    // Die Brücke zur App. Nur diese beiden Funktionen wissen, dass der Wirt ein WebView2 ist – ein anderer
-    // eingebetteter Browser (Linux) braucht hier nur seine eigene Art, Nachrichten zu schicken und zu empfangen.
+    // Die Brücke zur App. Nur diese beiden Funktionen wissen, wer der Wirt ist: ein WebView2 (Windows) oder ein
+    // WebKitGTK (Linux). Dort schickt invokeCSharpAction Text hinaus, und die App ruft nexusReceive mit Text, der hier
+    // als JSON gelesen wird – nie als Programm. Weder das eine noch das andere: kein Wirt.
     const webview = window.chrome && window.chrome.webview;
-    if (!webview) {
+    const action = webview ? null : window.invokeCSharpAction;
+    if (!webview && typeof action !== 'function') {
         root.textContent = 'NexusSSH terminal: no host.';
         return;
     }
 
-    const post = message => webview.postMessage(message);
-    const listen = handler => webview.addEventListener('message', event => handler(event.data));
+    const post = webview
+        ? message => webview.postMessage(message)
+        : message => action(JSON.stringify(message));
+    const listen = webview
+        ? handler => webview.addEventListener('message', event => handler(event.data))
+        : handler => Object.defineProperty(window, 'nexusReceive', { value: text => {
+        // Mehrere kommen in einem Aufruf: Eine, mit der etwas nicht stimmt, kostet die anderen nicht. Die App erfährt davon nur
+        // die Art – in der Meldung eines Fehlers kann stehen, was ein Server ausgab.
+        try {
+            handler(JSON.parse(text));
+        } catch (error) {
+            post({ type: 'failed', name: String((error && error.name) || '') });
+            setTimeout(() => { throw error; });
+        }
+    } });
 
     // Mehr Fundstellen meldet die Seite nicht; die App nimmt auch nicht mehr an (TerminalMessages.MaxHits).
     const MAX_HITS = 500;
@@ -30,6 +45,47 @@
 
     // Zum Nachbarn springen gibt es nur in einer Teilung – sonst gehören die Tasten dem Programm im Terminal.
     const NEIGHBOR_COMMANDS = new Set(['terminal.focusLeft', 'terminal.focusRight', 'terminal.focusUp', 'terminal.focusDown']);
+    const COMMAND_JUMPS = new Set(['terminal.previousCommand', 'terminal.nextCommand']);
+
+    // Kürzel, nach denen die App den Fokus aus dem Terminal nimmt (Befehlspalette, Suche, Einstellungen …): Bis die App
+    // den Fokus tatsächlich übernommen hat, darf Vorausgetipptes nicht in der Shell landen.
+    const FOCUS_LEAVING_COMMANDS = new Set([
+        'view.palette',
+        'terminal.find',
+        'view.settings',
+        'view.help',
+        'view.shortcuts',
+        'view.home',
+        'view.nextPane',
+        'view.previousPane',
+        'terminal.focusDivider',
+    ]);
+    const FOCUS_HOLD_MS = 500;
+    let inputHeld = false;
+    let inputHoldTimer = null;
+
+    function clearInputHold() {
+        inputHeld = false;
+        if (inputHoldTimer !== null) {
+            clearTimeout(inputHoldTimer);
+            inputHoldTimer = null;
+        }
+    }
+
+    function holdInput(term) {
+        clearInputHold();
+        inputHeld = true;
+        term.blur();
+        inputHoldTimer = setTimeout(() => {
+            inputHoldTimer = null;
+            inputHeld = false;
+            // Blieb der Fokus trotzdem auf der Seite (z. B. ein Befehl, der in einem eigenen Fenster nicht gilt),
+            // bekommt ihn das aktive Terminal zurück, damit nichts stecken bleibt.
+            if (document.hasFocus() && !document.hidden && !document.activeElement?.classList.contains('divider')) {
+                terminals.get(activeId)?.term.focus();
+            }
+        }, FOCUS_HOLD_MS);
+    }
 
     // Länger wird der gespeicherte Verlauf nicht (TerminalMessages.MaxDumpLength).
     const MAX_DUMP_LENGTH = 16 * 1024 * 1024;
@@ -52,6 +108,11 @@
 
     // Aussehen des Cursors und der Zeilen (Einstellungen der App); die Grenzen prüft applyOptions noch einmal.
     let look = { cursorStyle: 'block', cursorBlink: true, lineHeight: 1, letterSpacing: 0, ligatures: true };
+
+    // Zeilen, die jedes Terminal zurückbehält (Einstellung der App, Grenzen wie Scrollback.cs).
+    const SCROLLBACK_MIN = 1000;
+    const SCROLLBACK_MAX = 500000;
+    let scrollback = 10000;
 
     // Einfügen bereinigen: was beim Kopieren aus Webseiten und Dokumenten mitkommt und in einer Shell stört.
     // Ein Bild hinter den Terminals (Einstellung der App, von Haus aus keines). Mit Bild ist der Hintergrund der
@@ -256,8 +317,13 @@
 
     function open(id, color, own) {
         if (terminals.has(id)) {
-            mark(terminals.get(id).frame, color);
+            const entry = terminals.get(id);
+            mark(entry.frame, color);
             setTheme(id, own);
+
+            // Es ist von einer anderen Seite zurück, und die hat unterdessen ihre Größe gemeldet: Die Anordnung danach meldet
+            // die von hier neu, auch wenn sie noch dieselbe ist.
+            entry.cols = entry.rows = 0;
             return;
         }
 
@@ -282,7 +348,7 @@
             cursorStyle: look.cursorStyle,
             lineHeight: look.lineHeight,
             letterSpacing: look.letterSpacing,
-            scrollback: 10000,
+            scrollback,
             // Die Hervorhebungen der Suche sind „Decorations“.
             allowProposedApi: true,
             // Links, die der Server selbst auszeichnet (OSC 8): Ohne eigenen Umgang zeigte xterm bei jedem
@@ -303,12 +369,31 @@
 
         // names: die Namen im Verzeichnis der Shell (von der App); cwdSeen: die Shell meldet ihr Verzeichnis selbst
         // (OSC 7); moved: sie hat es gewechselt, ohne es zu melden – dann weiß niemand mehr, wo sie steht.
-        const entry = { term, fit, search, frame, surface, head, opened: false, cols: 0, rows: 0, mark: null, fresh: [], colored: [], image: null, theme: ownTheme(own), names: [], cwdSeen: false, moved: false, commands: [] };
+        // marks: die Befehle, die die Shell markiert hat (OSC 133); jumped/jumpedTop: wohin zuletzt gesprungen wurde und
+        // wo der Blick danach stand – nur dann gilt der Sprung als Ausgangspunkt des nächsten.
+        const entry = { term, fit, search, frame, surface, head, opened: false, cols: 0, rows: 0, mark: null, fresh: [], colored: [], image: null, theme: ownTheme(own), names: [], cwdSeen: false, moved: false, commands: [], marks: [], jumped: null, jumpedTop: -1 };
         terminals.set(id, entry);
         paint(entry);
         applyImages(entry);
 
+        let compositionReplay = null;
         term.onData(data => {
+            if (inputHeld && data !== '\x1b[O') {
+                return;
+            }
+
+            if (compositionReplay && compositionReplay.value === data) {
+                data = compositionReplay.data;
+                compositionReplay = null;
+            }
+
+            // Schaltet ein Programm die Meldung des Fokus ein (?1004), antwortet xterm sofort – nach seiner eigenen Marke am
+            // Terminal, und die bleibt stehen, wenn die Seite den Fokus verliert, ohne dass ihr Textfeld ein blur bekommt
+            // (Linux: Startseite, Suchfeld der App). Was die Seite nicht hat, meldet sie nicht als ihren Fokus.
+            if (data === '\x1b[I' && !(document.hasFocus() && !document.hidden && document.activeElement === term.textarea)) {
+                data = '\x1b[O';
+            }
+
             post({ type: 'input', id, data });
             noteTyped(id, entry, data);
         });
@@ -359,6 +444,14 @@
                 return true;
             });
         }
+
+        // OSC 133 (Shell-Integration): Die Shell markiert, wo ihre Eingabeaufforderung beginnt (A), wo die Ausgabe
+        // eines Befehls beginnt (C) und dass er fertig ist (D;Rückgabewert). Die Seite merkt sich nur diese Stellen im
+        // Verlauf – nie, was getippt wurde – und zeichnet an einen fehlgeschlagenen Befehl eine Marke am Rand.
+        term.parser.registerOscHandler(133, data => {
+            markCommand(entry, data);
+            return true;
+        });
 
         // Web-Adressen und absolute Pfade in der Ausgabe lassen sich mit Strg+Klick öffnen. Die Seite meldet nur,
         // was angeklickt wurde – ob und wie es geöffnet wird, entscheidet die App, die es noch einmal prüft.
@@ -422,10 +515,94 @@
         });
         // Strg+V löst im Browser ein paste-Ereignis aus. Es wird hier abgefangen, bevor xterm es sieht: Der Text
         // geht erst durch cleanPaste und dann über xterm ins Terminal (das klammert ihn ein, wenn die Shell es will).
+        // Unter Linux fügt auch die mittlere Maustaste ein, und zwar das zuletzt Markierte. Das Ereignis nennt aber den
+        // Text der Zwischenablage (WebKitGTK); deshalb holt ihn die App.
+        let middle = false;
+        if (!webview) {
+            frame.addEventListener('mousedown', event => { middle = event.button === 1; }, true);
+            frame.addEventListener('keydown', () => { middle = false; }, true);
+        }
+
+        // Manche WebKitGTK (2.54.0) beenden mit dem Modul von ibus, wenn kein ibus läuft, bei jeder toten Taste eine
+        // Komposition, die nie begann: keydown 229, input, compositionend. xterm schickte darauf den ganzen Inhalt seines
+        // Eingabefelds noch einmal. Das Zeichen selbst hat es da schon (nach einem keydown 229 sieht es im Feld nach);
+        // ohne diese Taste nennt das Ereignis, was dazukam.
+        if (!webview) {
+            let composing = false;
+            let seen = false;
+            let removedPreedit = false;
+            let endedWithoutCommit = false;
+            let previousValue = '';
+            frame.addEventListener('keydown', event => {
+                seen = event.keyCode === 229;
+                previousValue = endedWithoutCommit && seen && !event.isComposing && event.target === term.textarea
+                    ? term.textarea.value : '';
+                endedWithoutCommit = false;
+            }, true);
+            // Ein keyup dazwischen (etwa Loslassen einer toten Taste oder von Umschalt) beendet die Folge nicht.
+            frame.addEventListener('keyup', () => { seen = false; }, true);
+            frame.addEventListener('compositionstart', () => {
+                composing = true;
+                removedPreedit = false;
+                endedWithoutCommit = false;
+                previousValue = '';
+            }, true);
+
+            frame.addEventListener('input', event => {
+                // Was zu einer Komposition gehört, dem folgt noch ihr Ende. Erst damit ist die Taste verbraucht.
+                seen = seen && event.inputType === 'insertFromComposition';
+                removedPreedit = composing && event.inputType === 'deleteCompositionText';
+                endedWithoutCommit = false;
+
+                // WebKitGTK kann nach leerem Kompositionsende den Akzent separat einfügen und dabei geschützte
+                // Leerzeichen umwandeln. xterm findet dann den alten Präfix nicht und sendet den gesamten Feldinhalt.
+                if (previousValue && event.target === term.textarea && event.inputType === 'insertText'
+                    && !event.isComposing && event.data) {
+                    const value = term.textarea.value;
+                    const prefix = value.slice(0, -event.data.length);
+                    const suffix = value.slice(-event.data.length);
+                    if (value.length >= event.data.length
+                        && suffix.replaceAll('\u00a0', ' ') === event.data.replaceAll('\u00a0', ' ')
+                        && prefix !== previousValue
+                        && prefix.replaceAll('\u00a0', ' ') === previousValue.replaceAll('\u00a0', ' ')) {
+                        const replay = { value, data: event.data };
+                        compositionReplay = replay;
+
+                        // xterm hat seinen verzögerten Vergleich bereits im keydown eingereiht.
+                        setTimeout(() => {
+                            if (compositionReplay === replay) {
+                                compositionReplay = null;
+                            }
+                        }, 0);
+                    }
+                }
+
+                previousValue = '';
+            }, true);
+            frame.addEventListener('compositionend', event => {
+                endedWithoutCommit = composing && removedPreedit && event.data === '';
+                if (!composing) {
+                    event.stopPropagation();
+                    if (!seen && event.data) {
+                        term.input(event.data);
+                    }
+                }
+
+                composing = false;
+                seen = false;
+            }, true);
+        }
+
         frame.addEventListener('paste', event => {
             const text = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
             event.preventDefault();
             event.stopPropagation();
+            if (middle) {
+                middle = false;
+                post({ type: 'pasteSelection', id });
+                return;
+            }
+
             pasteInto(term, text, id);
         }, true);
         frame.addEventListener('contextmenu', event => {
@@ -444,6 +621,7 @@
             }
         };
         frame.addEventListener('pointerdown', () => {
+            clearInputHold();
             forgetTyped();
             activate();
         });
@@ -1175,6 +1353,10 @@
             fontSize = message.fontSize;
         }
 
+        if (Number.isInteger(message.scrollback)) {
+            scrollback = Math.min(SCROLLBACK_MAX, Math.max(SCROLLBACK_MIN, message.scrollback));
+        }
+
         // Nur ein schlichter Name (die App prüft ihn schon, hier noch einmal): Er steht gleich in einer CSS-Angabe.
         if (typeof message.fontFamily === 'string' && /^[\p{L}\p{N} .-]{1,64}$/u.test(message.fontFamily)) {
             fontFamily = `"${message.fontFamily}", "Cascadia Mono", Consolas, monospace`;
@@ -1256,6 +1438,10 @@
             entry.term.options.cursorBlink = look.cursorBlink;
             entry.term.options.lineHeight = look.lineHeight;
             entry.term.options.letterSpacing = look.letterSpacing;
+            // Nur bei einer anderen Zahl: Das Ändern baut den Puffer um; weniger Zeilen werfen die ältesten weg.
+            if (entry.term.options.scrollback !== scrollback) {
+                entry.term.options.scrollback = scrollback;
+            }
         }
 
         queueFit();
@@ -1799,6 +1985,11 @@
 
     // Gibt false zurück, wenn xterm die Taste nicht verarbeiten soll.
     function handleKey(term, event) {
+        if (inputHeld) {
+            event.preventDefault();
+            return false;
+        }
+
         // Für ein Unicode-Paket nennt der Browser im keydown eine falsche Taste; xterm schickte sie und verschluckte
         // das Zeichen. Ohne xterm kommt das Zeichen danach als gewöhnliche Eingabe an.
         if (event.keyCode === VK_PACKET) {
@@ -1836,9 +2027,16 @@
         // Der WebView reicht Tasten nicht an XAML weiter, deshalb meldet die Seite die Kürzel der App selbst.
         // Welche das sind, schickt die App (ShellViewModel.Commands). Die zum Nachbarn springen nur in einer Teilung.
         const code = codeOf(event);
+        // Die Sprünge zwischen Befehlen gehören dem Verlauf der Shell: In einem Vollbildprogramm (mc, vim) bekommt das
+        // Programm die Taste.
         const shortcut = shortcuts.find(candidate => candidate.code === code && candidate.shift === event.shiftKey);
-        if (shortcut && (!NEIGHBOR_COMMANDS.has(shortcut.id) || leavesOf(tree).length > 1)) {
+        const inProgram = shortcut && COMMAND_JUMPS.has(shortcut.id) && term.buffer.active.type !== 'normal';
+        if (shortcut && !inProgram && (!NEIGHBOR_COMMANDS.has(shortcut.id) || leavesOf(tree).length > 1)) {
             event.preventDefault();
+            if (FOCUS_LEAVING_COMMANDS.has(shortcut.id)) {
+                holdInput(term);
+            }
+
             post({ type: 'shortcut', key: shortcut.id });
             return false;
         }
@@ -1966,6 +2164,224 @@
         }
     }
 
+    // --- Befehle, wie die Shell sie markiert (OSC 133) ---
+
+    // Höchstens so viele Befehle merkt sich ein Terminal, höchstens so viele davon tragen eine Marke am Rand – die
+    // Marken kommen vom Server, und der könnte endlos welche schicken.
+    const MAX_MARKS = 2000;
+    const MAX_FAILED_MARKS = 500;
+
+    // Eine Marke der Shell: der Buchstabe, dahinter nach einem `;` Angaben (bei D zuerst der Rückgabewert). Andere
+    // Buchstaben (B, P von kitty und WezTerm) und alles, was so nicht aussieht, ändern nichts. Was fish hinter C
+    // schickt (`cmdline_url=` – die getippte Zeile), wird nie gelesen: Die Seite merkt sich nur Stellen.
+    function markCommand(entry, data) {
+        const term = entry.term;
+        const buffer = term.buffer.active;
+        // Nur der Hauptpuffer hat einen Verlauf; in einem Vollbildprogramm (vim, less) bedeutet eine Marke nichts.
+        if (typeof data !== 'string' || buffer.type !== 'normal' || (data.length > 1 && data.charAt(1) !== ';')) {
+            return;
+        }
+
+        const last = entry.marks[entry.marks.length - 1];
+        switch (data.charAt(0)) {
+            case 'A': {
+                // Eine neue Eingabeaufforderung beendet auch einen Befehl, für den die Shell kein D geschickt hat.
+                if (last && !last.end) {
+                    last.end = term.registerMarker(0);
+                    last.endX = 0;
+                }
+
+                const prompt = term.registerMarker(0);
+                if (prompt) {
+                    entry.marks.push({ prompt, output: null, outputX: 0, end: null, endX: 0, failed: null });
+                    trimMarks(entry);
+                }
+
+                break;
+            }
+            case 'C':
+                if (last && !last.output && !last.end) {
+                    last.output = term.registerMarker(0);
+                    last.outputX = buffer.cursorX;
+                }
+
+                break;
+            case 'D': {
+                if (!last || last.end) {
+                    break;
+                }
+
+                last.end = term.registerMarker(0);
+                last.endX = buffer.cursorX;
+                // Ohne C lief nichts (eine leere Zeile): Dann nennt bash den Wert des Befehls davor noch einmal.
+                const code = /^-?\d{1,10}$/.test(data.slice(2).split(';')[0]) ? Number(data.slice(2).split(';')[0]) : 0;
+                if (last.output && code !== 0) {
+                    markFailed(entry, last);
+                }
+
+                break;
+            }
+        }
+    }
+
+    // Was über die Grenze geht, fällt von vorn weg – samt seinen Markern.
+    function trimMarks(entry) {
+        while (entry.marks.length > MAX_MARKS) {
+            forgetMark(entry.marks.shift());
+        }
+    }
+
+    function forgetMark(record) {
+        record.failed?.dispose();
+        for (const marker of [record.prompt, record.output, record.end]) {
+            marker?.dispose();
+        }
+    }
+
+    // Die Befehle, deren Eingabeaufforderung noch im Verlauf steht; was xterm mit dem Verlauf weggeworfen hat, geht.
+    function liveMarks(entry) {
+        const live = [];
+        for (const record of entry.marks) {
+            if (record.prompt.isDisposed || record.prompt.line < 0) {
+                forgetMark(record);
+            } else {
+                live.push(record);
+            }
+        }
+
+        entry.marks = live;
+        return live;
+    }
+
+    // Ein Strich am linken Rand der Eingabeaufforderung eines Befehls, der mit einem anderen Wert als 0 endete.
+    function markFailed(entry, record) {
+        const decoration = entry.term.registerDecoration({
+            marker: record.prompt,
+            x: 0,
+            width: 1,
+            layer: 'top',
+            overviewRulerOptions: { color: highlightColor('red'), position: 'left' },
+        });
+        if (!decoration) {
+            return;
+        }
+
+        record.failed = decoration;
+        decoration.onRender(element => {
+            element.classList.add('command-failed');
+            element.style.boxShadow = `inset 3px 0 0 ${highlightColor('red')}`;
+        });
+
+        const failed = entry.marks.filter(other => other.failed);
+        for (const old of failed.slice(0, Math.max(0, failed.length - MAX_FAILED_MARKS))) {
+            old.failed.dispose();
+            old.failed = null;
+        }
+    }
+
+    // Zum vorigen oder nächsten Befehl: Seine Eingabeaufforderung kommt an den oberen Rand und leuchtet kurz auf.
+    // Ausgangspunkt ist der letzte Sprung, solange der Blick seitdem nicht bewegt wurde – sonst der obere Rand, und
+    // ganz unten die Eingabeaufforderung, an der gerade getippt wird. Ohne Marken sagt es die App.
+    function jumpToCommand(id, direction) {
+        const entry = terminals.get(id);
+        if (!entry) {
+            return;
+        }
+
+        const marks = liveMarks(entry);
+        if (marks.length === 0) {
+            post({ type: 'noMarks', id });
+            return;
+        }
+
+        const term = entry.term;
+        const buffer = term.buffer.active;
+        if (buffer.type !== 'normal') {
+            return;
+        }
+
+        const top = buffer.viewportY;
+        const kept = entry.jumped && !entry.jumped.prompt.isDisposed && entry.jumpedTop === top ? entry.jumped.prompt.line : null;
+        let target = null;
+        if (direction === 'previous') {
+            const current = marks[marks.length - 1];
+            const bottom = current.end ? buffer.baseY + buffer.cursorY + 1 : current.prompt.line;
+            const reference = kept ?? (top >= buffer.baseY ? bottom : top);
+            target = marks.findLast(record => record.prompt.line < reference) ?? null;
+        } else {
+            const reference = kept ?? top;
+            target = marks.find(record => record.prompt.line > reference) ?? null;
+        }
+
+        if (!target) {
+            if (direction === 'next') {
+                term.scrollToBottom();
+            }
+
+            entry.jumped = null;
+            return;
+        }
+
+        term.scrollToLine(target.prompt.line);
+        entry.jumped = target;
+        entry.jumpedTop = buffer.viewportY;
+        flashLine(entry, target.prompt);
+    }
+
+    // Die Zeile, auf die gesprungen wurde, kurz in der Farbe der Auswahl – so sieht man, wo es ist, auch wenn der Blick
+    // nicht weiter konnte (die Zeile steht schon da, ganz unten).
+    function flashLine(entry, marker) {
+        const colors = entry.theme || theme;
+        const color = /^#[0-9a-f]{6}$/i.test(colors.selectionBackground || '') ? colors.selectionBackground : '#5a5a5a';
+        const decoration = entry.term.registerDecoration({ marker, x: 0, width: entry.term.cols, backgroundColor: color, layer: 'bottom' });
+        if (decoration) {
+            setTimeout(() => decoration.dispose(), 700);
+        }
+    }
+
+    // Die Ausgabe des letzten fertigen Befehls, als Text – für die App, die sie in die Zwischenablage legt. Von der
+    // Marke C bis zur Marke D; eine umbrochene Zeile geht ohne Umbruch weiter, Leerraum am Zeilenende fällt weg.
+    function copyOutput(id) {
+        const entry = terminals.get(id);
+        if (!entry) {
+            return;
+        }
+
+        const marks = liveMarks(entry);
+        if (marks.length === 0) {
+            post({ type: 'noMarks', id });
+            return;
+        }
+
+        const done = marks.findLast(record => record.output && record.end && !record.output.isDisposed && !record.end.isDisposed);
+        if (!done) {
+            post({ type: 'output', id, data: '', found: false });
+            return;
+        }
+
+        const buffer = entry.term.buffer.normal;
+        const start = done.output.line;
+        const stop = done.end.line;
+        let text = '';
+        for (let row = start; row <= stop && text.length < MAX_COPY_LENGTH; row++) {
+            const line = buffer.getLine(row);
+            if (!line) {
+                break;
+            }
+
+            const from = row === start ? done.outputX : 0;
+            const to = row === stop ? done.endX : line.length;
+            const next = row < stop ? buffer.getLine(row + 1) : null;
+            const wraps = Boolean(next && next.isWrapped);
+            text += line.translateToString(!wraps, from, Math.max(from, to));
+            if (row < stop && !wraps) {
+                text += '\n';
+            }
+        }
+
+        post({ type: 'output', id, data: text.replace(/\s+$/, '').slice(0, MAX_COPY_LENGTH), found: true });
+    }
+
     // Der ganze Text des Terminals – Verlauf und Bildschirm, ohne Farben –, damit die App ihn speichern kann.
     // Gemeint ist der normale Puffer: Läuft gerade ein Vollbildprogramm (vim, htop), zählt, was darunter steht.
     function dump(id) {
@@ -1994,10 +2410,10 @@
     // Der ganze Inhalt eines Terminals samt Farben, Cursor und Modi, als Text mit Steuerzeichen: Zieht der Tab in ein
     // anderes Fenster um, läuft dort eine zweite Seite, und die bekommt ihn als Erstes geschrieben. Das leere
     // Schreiben davor wartet, bis alles Frühere verarbeitet ist. Geantwortet wird immer – die App wartet darauf.
-    function snapshot(id) {
+    function snapshot(id, number) {
         const entry = terminals.get(id);
         if (!entry) {
-            post({ type: 'snapshot', id, data: '' });
+            post({ type: 'snapshot', id, number, data: '' });
             return;
         }
 
@@ -2012,7 +2428,7 @@
                 data = '';
             }
 
-            post({ type: 'snapshot', id, data: data.length <= MAX_SNAPSHOT_LENGTH ? data : '' });
+            post({ type: 'snapshot', id, number, data: data.length <= MAX_SNAPSHOT_LENGTH ? data : '' });
         });
     }
 
@@ -2156,9 +2572,11 @@
     }
 
     new ResizeObserver(queueFit).observe(root);
+    window.addEventListener('blur', clearInputHold);
     // Bekommt das WebView den Fokus, geht er ins aktive Terminal – außer eine Trennlinie hatte ihn (angeklickt oder
     // über den Befehl der App gewählt): Dann schieben weiter die Pfeiltasten.
     window.addEventListener('focus', () => {
+        clearInputHold();
         if (!document.activeElement?.classList.contains('divider')) {
             terminals.get(activeId)?.term.focus();
         }
@@ -2240,10 +2658,18 @@
                 dump(message.id);
                 break;
             case 'snapshot':
-                snapshot(message.id);
+                snapshot(message.id, message.number);
                 break;
             case 'copy':
                 copySelection(message.id, message.data);
+                break;
+            case 'jump':
+                if (message.data === 'previous' || message.data === 'next') {
+                    jumpToCommand(message.id, message.data);
+                }
+                break;
+            case 'copyOutput':
+                copyOutput(message.id);
                 break;
         }
     });

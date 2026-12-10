@@ -4,7 +4,7 @@ namespace NexusSSH.Core.Settings;
 
 /// <summary>
 /// Eine wählbare Akzentfarbe der Oberfläche (gewählter Eintrag, Hauptknopf, Fortschritt, Fokus).
-/// <see cref="Hex"/> als <c>#rrggbb</c>; <c>null</c> heißt: die Farbe, die in Windows eingestellt ist.
+/// <see cref="Hex"/> als <c>#rrggbb</c>; <c>null</c> heißt: die Farbe, die im System eingestellt ist.
 /// </summary>
 public sealed record AccentColor(string Id, string Name, string? Hex)
 {
@@ -59,10 +59,10 @@ public static class AccentColors
     /// <summary>Das Blau aus Entwurf A – Vorgabe für neue Installationen.</summary>
     public const string DefaultId = "sky";
 
-    /// <summary>Die Farbe, die in Windows eingestellt ist.</summary>
+    /// <summary>Die Farbe, die im System eingestellt ist. Die Kennung steht so in den Einstellungen, auch unter Linux.</summary>
     public const string WindowsId = "windows";
 
-    /// <summary>Alle Farben mit ihrem Namen in der Sprache der Oberfläche; die erste ist die von Windows.</summary>
+    /// <summary>Alle Farben mit ihrem Namen in der Sprache der Oberfläche; die erste ist die des Systems.</summary>
     public static IReadOnlyList<AccentColor> All => BindableList.Of<AccentColor>(
     [
         new(WindowsId, L.Get("AccentWindows"), null),

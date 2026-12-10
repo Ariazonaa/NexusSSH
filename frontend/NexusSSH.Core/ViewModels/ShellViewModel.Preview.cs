@@ -26,7 +26,7 @@ public sealed partial class ShellViewModel
             return new PreviewContent(name, kind, Problem: L.Get("PreviewTooLarge", Format.FileSize(entry.Size, isDirectory: false)));
         }
 
-        var (local, failure) = await RemotePreview.FetchAsync(_backend.Transfers, files, session.Files.PathOf(entry), _drops.NewFolder());
+        var (local, failure) = await RemotePreview.FetchAsync(_backend.Transfers, files, session.Files.PathOf(entry), _drops);
         if (local is null)
         {
             return new PreviewContent(name, PreviewKind.None, Problem: FailureText.OfTransfer(failure));

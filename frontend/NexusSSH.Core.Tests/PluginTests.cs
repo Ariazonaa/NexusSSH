@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using NexusSSH.Core.Localization;
@@ -80,18 +81,20 @@ public sealed class PluginTests : IDisposable
     public void The_store_keeps_file_checksum_rights_switch_and_data_and_ignores_foreign_keys()
     {
         var source = Path.Combine(Path.GetTempPath(), $"plugin-{Guid.NewGuid():N}.nxplugin");
-        File.WriteAllBytes(source, [0, 97, 115, 109]);
+        byte[] content = [0, 97, 115, 109];
+        var sha = Convert.ToHexStringLower(SHA256.HashData(content));
+        File.WriteAllBytes(source, content);
         try
         {
             var store = new PluginStore(_directory);
-            var path = store.Install("example.disks", source, Sha, [PluginPermission.Notify]);
+            var path = store.Install("example.disks", source, sha, [PluginPermission.Notify]);
             store.SetDisabled("example.disks", true);
             store.WriteData("example.disks", """{"runs":1}""");
-            File.WriteAllText(Path.Combine(_directory, "state.json"), File.ReadAllText(Path.Combine(_directory, "state.json")).Replace("{", $$"""{"..\\evil":{"Sha256":"{{Sha}}"},""", StringComparison.Ordinal));
+            File.WriteAllText(Path.Combine(_directory, "state.json"), File.ReadAllText(Path.Combine(_directory, "state.json")).Replace("{", $$"""{"..\\evil":{"Sha256":"{{sha}}"},""", StringComparison.Ordinal));
 
             var fresh = new PluginStore(_directory);
             var entry = Assert.Single(fresh.Load());
-            Assert.Equal(("example.disks", path, Sha, true), (entry.Id, entry.Path, entry.Sha256, entry.Disabled));
+            Assert.Equal(("example.disks", path, sha, true), (entry.Id, entry.Path, entry.Sha256, entry.Disabled));
             Assert.Equal([PluginPermission.Notify], entry.Granted);
             Assert.Equal("""{"runs":1}""", fresh.ReadData("example.disks"));
 
@@ -102,6 +105,64 @@ public sealed class PluginTests : IDisposable
         finally
         {
             File.Delete(source);
+        }
+    }
+
+    [Fact]
+    public void Install_refuses_a_changed_file_or_one_above_the_size_limit()
+    {
+        var store = new PluginStore(_directory);
+        var source = Path.Combine(Path.GetTempPath(), $"plugin-changed-{Guid.NewGuid():N}.nxplugin");
+        var huge = Path.Combine(Path.GetTempPath(), $"plugin-huge-{Guid.NewGuid():N}.nxplugin");
+        try
+        {
+            File.WriteAllBytes(source, [1, 2, 3, 4]);
+            Assert.Throws<IOException>(() => store.Install("example.changed", source, new string('b', 64), []));
+            Assert.Empty(store.Load());
+
+            using (var stream = File.Create(huge))
+            {
+                stream.SetLength(PluginStore.MaxFile + 1);
+            }
+
+            using var input = File.OpenRead(huge);
+            var sha = Convert.ToHexStringLower(SHA256.HashData(input));
+            var failure = Assert.Throws<IOException>(() => store.Install("example.huge", huge, sha, []));
+            Assert.Equal(ChosenFile.TooLarge, failure.Message);
+            Assert.Empty(store.Load());
+        }
+        finally
+        {
+            File.Delete(source);
+            File.Delete(huge);
+        }
+    }
+
+    [Fact]
+    public async Task Install_refuses_a_fifo_on_linux()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "FIFOs gibt es so nur unter Linux");
+        var fifo = Path.Combine(Path.GetTempPath(), $"plugin-fifo-{Guid.NewGuid():N}.nxplugin");
+        try
+        {
+            using var make = System.Diagnostics.Process.Start("mkfifo", [fifo]);
+            var cancellation = TestContext.Current.CancellationToken;
+            var deadline = TimeSpan.FromSeconds(5);
+            await make.WaitForExitAsync(cancellation).WaitAsync(deadline, cancellation);
+            Assert.Equal(0, make.ExitCode);
+
+            var store = new PluginStore(_directory);
+            var install = Task.Run(() => Record.Exception(() => store.Install("example.fifo", fifo, new string('d', 64), [])));
+            var failure = Assert.IsType<IOException>(await install.WaitAsync(deadline, cancellation));
+            Assert.Equal(ChosenFile.NotPlain, failure.Message);
+            Assert.Empty(store.Load());
+        }
+        finally
+        {
+            if (File.Exists(fifo))
+            {
+                File.Delete(fifo);
+            }
         }
     }
 
@@ -145,6 +206,16 @@ public sealed class PluginTests : IDisposable
         Assert.True(manifest.Watch[1].Matches("E404 not found"));
         Assert.False(manifest.Watch[1].Matches("xE404"));
         Assert.Equal("\"out of memory\", /^E\\d{3}\\b/", ShellViewModel.PatternTexts(manifest.Watch));
+    }
+
+    // Vorschau und Liste sagen in Zeilen, was ein Plugin tut – nur, was es tut.
+    [Fact]
+    public void What_a_plugin_does_is_told_in_lines()
+    {
+        Assert.Equal(
+            ["Listens to: session connected", "Gets lines of output with: \"out of memory\", /^E\\d{3}\\b/"],
+            ShellViewModel.PluginLines(PluginManifest.Parse(Watcher, out _)!));
+        Assert.Equal(["Commands: Check disks"], ShellViewModel.PluginLines(PluginManifest.Parse(Manifest(), out _)!));
     }
 
     [Theory]
@@ -514,7 +585,7 @@ public sealed class PluginTests : IDisposable
 
     private sealed class FakeRuntime(string manifest) : IPluginRuntime
     {
-        public string Sha256 { get; set; } = Sha;
+        public string? Sha256 { get; set; }
 
         public string Answer { get; set; } = "{}";
 
@@ -525,7 +596,9 @@ public sealed class PluginTests : IDisposable
 
         public List<string> Inputs { get; } = [];
 
-        public PluginInspection Inspect(string path) => new(manifest, Sha256);
+        public PluginInspection Inspect(string path) => new(
+            manifest,
+            Sha256 ?? (File.Exists(path) ? Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))) : Sha));
 
         public Task<string> CallAsync(string path, string sha256, string input, CancellationToken cancellation = default)
         {

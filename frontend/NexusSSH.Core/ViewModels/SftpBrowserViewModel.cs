@@ -116,6 +116,16 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// <summary>Das Dateisystem der aktuellen Verbindung, z. B. für Transfers außerhalb der Liste.</summary>
     public IRemoteFileSystem? FileSystem => _files;
 
+    /// <summary>Was gerade zu sehen ist – für Aktionen, vor denen gefragt wird (<see cref="FilesPlace"/>).</summary>
+    public FilesPlace Place => new(this, _all);
+
+    // Wo eine Aktion geschieht: im gemerkten Ordner, ohne einen im angezeigten.
+    private string FolderOf(FilesPlace? at) => at?.Path ?? CurrentPath;
+
+    private IReadOnlyList<RemoteEntry> ListedIn(FilesPlace? at) => at?.Listed(_all) ?? _all;
+
+    private string PathOf(RemoteEntry entry, FilesPlace? at) => RemotePath.Combine(FolderOf(at), entry.Name);
+
     public bool HasError => Error is not null;
 
     public bool CanGoBack => _back.Count > 0;
@@ -336,7 +346,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
             var path = PathOf(entry);
             if (Path.GetFileName(files.LocalTarget(path, Path.GetTempPath())) is { Length: > 0 } name)
             {
-                items.Add(new DropItem(path, name, entry.IsDirectory, entry.IsDirectory ? 0 : entry.Size, entry.Modified));
+                items.Add(new DropItem(path, name, entry.IsDirectory, entry.IsDirectory ? 0 : entry.Size, entry.Modified, entry.TimeTells));
             }
         }
 
@@ -344,49 +354,52 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     }
 
     /// <summary>Welche der Namen es im aktuellen Verzeichnis schon gibt – für die Frage „überschreiben?“ vor einem Upload.</summary>
-    public IReadOnlyList<string> ExistingNames(IEnumerable<string> names)
-        => [.. names.Where(name => _all.Any(entry => entry.Name == name))];
+    public IReadOnlyList<string> ExistingNames(IEnumerable<string> names, FilesPlace? at = null)
+    {
+        var taken = TakenNames(at);
+        return [.. names.Where(taken.Contains)];
+    }
 
     /// <summary>Alle Namen im aktuellen Verzeichnis – wer etwas daneben legen will, sucht sich damit einen freien.</summary>
-    public HashSet<string> TakenNames() => _all.Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
+    public HashSet<string> TakenNames(FilesPlace? at = null) => ListedIn(at).Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
     /// Was ein Download dieser Einträge nach <paramref name="localDirectory"/> überschriebe, weil es dort schon
     /// liegt – für die Frage vor dem Start. Genannt wird der lokale Name; ihn legt das Backend fest.
     /// </summary>
-    public IReadOnlyList<string> ExistingLocally(IEnumerable<RemoteEntry> entries, string localDirectory)
+    public IReadOnlyList<string> ExistingLocally(IEnumerable<RemoteEntry> entries, string localDirectory, FilesPlace? at = null)
         => _files is not { } files
             ? []
             : [.. entries
                 .Where(entry => entry.IsTransferable)
-                .Select(entry => files.LocalTarget(PathOf(entry), localDirectory))
+                .Select(entry => files.LocalTarget(PathOf(entry, at), localDirectory))
                 .OfType<string>()
                 .Where(target => File.Exists(target) || Directory.Exists(target))
                 .Select(target => Path.GetFileName(target))];
 
     /// <summary>Legt im aktuellen Verzeichnis einen Ordner an. <c>false</c>, wenn das scheitert; der Grund steht in <see cref="Error"/>.</summary>
-    public Task<bool> CreateFolderAsync(string name)
-        => ChangeAsync(files => files.CreateDirectoryAsync(RemotePath.Combine(CurrentPath, name.Trim())), name);
+    public Task<bool> CreateFolderAsync(string name, FilesPlace? at = null)
+        => ChangeAsync(files => files.CreateDirectoryAsync(RemotePath.Combine(FolderOf(at), name.Trim())), name);
 
     /// <summary>Legt im aktuellen Verzeichnis eine leere Datei an. <c>false</c>, wenn das scheitert – auch, weil es den Namen schon gibt.</summary>
-    public Task<bool> CreateFileAsync(string name)
-        => ChangeAsync(files => files.CreateFileAsync(RemotePath.Combine(CurrentPath, name.Trim())), name);
+    public Task<bool> CreateFileAsync(string name, FilesPlace? at = null)
+        => ChangeAsync(files => files.CreateFileAsync(RemotePath.Combine(FolderOf(at), name.Trim())), name);
 
     /// <summary>
     /// Legt im aktuellen Verzeichnis einen symbolischen Link auf einen Eintrag an. <c>false</c>, wenn das scheitert –
     /// auch, weil es den Namen schon gibt. Unter Windows braucht das ein Recht, das meist nur Administratoren haben;
     /// ohne sagt der Server nur „Permission denied“ – der Satz dazu nennt den Grund.
     /// </summary>
-    public Task<bool> CreateLinkAsync(RemoteEntry target, string name)
+    public Task<bool> CreateLinkAsync(RemoteEntry target, string name, FilesPlace? at = null)
         => ChangeAsync(
-            files => files.CreateLinkAsync(RemotePath.Combine(CurrentPath, name.Trim()), PathOf(target)),
+            files => files.CreateLinkAsync(RemotePath.Combine(FolderOf(at), name.Trim()), PathOf(target, at)),
             name,
             error => error.Code == "permission_denied" && IsWindowsServer ? L.Get("SftpLinkDeniedWindows") : null);
 
     /// <summary>Gibt einem Eintrag einen neuen Namen im selben Verzeichnis.</summary>
-    public async Task<bool> RenameAsync(RemoteEntry entry, string newName)
+    public async Task<bool> RenameAsync(RemoteEntry entry, string newName, FilesPlace? at = null)
     {
-        var (from, to) = (PathOf(entry), RemotePath.Combine(CurrentPath, newName.Trim()));
+        var (from, to) = (PathOf(entry, at), RemotePath.Combine(FolderOf(at), newName.Trim()));
         var done = await ChangeAsync(files => files.RenameAsync(from, to), newName);
         if (done)
         {
@@ -404,10 +417,10 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// Übernimmt, was im Eigenschaften-Dialog geändert wurde: Besitzer und Gruppe (wie <c>chown</c>), dann die Rechte
     /// (wie <c>chmod</c>) – in dieser Reihenfolge, weil ein Wechsel des Besitzers setuid und setgid löschen kann.
     /// </summary>
-    public Task<bool> ApplyAsync(RemoteEntry entry, PropertyChange change)
+    public Task<bool> ApplyAsync(RemoteEntry entry, PropertyChange change, FilesPlace? at = null)
         => ChangeAsync(async files =>
         {
-            var path = PathOf(entry);
+            var path = PathOf(entry, at);
             if (change.Owner is not null || change.Group is not null)
             {
                 await files.SetOwnerAsync(path, change.Owner, change.Group, change.Recursive);
@@ -430,14 +443,14 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// unten und „Abbrechen“). Bricht beim ersten Fehler ab; was bis dahin gelöscht ist, bleibt gelöscht. Danach lädt
     /// die Liste neu, ein Fehler steht in <see cref="Error"/>. <c>true</c>, wenn alles weg ist.
     /// </summary>
-    public async Task<bool> DeleteAsync(IReadOnlyList<RemoteEntry> entries)
+    public async Task<bool> DeleteAsync(IReadOnlyList<RemoteEntry> entries, FilesPlace? at = null)
     {
         if (_files is not { } files || entries.Count == 0)
         {
             return false;
         }
 
-        List<string> paths = [.. entries.Select(PathOf)];
+        List<string> paths = [.. entries.Select(entry => PathOf(entry, at))];
         var name = entries is [var single] ? single.DisplayName : L.Get("DeletionEntries", entries.Count.ToString(L.Culture));
         var status = Transfers is { } center
             ? await center.StartDeletion(name, Profile?.Name ?? string.Empty, changed => files.StartDelete(paths, changed)).Finished
@@ -457,14 +470,14 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// Was mit dem geschieht, was es hier schon gibt – einmal für alles: überschreiben, stehen lassen, was gleich
     /// oder nicht älter ist (das entscheidet das Backend je Datei, auch in Ordnern), oder das Neue umbenennen.
     /// </param>
-    public void Upload(IEnumerable<string> localPaths, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null)
+    public void Upload(IEnumerable<string> localPaths, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null, FilesPlace? at = null)
     {
         if (_files is not { } files)
         {
             return;
         }
 
-        var taken = TakenNames();
+        var (directory, taken) = (FolderOf(at), TakenNames(at));
         foreach (var path in localPaths)
         {
             // „Umbenennen“: Was es schon gibt, bleibt; das Neue kommt daneben, unter einem freien Namen.
@@ -475,7 +488,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
                 taken.Add(other);
             }
 
-            files.Upload(path, CurrentPath, other, rule.Keep(), exclude);
+            files.Upload(path, directory, other, rule.Keep(), exclude);
         }
     }
 
@@ -484,7 +497,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// die, die sich nicht übertragen lassen (<see cref="RemoteEntry.IsTransferable"/>).
     /// </summary>
     /// <param name="rule">Wie beim Hochladen: was mit dem geschieht, was es im lokalen Ordner schon gibt.</param>
-    public void Download(IEnumerable<RemoteEntry> entries, string localDirectory, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null)
+    public void Download(IEnumerable<RemoteEntry> entries, string localDirectory, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null, FilesPlace? at = null)
     {
         if (_files is not { } files)
         {
@@ -496,7 +509,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
         {
             string? other = null;
             if (rule == ExistingRule.Rename
-                && files.LocalTarget(PathOf(entry), localDirectory) is { } target
+                && files.LocalTarget(PathOf(entry, at), localDirectory) is { } target
                 && (File.Exists(target) || Directory.Exists(target)))
             {
                 // Was im Ordner liegt, einmal lesen; unter Windows unterscheiden sich Namen nicht nach der Schreibung.
@@ -505,7 +518,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
                 taken.Add(other);
             }
 
-            files.Download(PathOf(entry), localDirectory, keep: rule.Keep(), localName: other, exclude: exclude);
+            files.Download(PathOf(entry, at), localDirectory, keep: rule.Keep(), localName: other, exclude: exclude);
         }
     }
 
@@ -514,7 +527,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// Transfer. Gefragt wird der Server je Ordner einmal; in einen ausgelassenen Ordner sieht er nicht hinein.
     /// Antwortet er nicht, gibt es für diesen Ordner keine Treffer: Der Transfer selbst meldet, was nicht geht.
     /// </summary>
-    public async Task<IReadOnlyList<ExcludedItem>> FindExcludedAsync(TransferExcludes rules, IEnumerable<RemoteEntry> entries)
+    public async Task<IReadOnlyList<ExcludedItem>> FindExcludedAsync(TransferExcludes rules, IEnumerable<RemoteEntry> entries, FilesPlace? at = null)
     {
         List<ExcludedItem> found = [];
         if (_files is not { } files || rules.IsEmpty)
@@ -522,9 +535,11 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
             return found;
         }
 
+        // Zwischen zwei Ordnern antwortet der Server; unterdessen kann der Browser schon woanders stehen.
+        var folder = FolderOf(at);
         foreach (var entry in entries.Where(entry => entry is { IsDirectory: true, IsTransferable: true }))
         {
-            var root = PathOf(entry).TrimEnd('/');
+            var root = RemotePath.Combine(folder, entry.Name).TrimEnd('/');
             try
             {
                 foreach (var skipped in await files.TreeAsync(root, rules.Patterns, excluded: true))
@@ -564,7 +579,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// warum sie sich nicht ermitteln ließ (kein Konto für Befehle, der Server nennt keine Zahl). Gefragt wird nur
     /// auf Wunsch: Bei einem großen Baum rechnet der Server eine Weile.
     /// </summary>
-    public async Task<string> FolderSizeTextAsync(RemoteEntry entry)
+    public async Task<string> FolderSizeTextAsync(RemoteEntry entry, FilesPlace? at = null)
     {
         if (_files is not { } files)
         {
@@ -573,7 +588,7 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
 
         try
         {
-            return await files.FolderSizeAsync(PathOf(entry)) is { } size
+            return await files.FolderSizeAsync(PathOf(entry, at)) is { } size
                 ? $"{Format.FileSize(size, isDirectory: false)}  ({size.ToString("N0", L.Culture)} B)"
                 : L.Get("FolderSizeUnknown");
         }

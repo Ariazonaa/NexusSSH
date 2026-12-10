@@ -66,7 +66,8 @@ public sealed partial class DialogService
             CloseButtonText = L.Get("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await ShowAsync(dialog, CancellationToken.None) != ContentDialogResult.Primary)
+        // Geht nach dem Suchen auf, ohne dass der Benutzer gerade danach fragte – und „Übertragen“ ist die Vorgabe.
+        if (await ShowAsync(Paused(dialog), CancellationToken.None) != ContentDialogResult.Primary)
         {
             return null;
         }

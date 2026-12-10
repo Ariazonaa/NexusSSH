@@ -31,7 +31,8 @@ internal sealed record SavedTransfer(
     List<string>? Only = null,
     string? TargetProfileId = null,
     TransferKeep Keep = TransferKeep.None,
-    List<string>? Exclude = null)
+    List<string>? Exclude = null,
+    bool Preserve = false)
 {
     /// <summary>Grund eines Transfers, der noch lief oder wartete, als die App endete (<see cref="FailureText"/>).</summary>
     public const string InterruptedDetail = "interrupted: ";
@@ -60,7 +61,9 @@ internal sealed record SavedTransfer(
         // Ohne die Regel überschriebe „Wiederholen“, was der erste Versuch stehen lassen sollte.
         request.Keep,
         // Ohne die Muster nähme „Wiederholen“ mit, was der erste Versuch auslassen sollte.
-        request.Exclude is { } exclude ? [.. exclude] : null);
+        request.Exclude is { } exclude ? [.. exclude] : null,
+        // Ohne die Wahl nähme „Wiederholen“ die Zeiten anders mit als der erste Versuch.
+        request.Preserve == true);
 
     public TransferRequest ToRequest() => new(
         0,
@@ -78,7 +81,8 @@ internal sealed record SavedTransfer(
         Keep: Enum.IsDefined(Keep) ? Keep : TransferKeep.None,
         // Unverändert: Die Datei kann von Hand verändert sein, und ein Muster, das keines ist, lehnt der Kern ab
         // (`invalid_exclude`). Hier auszusortieren hieße, mehr zu übertragen als beim ersten Versuch.
-        Exclude: Exclude is { Count: > 0 } ? Exclude : null);
+        Exclude: Exclude is { Count: > 0 } ? Exclude : null,
+        Preserve: Preserve);
 
     public TransferItem ToItem(string id) => new(
         id,
@@ -143,10 +147,8 @@ internal static class SavedTransfers
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(new SavedTransfersFile(CurrentVersion, [.. transfers]), SavedTransfersJsonContext.Default.SavedTransfersFile));
-            File.Move(temp, path, overwrite: true);
+            Services.DataFolder.Create(Path.GetDirectoryName(path)!);
+            Services.DataFolder.Replace(path, JsonSerializer.Serialize(new SavedTransfersFile(CurrentVersion, [.. transfers]), SavedTransfersJsonContext.Default.SavedTransfersFile));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

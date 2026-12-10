@@ -42,34 +42,60 @@ public sealed partial class ShellViewModel
     public bool ShowsTerminal => HasActiveSession && !ShowsDualFiles;
 
     /// <summary>
-    /// Lädt lokale Dateien und Ordner in das Verzeichnis, das der Dateibrowser der aktiven Sitzung zeigt. Ob dort
-    /// etwas überschrieben würde, fragt die Oberfläche vorher (<see cref="SftpBrowserViewModel.ExistingNames"/>).
+    /// Lädt lokale Dateien und Ordner in das Verzeichnis, das der Dateibrowser zeigte, als jemand es wollte. Ob dort
+    /// etwas überschrieben würde, fragt die Oberfläche vorher (<see cref="SftpBrowserViewModel.ExistingNames"/>); gibt es
+    /// die Verbindung danach nicht mehr, geschieht nichts – schon gar nicht mit der Sitzung, die dann aktiv ist.
     /// </summary>
-    public bool UploadFromLocal(IEnumerable<LocalEntry> entries, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null)
+    public bool UploadFromLocal(FilesPlace place, IEnumerable<LocalEntry> entries, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null)
     {
         var paths = entries.Where(entry => !entry.IsDrive).Select(entry => entry.FullPath).ToList();
-        if (ActiveSession is not { Files.IsAvailable: true } session || paths.Count == 0)
+        if (paths.Count == 0 || !IsStill(place))
         {
             return false;
         }
 
-        session.Files.Upload(paths, rule, exclude);
+        place.Files.Upload(paths, rule, exclude, place);
         return true;
     }
 
-    /// <summary>Lädt Einträge des Servers in den lokalen Ordner, den die linke Spalte zeigt.</summary>
-    public bool DownloadToLocal(IEnumerable<RemoteEntry> entries, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null)
+    /// <summary>
+    /// Lädt Einträge des Servers in einen lokalen Ordner – den, nach dem gefragt wurde, auch wenn die linke Spalte unterdessen
+    /// einen anderen zeigt. <paramref name="place"/> wie beim Hochladen.
+    /// </summary>
+    public bool DownloadToLocal(FilesPlace place, string folder, IEnumerable<RemoteEntry> entries, ExistingRule rule = ExistingRule.Overwrite, IReadOnlyList<string>? exclude = null)
     {
         var wanted = entries.Where(entry => entry.IsTransferable).ToList();
-        if (ActiveSession is not { Files.IsAvailable: true } session || wanted.Count == 0 || !Local.IsFolder)
+        if (wanted.Count == 0 || folder == LocalBrowserViewModel.Computer || !IsStill(place))
         {
             return false;
         }
 
-        session.Files.Download(wanted, Local.CurrentPath, rule, exclude);
+        place.Files.Download(wanted, folder, rule, exclude, place);
         return true;
     }
 
+    /// <summary>
+    /// Ob auf dem gemerkten Ordner noch gehandelt werden darf: Seine Verbindung steht, und der Tab ist offen. Sonst steht es im
+    /// Protokoll – wer danach gefragt wurde, erfährt so, dass nichts geschah (<see cref="GoneText"/>).
+    /// </summary>
+    public bool IsStill(FilesPlace place)
+    {
+        if (place.IsConnected && SessionOf(place) is not null)
+        {
+            return true;
+        }
+
+        Log(GoneText(place), LogSeverity.Warning);
+        return false;
+    }
+
+    /// <summary>Der Satz, wenn es die Verbindung eines gemerkten Ordners nicht mehr gibt.</summary>
+    public static string GoneText(FilesPlace place) => L.Get("FilesPlaceGone", NameOf(place), Format.Visible(place.Path));
+
+    /// <summary>Wie der Server eines gemerkten Ordners heißt.</summary>
+    public static string NameOf(FilesPlace place) => Format.Visible(place.Files.Profile?.Name ?? string.Empty);
+
+    private SessionViewModel? SessionOf(FilesPlace place) => Sessions.FirstOrDefault(session => ReferenceEquals(session.Files, place.Files));
 
     /// <summary>
     /// Die Ausschlüsse als Text für die Einstellungen: ein Muster je Zeile. Was kein Muster sein kann, fällt beim

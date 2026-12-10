@@ -30,6 +30,133 @@ public sealed class TerminalOutputPumpTests
 
     private void Add(string id, string text) => _pump.Add(id, Encoding.UTF8.GetBytes(text));
 
+    private string TakeBack(string id) => Encoding.UTF8.GetString(_pump.TakeBack(id));
+
+    private void Send(string text)
+    {
+        Add("a", text);
+        RunUi();
+    }
+
+    // Was die Seite nie bestätigte, kommt nach ihrem Ende zurück – und nur das.
+    [Theory]
+    [InlineData("acknowledged")]
+    [InlineData("moved")]
+    [InlineData("reloaded")]
+    [InlineData("closed")]
+    public void What_is_settled_is_not_taken_back(string how)
+    {
+        Send("settled");
+        switch (how)
+        {
+            case "acknowledged":
+                _pump.Acknowledge("a", 7);
+                break;
+            case "moved":
+                Assert.Empty(_pump.Take("a"));
+                _pump.Remove("a");
+                break;
+            case "reloaded":
+                _pump.Reset();
+                break;
+            default:
+                _pump.Remove("a");
+                break;
+        }
+
+        Assert.Equal("", TakeBack("a"));
+
+        // Und es zählt nicht als einmal zurückgenommen.
+        Send("sent");
+        Add("a", " waits");
+        Assert.Equal("sent waits", TakeBack("a"));
+        Assert.Equal("", TakeBack("a"));
+        Assert.Equal(0, _pump.Backlog("a"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_session_that_moved_or_closed_starts_anew(bool closed)
+    {
+        Send("one");
+        Assert.Equal("one", TakeBack("a"));
+        if (closed)
+        {
+            _pump.Remove("a");
+        }
+        else
+        {
+            _pump.Take("a");
+        }
+
+        Send("two");
+        Assert.Equal("two", TakeBack("a"));
+    }
+
+    [Fact]
+    public void What_was_on_the_page_before_a_move_is_acknowledged_before_what_came_after()
+    {
+        Send("before");
+        Add("a", " waits");
+        Assert.Equal(" waits", Encoding.UTF8.GetString(_pump.Take("a")));
+        Send("after");
+
+        // Die Seite zeichnet noch, was sie vor dem Umzug bekam – samt dem, was dabei zurückkam.
+        _pump.Acknowledge("a", 7);
+        _pump.Acknowledge("a", 5);
+        Assert.Equal(5, _pump.Backlog("a"));
+        _pump.Acknowledge("a", 2);
+        Assert.Equal("ter", TakeBack("a"));
+    }
+
+    [Fact]
+    public void A_page_that_is_lost_after_the_move_back_gives_back_what_was_before_too()
+    {
+        Send("shown ");
+        _pump.Acknowledge("a", 6);
+        Send("before ");
+        Add("a", "waits ");
+        Assert.Equal("waits ", Encoding.UTF8.GetString(_pump.Take("a")));
+        Send("after ");
+        Add("a", "new ");
+        _pump.Acknowledge("a", 3);
+
+        Assert.Equal("ore waits after new ", TakeBack("a"));
+        Assert.Equal(0, _pump.Backlog("a"));
+
+        // Einmal: Was die nächste Seite davon auch nicht bestätigt, kommt kein drittes Mal – auch nicht über einen Umzug.
+        Send("ore waits after new ");
+        _pump.Take("a");
+        Assert.Equal("", TakeBack("a"));
+    }
+
+    [Theory]
+    [InlineData("reloaded")]
+    [InlineData("closed")]
+    [InlineData("lost")]
+    public void A_page_that_forgot_what_was_before_acknowledges_only_what_came_after(string how)
+    {
+        Send("before");
+        _pump.Take("a");
+        switch (how)
+        {
+            case "reloaded":
+                _pump.Reset();
+                break;
+            case "closed":
+                _pump.Remove("a");
+                break;
+            default:
+                TakeBack("a");
+                break;
+        }
+
+        Send("after");
+        _pump.Acknowledge("a", 5);
+        Assert.Equal(0, _pump.Backlog("a"));
+    }
+
     [Fact]
     public void Blocks_between_two_ui_turns_become_one_message_per_session()
     {

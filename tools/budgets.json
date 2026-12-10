@@ -3,5 +3,11 @@
   "privateMb": 200,
   "exeMb": 28,
   "folderMb": 135,
-  "floodLinesPerSecond": 60000
+  "floodLinesPerSecond": 60000,
+  "linux": {
+    "startMs": 1500,
+    "peakMb": 600,
+    "folderMb": 100,
+    "floodLinesPerSecond": 40000
+  }
 }

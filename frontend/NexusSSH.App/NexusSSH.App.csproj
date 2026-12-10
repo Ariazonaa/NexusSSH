@@ -33,6 +33,11 @@
       was unter AOT nicht ginge. Listen für XAML: siehe AotExposedTypes.cs.
     -->
     <PublishAot>true</PublishAot>
+    <!--
+      Auf Größe statt auf Tempo übersetzt: rund ein Fünftel kleiner. Gemessen (2026-12-01) ist das Terminal gleich schnell und der
+      Start eher schneller; ein langsameres Terminal fiele tools/self-test.ps1 (Marke in tools/budgets.json) auf.
+    -->
+    <OptimizationPreference>Size</OptimizationPreference>
   </PropertyGroup>
 
   <ItemGroup>
@@ -53,6 +58,6 @@
     <Content Include="Assets\NexusSSH.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <Import Project="RustCore.targets" />
+  <Import Project="../../build/RustCore.targets" />
 
 </Project>

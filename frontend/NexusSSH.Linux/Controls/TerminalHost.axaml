@@ -1,0 +1,53 @@
+<!--
+    Die Terminal-Seite. Sie ist ein Fenster für sich und liegt über allem, was Avalonia zeichnet: Was statt ihrer zu sehen
+    sein soll, kann nicht darüber liegen, sie muss weichen.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Controls.TerminalHost"
+    x:Name="Root"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:NexusSSH.Linux.Controls"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    x:DataType="controls:TerminalHost"
+    Focusable="False">
+    <Panel>
+        <ContentControl
+            x:Name="Page"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch"
+            AutomationProperties.Name="{loc:Loc Key=SettingsTerminal}"
+            Focusable="False" />
+        <Border
+            x:Name="Problem"
+            MaxWidth="560"
+            Margin="24"
+            Padding="24"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Focusable="True"
+            IsVisible="False"
+            KeyboardNavigation.IsTabStop="False"
+            Theme="{StaticResource CardStyle}">
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Name="ProblemTitle"
+                    HorizontalAlignment="Center"
+                    AutomationProperties.LiveSetting="Assertive"
+                    FontWeight="SemiBold"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <SelectableTextBlock
+                    x:Name="ProblemText"
+                    HorizontalAlignment="Center"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <Button
+                    x:Name="ReloadButton"
+                    HorizontalAlignment="Center"
+                    Content="{loc:Loc Key=TerminalReload}" />
+            </StackPanel>
+        </Border>
+    </Panel>
+</UserControl>

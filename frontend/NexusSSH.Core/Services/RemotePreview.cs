@@ -1,4 +1,5 @@
 using System.Text;
+using NexusSSH.Core.Localization;
 using NexusSSH.Core.Models;
 
 namespace NexusSSH.Core.Services;
@@ -92,6 +93,22 @@ public static class RemotePreview
     }
 
     /// <summary>
+    /// Wie <see cref="FetchAsync(ITransferQueue, IRemoteFileSystem, string, string)"/>, in einen neuen Ordner von
+    /// <paramref name="folders"/>. Ist der nicht privat zu bekommen, wird nichts geholt, und der zweite Wert sagt das.
+    /// </summary>
+    public static async Task<(string? LocalPath, string? Failure)> FetchAsync(ITransferQueue queue, IRemoteFileSystem files, string remotePath, DropFetcher folders)
+    {
+        try
+        {
+            return await FetchAsync(queue, files, remotePath, folders.NewFolder()).ConfigureAwait(false);
+        }
+        catch (WorkFolderException e)
+        {
+            return (null, L.Get("LogWorkFolderOpen", Format.Visible(e.Folder)));
+        }
+    }
+
+    /// <summary>
     /// Holt die Datei nach <paramref name="folder"/> und wartet auf das Ende des Downloads. Liefert den lokalen Pfad
     /// oder – als zweiten Wert – die Meldung des Transfers, wenn er scheiterte.
     /// </summary>
@@ -103,7 +120,7 @@ public static class RemotePreview
             return (null, "unsafe_name: ");
         }
 
-        Directory.CreateDirectory(folder);
+        WorkFolders.Ensure(folder);
         var done = new TaskCompletionSource<TransferItem>(TaskCreationOptions.RunContinuationsAsynchronously);
         string? id = null;
         void Check()

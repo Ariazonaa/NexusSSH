@@ -1,0 +1,493 @@
+<!--
+    Ein Server anlegen oder ändern, in fünf Abschnitten wie unter Windows: Server, Anmeldung, Weg, Verbindung, Notizen. Geprüft wird
+    beim Tippen mit denselben Regeln wie im Kern (ProfileEditorViewModel); was nicht passt, steht unter dem Feld, und „Speichern“
+    geht erst, wenn alles passt. Agent Forwarding, X11 und die übrigen Wünsche sind aus, bis jemand sie einschaltet.
+-->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.ProfileEditorDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ProfileEditorViewModel"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <dialogs:AppDialog.Styles>
+        <Style Selector="TextBlock.label">
+            <Setter Property="Margin" Value="0,4,0,2" />
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource ProblemTextBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+    </dialogs:AppDialog.Styles>
+    <Grid
+        Width="520"
+        Margin="24,16,24,20"
+        RowDefinitions="Auto,*,Auto"
+        RowSpacing="12">
+        <TabStrip x:Name="Sections" AutomationProperties.Name="{Binding Title}">
+            <TabStripItem x:Name="ServerSection" Content="{loc:Loc Key=ProfileSectionServer}" />
+            <TabStripItem
+                x:Name="AuthSection"
+                Content="{loc:Loc Key=ProfileSectionAuth}"
+                IsVisible="{Binding IsRemote}" />
+            <TabStripItem
+                x:Name="RouteSection"
+                Content="{loc:Loc Key=ProfileSectionRoute}"
+                IsVisible="{Binding IsRemote}" />
+            <TabStripItem
+                x:Name="LinkSection"
+                Content="{loc:Loc Key=ProfileSectionLink}"
+                IsVisible="{Binding IsRemote}" />
+            <TabStripItem x:Name="NotesSection" Content="{loc:Loc Key=ProfileSectionNotes}" />
+        </TabStrip>
+
+        <ScrollViewer x:Name="Scroller" Grid.Row="1">
+            <Panel Margin="0,0,14,0">
+                <!--  Server  -->
+                <StackPanel x:Name="ServerPanel" Spacing="4">
+                    <!--  Verknüpft mit ~/.ssh/config: Was hier steht, liest der Kern beim Start neu aus der Datei  -->
+                    <StackPanel IsVisible="{Binding CanLink}" Spacing="2">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=ProfileLinkLabel}" />
+                        <ComboBox x:Name="LinkBox" AutomationProperties.Name="{loc:Loc Key=ProfileLinkLabel}" />
+                        <TextBlock
+                            x:Name="LinkedText"
+                            Classes="hint"
+                            IsVisible="{Binding IsLinked}" />
+                    </StackPanel>
+                    <Grid
+                        ColumnDefinitions="*,130"
+                        ColumnSpacing="12"
+                        IsVisible="{Binding IsRemote}">
+                        <StackPanel Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileHost}" />
+                            <TextBox
+                                x:Name="HostBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileHost}"
+                                IsEnabled="{Binding CanEditAddress}"
+                                MaxLength="255"
+                                Text="{Binding Host, Mode=TwoWay}" />
+                            <TextBlock
+                                Classes="error"
+                                IsVisible="{Binding HostError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                Text="{Binding HostError}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfilePort}" />
+                            <NumericUpDown
+                                x:Name="PortBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfilePort}"
+                                FormatString="0"
+                                Increment="1"
+                                IsEnabled="{Binding CanEditPort}"
+                                Maximum="65535"
+                                Minimum="0"
+                                Value="{Binding Port, Mode=TwoWay, Converter={x:Static dialogs:NumberField.Value}}" />
+                            <TextBlock
+                                Classes="error"
+                                IsVisible="{Binding PortError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                Text="{Binding PortError}" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel IsVisible="{Binding IsRemote}" Spacing="2">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=ProfileUser}" />
+                        <TextBox
+                            x:Name="UserBox"
+                            AutomationProperties.Name="{loc:Loc Key=ProfileUser}"
+                            IsEnabled="{Binding CanEditSignIn}"
+                            MaxLength="64"
+                            Text="{Binding User, Mode=TwoWay}" />
+                        <TextBlock
+                            Classes="error"
+                            IsVisible="{Binding UserError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                            Text="{Binding UserError}" />
+                    </StackPanel>
+                    <TextBlock Classes="label" Text="{loc:Loc Key=ProfileName}" />
+                    <TextBox
+                        x:Name="NameBox"
+                        AutomationProperties.Name="{loc:Loc Key=ProfileName}"
+                        MaxLength="200"
+                        PlaceholderText="{loc:Loc Key=ProfileNamePlaceholder}"
+                        Text="{Binding Name, Mode=TwoWay}" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=Group}" />
+                            <AutoCompleteBox
+                                x:Name="GroupBox"
+                                AutomationProperties.Name="{loc:Loc Key=Group}"
+                                FilterMode="ContainsOrdinal"
+                                MinimumPrefixLength="0"
+                                Text="{Binding Group, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileTags}" />
+                            <TextBox
+                                x:Name="TagsBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileTags}"
+                                MaxLength="1000"
+                                Text="{Binding Tags, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileColor}" />
+                            <ComboBox x:Name="ColorBox" AutomationProperties.Name="{loc:Loc Key=ProfileColor}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileTheme}" />
+                            <ComboBox x:Name="ThemeBox" AutomationProperties.Name="{loc:Loc Key=ProfileTheme}" />
+                        </StackPanel>
+                    </Grid>
+                    <CheckBox Margin="0,6,0,0" IsChecked="{Binding IsFavorite, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ProfileFavorite}" TextWrapping="Wrap" />
+                    </CheckBox>
+
+                    <!--  Andere Arten: Telnet, FTP, lokales Terminal  -->
+                    <CheckBox x:Name="TelnetBox" IsChecked="{Binding IsTelnet, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ProfileTelnet}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        Classes="hint"
+                        IsVisible="{Binding IsTelnet}"
+                        Text="{loc:Loc Key=ProfileTelnetHint}" />
+                    <CheckBox x:Name="FtpBox" IsChecked="{Binding IsFtp, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ProfileFtp}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <StackPanel
+                        Margin="28,0,0,0"
+                        IsVisible="{Binding IsFtp}"
+                        Spacing="4">
+                        <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileFtpHint}" />
+                        <CheckBox IsChecked="{Binding FtpImplicit, Mode=TwoWay}">
+                            <TextBlock Text="{loc:Loc Key=ProfileFtpImplicit}" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding FtpActive, Mode=TwoWay}">
+                            <TextBlock Text="{loc:Loc Key=ProfileFtpActive}" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <TextBlock
+                            Classes="hint"
+                            IsVisible="{Binding FtpActive}"
+                            Text="{loc:Loc Key=ProfileFtpActiveHint}" />
+                        <TextBlock Classes="label" Text="{loc:Loc Key=ProfileFtpEncoding}" />
+                        <ComboBox
+                            x:Name="FtpEncodingBox"
+                            AutomationProperties.HelpText="{loc:Loc Key=ProfileFtpEncodingHint}"
+                            AutomationProperties.Name="{loc:Loc Key=ProfileFtpEncoding}"
+                            SelectedIndex="{Binding FtpEncodingIndex, Mode=TwoWay}"
+                            ToolTip.Tip="{loc:Loc Key=ProfileFtpEncodingHint}" />
+                        <CheckBox IsChecked="{Binding FtpPlain, Mode=TwoWay}">
+                            <TextBlock Text="{loc:Loc Key=ProfileFtpPlain}" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <TextBlock
+                            Classes="error"
+                            IsVisible="{Binding ShowsFtpPlainHint}"
+                            Text="{loc:Loc Key=ProfileFtpPlainHint}" />
+                    </StackPanel>
+                    <CheckBox x:Name="LocalBox" IsChecked="{Binding IsLocal, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ProfileLocal}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <StackPanel
+                        Margin="28,0,0,0"
+                        IsVisible="{Binding IsLocal}"
+                        Spacing="4">
+                        <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileLocalHint}" />
+                        <TextBlock Classes="label" Text="{loc:Loc Key=ProfileLocalShell}" />
+                        <ComboBox x:Name="LocalShellBox" AutomationProperties.Name="{loc:Loc Key=ProfileLocalShell}" />
+                        <TextBlock Classes="label" Text="{loc:Loc Key=ProfileLocalFolder}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBox
+                                x:Name="LocalFolderBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileLocalFolder}"
+                                MaxLength="1024"
+                                PlaceholderText="{loc:Loc Key=ProfileLocalFolderPlaceholder}"
+                                Text="{Binding LocalDirectory, Mode=TwoWay}" />
+                            <Button
+                                x:Name="LocalFolderButton"
+                                Grid.Column="1"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileLocalFolderBrowse}"
+                                Content="{loc:Loc Key=Browse}" />
+                        </Grid>
+                        <TextBlock
+                            Classes="error"
+                            IsVisible="{Binding LocalFolderError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                            Text="{Binding LocalFolderError}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!--  Anmeldung  -->
+                <StackPanel
+                    x:Name="AuthPanel"
+                    IsVisible="False"
+                    Spacing="4">
+                    <TextBlock Classes="label" Text="{loc:Loc Key=ProfileIdentity}" />
+                    <ComboBox x:Name="IdentityBox" AutomationProperties.Name="{loc:Loc Key=ProfileIdentity}" />
+                    <TextBlock Classes="label" Text="{loc:Loc Key=ProfileKeyFile}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox
+                            x:Name="KeyPathBox"
+                            AutomationProperties.Name="{loc:Loc Key=ProfileKeyFile}"
+                            IsEnabled="{Binding CanEditSignIn}"
+                            MaxLength="1024"
+                            PlaceholderText="{loc:Loc Key=ProfileKeyFilePlaceholder}"
+                            Text="{Binding KeyPath, Mode=TwoWay}" />
+                        <Button
+                            x:Name="KeyPathButton"
+                            Grid.Column="1"
+                            AutomationProperties.Name="{loc:Loc Key=ProfileKeyFile}"
+                            Content="{loc:Loc Key=Browse}"
+                            IsEnabled="{Binding CanEditSignIn}" />
+                    </Grid>
+                    <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileAuthHint}" />
+                    <CheckBox IsChecked="{Binding UseAgent, Mode=TwoWay}" IsEnabled="{Binding HasOwnSignIn}">
+                        <TextBlock Text="{loc:Loc Key=ProfileUseAgent}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <CheckBox IsChecked="{Binding IdentitiesOnly, Mode=TwoWay}" IsEnabled="{Binding CanEditSignIn}">
+                        <TextBlock Text="{loc:Loc Key=ProfileIdentitiesOnly}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        Classes="hint"
+                        Text="{loc:Loc Key=ProfileIdentitiesOnlyHint}" />
+                </StackPanel>
+
+                <!--  Weg: Sprung-Server, Weiterleitungen, Mosh  -->
+                <StackPanel
+                    x:Name="RoutePanel"
+                    IsVisible="False"
+                    Spacing="4">
+                    <TextBlock Classes="label" Text="{loc:Loc Key=ProfileJump}" />
+                    <ComboBox
+                        x:Name="JumpBox"
+                        AutomationProperties.Name="{loc:Loc Key=ProfileJump}"
+                        IsEnabled="{Binding CanEditAddress}" />
+                    <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileJumpHint}" />
+                    <CheckBox
+                        x:Name="ForwardAgentBox"
+                        Margin="0,6,0,0"
+                        IsChecked="{Binding ForwardAgent, Mode=TwoWay}"
+                        IsEnabled="{Binding CanSetForwardAgent}">
+                        <TextBlock Text="{loc:Loc Key=ProfileForwardAgent}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        Classes="hint"
+                        Text="{loc:Loc Key=ProfileForwardAgentHint}" />
+                    <CheckBox
+                        x:Name="ForwardX11Box"
+                        IsChecked="{Binding ForwardX11, Mode=TwoWay}"
+                        IsEnabled="{Binding CanForwardAgent}">
+                        <TextBlock Text="{loc:Loc Key=ProfileForwardX11}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        Classes="hint"
+                        Text="{loc:Loc Key=ProfileForwardX11Hint}" />
+                    <StackPanel IsVisible="{Binding ShowsMosh}" Spacing="4">
+                        <CheckBox
+                            x:Name="MoshBox"
+                            IsChecked="{Binding Mosh, Mode=TwoWay}"
+                            IsEnabled="{Binding CanUseMosh}">
+                            <TextBlock Text="{loc:Loc Key=ProfileMosh}" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <TextBlock
+                            Margin="28,0,0,0"
+                            Classes="hint"
+                            Text="{loc:Loc Key=ProfileMoshHint}" />
+                        <TextBlock
+                            Margin="28,0,0,0"
+                            Classes="hint"
+                            IsVisible="{Binding ShowsMoshNoJump}"
+                            Text="{loc:Loc Key=ProfileMoshNoJump}" />
+                        <StackPanel
+                            Margin="28,0,0,0"
+                            IsVisible="{Binding ShowsMoshPorts}"
+                            Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileMoshPorts}" />
+                            <TextBox
+                                x:Name="MoshPortsBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileMoshPorts}"
+                                MaxLength="11"
+                                Text="{Binding MoshPorts, Mode=TwoWay}" />
+                            <TextBlock
+                                Classes="error"
+                                IsVisible="{Binding MoshPortsError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                Text="{Binding MoshPortsError}" />
+                            <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileMoshPortsHint}" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+
+                <!--  Verbindung  -->
+                <StackPanel
+                    x:Name="LinkPanel"
+                    IsVisible="False"
+                    Spacing="4">
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileAddressFamily}" />
+                            <ComboBox x:Name="AddressFamilyBox" AutomationProperties.Name="{loc:Loc Key=ProfileAddressFamily}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileConnectTimeout}" />
+                            <NumericUpDown
+                                x:Name="ConnectTimeoutBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileConnectTimeout}"
+                                FormatString="0"
+                                Increment="1"
+                                Maximum="600"
+                                Minimum="1"
+                                Value="{Binding ConnectTimeout, Mode=TwoWay, Converter={x:Static dialogs:NumberField.Value}}" />
+                        </StackPanel>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileKeepAliveSeconds}" />
+                            <NumericUpDown
+                                x:Name="KeepAliveSecondsBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileKeepAliveSeconds}"
+                                FormatString="0"
+                                Increment="1"
+                                Maximum="3600"
+                                Minimum="0"
+                                Value="{Binding KeepAliveSeconds, Mode=TwoWay, Converter={x:Static dialogs:NumberField.Value}}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileKeepAliveMissed}" />
+                            <NumericUpDown
+                                x:Name="KeepAliveMissedBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileKeepAliveMissed}"
+                                FormatString="0"
+                                Increment="1"
+                                Maximum="100"
+                                Minimum="1"
+                                Value="{Binding KeepAliveMissed, Mode=TwoWay, Converter={x:Static dialogs:NumberField.Value}}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileKeepAliveHint}" />
+                    <CheckBox Margin="0,6,0,0" IsChecked="{Binding AutoReconnect, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ProfileAutoReconnect}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <CheckBox IsChecked="{Binding Compression, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ProfileCompression}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        Classes="hint"
+                        Text="{loc:Loc Key=ProfileCompressionHint}" />
+                    <CheckBox x:Name="LegacyBox" IsChecked="{Binding LegacyAlgorithms, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ProfileLegacy}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        Classes="hint"
+                        Text="{loc:Loc Key=ProfileLegacyHint}" />
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        Classes="error"
+                        IsVisible="{Binding LegacyAlgorithms}"
+                        Text="{loc:Loc Key=ProfileLegacyWarning}" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                        <StackPanel Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileTerm}" />
+                            <TextBox
+                                x:Name="TermBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileTerm}"
+                                MaxLength="64"
+                                Text="{Binding Term, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=ProfileCharset}" />
+                            <ComboBox
+                                x:Name="CharsetBox"
+                                AutomationProperties.Name="{loc:Loc Key=ProfileCharset}"
+                                IsEnabled="{Binding CanChooseCharset}"
+                                SelectedIndex="{Binding CharsetIndex, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock
+                        Classes="error"
+                        IsVisible="{Binding TermError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        Text="{Binding TermError}" />
+                    <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileTermHint}" />
+                    <TextBlock Classes="label" Text="{loc:Loc Key=ProfileEnv}" />
+                    <TextBox
+                        x:Name="EnvBox"
+                        Height="84"
+                        AcceptsReturn="True"
+                        AutomationProperties.Name="{loc:Loc Key=ProfileEnv}"
+                        MaxLength="8192"
+                        Text="{Binding EnvText, Mode=TwoWay}"
+                        TextWrapping="NoWrap" />
+                    <TextBlock
+                        Classes="error"
+                        IsVisible="{Binding EnvError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        Text="{Binding EnvError}" />
+                    <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileEnvHint}" />
+                    <StackPanel
+                        Margin="0,8,0,0"
+                        Orientation="Horizontal"
+                        Spacing="10">
+                        <Button
+                            x:Name="ProbeButton"
+                            Content="{loc:Loc Key=ProbeButton}"
+                            IsEnabled="{Binding IsValid}" />
+                        <TextBlock
+                            x:Name="ProbeResult"
+                            MaxWidth="360"
+                            VerticalAlignment="Center"
+                            AutomationProperties.LiveSetting="Polite"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock Classes="hint" Text="{loc:Loc Key=ProbeHint}" />
+                </StackPanel>
+
+                <!--  Notizen  -->
+                <StackPanel
+                    x:Name="NotesPanel"
+                    IsVisible="False"
+                    Spacing="4">
+                    <TextBlock Classes="label" Text="{loc:Loc Key=ProfileNotes}" />
+                    <TextBox
+                        x:Name="NotesBox"
+                        Height="180"
+                        AcceptsReturn="True"
+                        AutomationProperties.Name="{loc:Loc Key=ProfileNotes}"
+                        MaxLength="16384"
+                        PlaceholderText="{loc:Loc Key=ProfileNotesPlaceholder}"
+                        Text="{Binding Notes, Mode=TwoWay}"
+                        TextWrapping="Wrap" />
+                    <TextBlock Classes="hint" Text="{loc:Loc Key=ProfileNotesHint}" />
+                </StackPanel>
+            </Panel>
+        </ScrollViewer>
+
+        <StackPanel
+            Grid.Row="2"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button
+                x:Name="SaveButton"
+                Content="{loc:Loc Key=Save}"
+                IsDefault="True"
+                IsEnabled="{Binding IsValid}" />
+            <Button
+                x:Name="CancelButton"
+                Content="{loc:Loc Key=Cancel}"
+                IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</dialogs:AppDialog>

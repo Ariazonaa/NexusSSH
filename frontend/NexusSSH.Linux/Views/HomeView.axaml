@@ -1,0 +1,111 @@
+<!--
+    Die Startseite (Entwurf A): „kein Tab aktiv“. Sie liegt in der Karte, in der sonst das Terminal steht; die Sitzungen laufen weiter. Links
+    die Seitenleiste, rechts die gewählte Seite – die Server oder eine der Verwaltungen. Welche Seite offen ist, steht in
+    ShellViewModel.HomePage; die Seitenleiste fasst die Seiten zu fünf Einträgen zusammen (HomeSidebar), „Mehr“ klappt drei weitere auf.
+    Die Einträge stehen in der Reihenfolge von HomeSidebar.Entries; die Befehle der Palette führen direkt zu den Seiten.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.HomeView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <UserControl.Styles>
+        <Style Selector="ListBox#HomeNav > ListBoxItem">
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="ListBox#HomeNav > ListBoxItem.sub">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="40,0,14,0" />
+        </Style>
+        <Style Selector="ToggleButton.switch">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+    </UserControl.Styles>
+    <Grid ColumnDefinitions="Auto,*">
+        <!--  Seitenleiste; ganz unten die Einstellungen (eine Seite über den Bereichen, wie bisher)  -->
+        <Border
+            MinWidth="220"
+            Padding="6,10"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="0,0,1,0">
+            <DockPanel>
+                <Button
+                    x:Name="SettingsEntry"
+                    MinHeight="36"
+                    Padding="14,0"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Content="{loc:Loc Key=Settings}"
+                    DockPanel.Dock="Bottom"
+                    Theme="{StaticResource PlainButtonStyle}" />
+                <ListBox
+                    x:Name="HomeNav"
+                    AutomationProperties.Name="{loc:Loc Key=HomeNavigation}"
+                    Background="Transparent">
+                    <!--  Ohne Virtualisierung: Die eine stellte jede Zeile beim Aufbau wieder sichtbar, auch die drei unter „Mehr“  -->
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBoxItem Content="{loc:Loc Key=Servers}" />
+                    <ListBoxItem Content="{loc:Loc Key=HomeSnippets}" />
+                    <ListBoxItem Content="{loc:Loc Key=HomeKeysAndIdentities}" />
+                    <ListBoxItem Content="{loc:Loc Key=HomeTunnels}" />
+                    <!--  Kein Ziel: klappt die drei darunter auf und zu; der Pfeil zeigt nach unten, solange sie offen sind  -->
+                    <ListBoxItem x:Name="MoreEntry" AutomationProperties.Name="{loc:Loc Key=HomeMore}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Path
+                                x:Name="MoreArrow"
+                                VerticalAlignment="Center"
+                                Data="M0,0 L4,4 L8,0"
+                                Stroke="{Binding $parent[ListBoxItem].Foreground}"
+                                StrokeThickness="1.2" />
+                            <TextBlock VerticalAlignment="Center" Text="{loc:Loc Key=HomeMore}" />
+                        </StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem
+                        x:Name="SyncsEntry"
+                        Classes="sub"
+                        Content="{loc:Loc Key=SyncsTitle}" />
+                    <ListBoxItem
+                        x:Name="KnownHostsEntry"
+                        Classes="sub"
+                        Content="{loc:Loc Key=SettingsKnownHosts}" />
+                    <ListBoxItem
+                        x:Name="OverviewEntry"
+                        Classes="sub"
+                        Content="{loc:Loc Key=HomeOverview}" />
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <!--  Die Seite; „Schlüssel & Identitäten“ hat zwei Hälften, oben umschaltbar  -->
+        <DockPanel Grid.Column="1" Margin="26,22,26,18">
+            <StackPanel
+                x:Name="KeysSwitch"
+                Margin="0,0,0,16"
+                DockPanel.Dock="Top"
+                IsVisible="False"
+                Orientation="Horizontal"
+                Spacing="4">
+                <ToggleButton
+                    x:Name="KeysToggle"
+                    Classes="switch"
+                    Content="{loc:Loc Key=KeysTitle}" />
+                <ToggleButton
+                    x:Name="IdentitiesToggle"
+                    Classes="switch"
+                    Content="{loc:Loc Key=SettingsIdentities}" />
+            </StackPanel>
+            <Panel x:Name="PageFrame" />
+        </DockPanel>
+    </Grid>
+</UserControl>

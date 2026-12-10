@@ -14,16 +14,18 @@ namespace NexusSSH.App.Views;
 internal static class FolderDownload
 {
     /// <summary>Liefert, ob geladen wird (und nicht abgebrochen wurde oder nichts zu laden war).</summary>
-    public static async Task<bool> AskAndStartAsync(SessionViewModel session, IReadOnlyList<RemoteEntry> entries, string folder, Func<ExistingRule, IReadOnlyList<string>?, bool> start)
+    /// <param name="place">Woher: Gibt es den Ort nach den Fragen nicht mehr, geschieht nichts.</param>
+    public static async Task<bool> AskAndStartAsync(FilesPlace place, IReadOnlyList<RemoteEntry> entries, string folder, Func<ExistingRule, IReadOnlyList<string>?, bool> start)
     {
+        var files = place.Files;
         var wanted = entries.Where(entry => entry.IsTransferable).ToList();
-        if (!session.Files.IsAvailable || wanted.Count == 0)
+        if (wanted.Count == 0 || !await IsStillAsync(place))
         {
             return false;
         }
 
         var rule = ExistingRule.Overwrite;
-        var existing = session.Files.ExistingLocally(wanted, folder);
+        var existing = files.ExistingLocally(wanted, folder, place);
         if (existing.Count > 0)
         {
             if (await App.Dialogs.AskExistingAsync(L.Get("OverwriteLocalText", string.Join(", ", existing.Select(Format.Visible))), App.Shell.Settings) is not { } chosen)
@@ -34,7 +36,9 @@ internal static class FolderDownload
             rule = chosen;
         }
 
-        if (await App.Dialogs.AskExcludesAsync(App.Shell.ExcludeRules, rules => session.Files.FindExcludedAsync(rules, wanted)) is not { } exclude)
+        if (!await IsStillAsync(place)
+            || await App.Dialogs.AskExcludesAsync(App.Shell.ExcludeRules, rules => files.FindExcludedAsync(rules, wanted, place)) is not { } exclude
+            || !await IsStillAsync(place))
         {
             return false;
         }
@@ -42,11 +46,26 @@ internal static class FolderDownload
         return start(rule, exclude);
     }
 
-    /// <summary>Wie <see cref="AskAndStartAsync"/>, geladen wird in <paramref name="folder"/>.</summary>
-    public static Task<bool> AskAndStartAsync(SessionViewModel session, IReadOnlyList<RemoteEntry> entries, string folder)
-        => AskAndStartAsync(session, entries, folder, (rule, exclude) =>
+    /// <summary>
+    /// Ob auf dem gemerkten Ordner noch gehandelt werden darf (<see cref="ShellViewModel.IsStill"/>). Wenn nicht, sagt es ein
+    /// Dialog: Wer etwas bestätigt oder angestoßen hat, soll nicht glauben, es sei geschehen.
+    /// </summary>
+    public static async Task<bool> IsStillAsync(FilesPlace place)
+    {
+        if (App.Shell.IsStill(place))
         {
-            session.Files.Download([.. entries.Where(entry => entry.IsTransferable)], folder, rule, exclude);
+            return true;
+        }
+
+        await App.Dialogs.ShowMessageAsync(ShellViewModel.NameOf(place), ShellViewModel.GoneText(place));
+        return false;
+    }
+
+    /// <summary>Wie <see cref="AskAndStartAsync"/>, geladen wird in <paramref name="folder"/>.</summary>
+    public static Task<bool> AskAndStartAsync(FilesPlace place, IReadOnlyList<RemoteEntry> entries, string folder)
+        => AskAndStartAsync(place, entries, folder, (rule, exclude) =>
+        {
+            place.Files.Download([.. entries.Where(entry => entry.IsTransferable)], folder, rule, exclude, place);
             return true;
         });
 }

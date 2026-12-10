@@ -1,8 +1,9 @@
 # Build und Tests für die öffentliche Ausgabe (GitHub Actions, gehostete Runner).
 #
-# Der Rust-Kern und die plattformfreien C#-Tests laufen unter Linux; die komplette Solution (WinUI-App samt
-# Rust-Kern) wird unter Windows gebaut und getestet. Der Selbsttest der Native-AOT-Fassung braucht einen
-# Desktop und läuft daher nur in der internen CI, nicht hier.
+# Der Rust-Kern und die plattformfreien C#-Tests laufen unter Linux, dazu die Tests der Linux-Oberfläche, ein Start von ihr
+# ohne Bildschirm (Xvfb), der Selbsttest ihrer Native-AOT-Fassung sowie Pakete (.tar.gz, .deb) mit Rauchtest; die komplette
+# Solution (WinUI-App samt Rust-Kern) wird unter Windows gebaut und getestet. Der Selbsttest der Windows-Fassung braucht
+# einen Desktop und läuft hier nicht.
 name: CI
 
 on:
@@ -27,18 +28,20 @@ concurrency:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
+  # Zur Sicherheit; abgeschaltet ist es für jeden schon in Directory.Build.targets.
+  AVALONIA_TELEMETRY_OPTOUT: "1"
   CARGO_TERM_COLOR: never
 
 jobs:
   rust:
     name: Rust-Kern (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -49,24 +52,58 @@ jobs:
       # Das Beispiel-Plugin muss sich so bauen lassen, wie die Anleitung (docs/plugins.md) es sagt.
       - run: cargo build -p nexus-plugin-example --release --locked --target wasm32-unknown-unknown
 
-  core:
-    name: Core-Tests (Linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  linux-x64:
+    name: Core + Linux (x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NexusArtifactsRoot: ${{ github.workspace }}/.build
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
       - run: dotnet test frontend/NexusSSH.Core.Tests/NexusSSH.Core.Tests.csproj -c Release
+      # Baut den Rust-Kern mit (build/RustCore.targets).
+      - uses: dtolnay/rust-toolchain@stable
+      - run: dotnet test --project frontend/NexusSSH.Linux.Tests/NexusSSH.Linux.Tests.csproj
+      - name: Start der Linux-Oberfläche (Xvfb)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb x11-utils dbus at-spi2-core libglib2.0-bin libfontconfig1 libx11-6 libice6 libsm6 fonts-dejavu-core
+          bash tools/start-test-linux.sh "$NexusArtifactsRoot/artifacts/bin/NexusSSH.Linux/debug/nexusssh"
+      # Ausgeliefert wird ein Native-AOT-Build, und was dort bricht (eine Bindung, eine Liste, ein Dialog), zeigt erst das laufende
+      # Programm: der Selbsttest, mit der Terminal-Seite in WebKitGTK und mit einer Verbindung zum Testserver. Gebaut wird, was
+      # ausgeliefert wird, also auch der Kern mit LTO. Zeit bis zum Fenster und Tempo des Terminals nennt der Schritt nur
+      # (--report-only): Ein gehosteter Runner ist mal schneller, mal langsamer. Speicher und Größe des Ordners gelten.
+      - name: Selbsttest der AOT-Fassung (Xvfb)
+        timeout-minutes: 40
+        run: |
+          sudo apt-get install -y --no-install-recommends binutils clang zlib1g-dev librsvg2-bin rpm file libwebkit2gtk-4.1-0 libgl1-mesa-dri
+          dotnet publish frontend/NexusSSH.Linux/NexusSSH.Linux.csproj -c Release -r linux-x64 --self-contained \
+            -o "$NexusArtifactsRoot/publish/linux-x64"
+          # Das Programm für den MCP-Server gehört neben die App (build-linux.sh tut dasselbe).
+          dotnet publish frontend/NexusSSH.Mcp/NexusSSH.Mcp.csproj -c Release -r linux-x64 --self-contained \
+            -o "$NexusArtifactsRoot/publish/linux-x64"
+          cargo build -p nexus-testserver --locked --manifest-path backend/Cargo.toml --target-dir "$NexusArtifactsRoot/cargo"
+          bash tools/self-test-linux.sh --report-only --test-server "$NexusArtifactsRoot/cargo/debug/nexus-testserver" \
+            "$NexusArtifactsRoot/publish/linux-x64/nexusssh"
+      - name: Pakete und Rauchtest (Linux)
+        timeout-minutes: 15
+        run: |
+          bash tools/package-linux.sh --input "$NexusArtifactsRoot/publish/linux-x64" --dist "$NexusArtifactsRoot/dist"
+          dpkg-deb --info "$NexusArtifactsRoot/dist"/nexusssh_*_amd64.deb
+          rpm -qpi "$NexusArtifactsRoot/dist"/nexusssh-*.x86_64.rpm
+          bash tools/smoke-test-linux-tarball.sh --report-only "$NexusArtifactsRoot/dist"/NexusSSH-*-linux-x64.tar.gz
 
   windows:
     name: Solution + Tests (Windows)
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
       - uses: dtolnay/rust-toolchain@stable
@@ -84,8 +121,8 @@ jobs:
     timeout-minutes: 60
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
       - uses: dtolnay/rust-toolchain@stable

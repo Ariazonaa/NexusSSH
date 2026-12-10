@@ -21,11 +21,22 @@ public sealed partial class LocalizationTests
     [GeneratedRegex("""^(?:[\w.]+\s*\?\s*)?"(\w+)"(?:\s*:\s*"(\w+)")?$""")]
     private static partial Regex LiteralArgument();
 
+    [GeneratedRegex(@"\{\s*loc:Loc\b")]
+    private static partial Regex XamlUse();
+
+    private static IEnumerable<string> XamlFiles()
+        => Directory.EnumerateFiles(Sources, "*.xaml", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Sources, "*.axaml", SearchOption.AllDirectories));
+
     private static IEnumerable<(string File, string Key)> UsedKeys()
     {
-        foreach (var file in Directory.EnumerateFiles(Sources, "*.xaml", SearchOption.AllDirectories))
+        foreach (var file in XamlFiles())
         {
-            foreach (Match match in XamlKey().Matches(File.ReadAllText(file)))
+            var xaml = File.ReadAllText(file);
+            Assert.True(
+                XamlUse().Count(xaml) == XamlKey().Count(xaml),
+                $"{Path.GetFileName(file)}: nur {{loc:Loc Key=Name}} – in einer anderen Schreibweise sieht dieser Test den Schlüssel nicht.");
+            foreach (Match match in XamlKey().Matches(xaml))
             {
                 yield return (Path.GetFileName(file), match.Groups[1].Value);
             }
@@ -59,6 +70,10 @@ public sealed partial class LocalizationTests
     {
         Assert.NotEmpty(Directory.EnumerateFiles(Sources, "MainWindow.xaml", SearchOption.AllDirectories));
         Assert.NotEmpty(Directory.EnumerateFiles(Sources, "ShellViewModel.cs", SearchOption.AllDirectories));
+        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(Sources, "Linux"), "MainWindow.axaml", SearchOption.AllDirectories));
+        Assert.NotEmpty(Directory.EnumerateFiles(Path.Combine(Sources, "Linux"), "MainWindow.axaml.cs", SearchOption.AllDirectories));
+        Assert.Contains(UsedKeys(), use => use.File == "TitleBar.axaml");
+        Assert.Contains(UsedKeys(), use => use.File == "TitleBar.axaml.cs");
     }
 
     [Fact]
@@ -76,12 +91,25 @@ public sealed partial class LocalizationTests
     [Fact]
     public void Every_used_key_exists()
     {
-        var missing = UsedKeys()
-            .Where(use => !L.German.ContainsKey(use.Key))
-            .Select(use => $"{use.File}: {use.Key}")
-            .Distinct();
+        // In jeder Sprache und für jedes System: Fehlt ein Text, stünde dort der Schlüssel selbst.
+        var used = UsedKeys().Distinct().ToList();
+        var missing = L.Languages
+            .SelectMany(language => used.Where(use => !L.Texts(language).ContainsKey(use.Key)).Select(use => $"{language}, {use.File}: {use.Key}"));
 
         Assert.Empty(missing);
+    }
+
+    [Fact]
+    public void A_text_for_linux_belongs_to_a_key_that_every_language_has()
+    {
+        foreach (var language in L.Languages)
+        {
+            Assert.Empty(L.LinuxTexts(language).Keys.Except(L.Texts(language).Keys));
+            foreach (var other in L.Languages)
+            {
+                Assert.Empty(L.LinuxTexts(language).Keys.Except(L.LinuxTexts(other).Keys).Select(key => $"{other}: {key}"));
+            }
+        }
     }
 
     [Fact]
@@ -135,9 +163,18 @@ public sealed partial class LocalizationTests
                     continue;
                 }
 
-                var problem = Record.Exception(() => string.Format(System.Globalization.CultureInfo.InvariantCulture, text, arguments));
-                Assert.True(problem is null, $"{language}, {key}: {text}");
+                Formats(language, key, text);
+                if (L.LinuxTexts(language).TryGetValue(key, out var linux))
+                {
+                    Formats(language, key, linux);
+                }
             }
+        }
+
+        void Formats(AppLanguage language, string key, string text)
+        {
+            var problem = Record.Exception(() => string.Format(System.Globalization.CultureInfo.InvariantCulture, text, arguments));
+            Assert.True(problem is null, $"{language}, {key}: {text}");
         }
     }
 

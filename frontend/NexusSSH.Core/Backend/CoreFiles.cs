@@ -57,9 +57,9 @@ internal sealed class CoreRemoteFileSystem(CoreBackend backend, ulong session, S
     public bool IsElevated { get; private set; }
 
     // Die Namen auf diesem Rechner bildet der Kern – mit demselben Code wie der Download selbst.
-    public async Task<IReadOnlyList<RemoteTreeEntry>> TreeAsync(string path, IReadOnlyList<string>? exclude = null, bool excluded = false)
+    public async Task<IReadOnlyList<RemoteTreeEntry>> TreeAsync(string path, IReadOnlyList<string>? exclude = null, bool excluded = false, bool exactTimes = false)
     {
-        var result = await backend.SftpAsync(new RequestDto("sftp.tree") { Session = session, Path = path, Exclude = exclude is { Count: > 0 } ? exclude : null, Excluded = excluded ? true : null });
+        var result = await backend.SftpAsync(new RequestDto("sftp.tree") { Session = session, Path = path, Exclude = exclude is { Count: > 0 } ? exclude : null, Excluded = excluded ? true : null, ExactTimes = exactTimes ? true : null });
         return [.. (result.Tree ?? []).Select(entry => entry.ToEntry())];
     }
 
@@ -133,7 +133,7 @@ internal sealed class CoreRemoteFileSystem(CoreBackend backend, ulong session, S
 
     private const int CopiesAtOnce = 100;
 
-    public string Upload(string localPath, string remoteDirectory, string? remoteName = null, TransferKeep keep = TransferKeep.None, IReadOnlyList<string>? exclude = null)
+    public string Upload(string localPath, string remoteDirectory, string? remoteName = null, TransferKeep keep = TransferKeep.None, IReadOnlyList<string>? exclude = null, bool? preserve = null)
         => backend.TransferQueue.Start(new TransferRequest(
             session,
             profile.Name,
@@ -144,7 +144,8 @@ internal sealed class CoreRemoteFileSystem(CoreBackend backend, ulong session, S
             remoteName,
             profile.Id,
             Keep: keep,
-            Exclude: exclude is { Count: > 0 } ? exclude : null));
+            Exclude: exclude is { Count: > 0 } ? exclude : null,
+            Preserve: preserve));
 
     public string Download(string remotePath, string localDirectory, long? limit = null, TransferKeep keep = TransferKeep.None, string? localName = null, IReadOnlyList<string>? exclude = null)
         => backend.TransferQueue.Start(new TransferRequest(
@@ -248,13 +249,17 @@ internal sealed record TransferRequest(
     string? TargetProfileId = null,
     long? Limit = null,
     TransferKeep Keep = TransferKeep.None,
-    IReadOnlyList<string>? Exclude = null)
+    IReadOnlyList<string>? Exclude = null,
+    bool? Preserve = null)
 {
     /// <summary>
     /// Von Server zu Server: <see cref="Remote"/> ist die Quelle auf dem Server der Sitzung, <see cref="Local"/>
     /// das Zielverzeichnis auf dem Server von <see cref="TargetSession"/>. Angezeigt wird er wie ein Upload zum Ziel.
     /// </summary>
     public bool IsRelay => TargetProfileId is not null;
+
+    /// <summary>Wie der Kern die Richtung nennt – daran, an den Pfaden und am Namen erkennt er den Transfer wieder.</summary>
+    public string CoreDirection => IsRelay ? "relay" : Direction == TransferDirection.Upload ? "upload" : "download";
 }
 
 /// <summary>
@@ -434,6 +439,11 @@ internal sealed class CoreTransferQueue : ITransferQueue
     public void SetLimit(long bytesPerSecond)
         => _backend.Send(new RequestDto("transfer.limit") { BytesPerSecond = Math.Max(0, bytesPerSecond) });
 
+    // Ob neue Transfers Zeit und Rechte mitnehmen; gilt für alles, was danach beginnt.
+    private bool _preserve;
+
+    public void SetPreserve(bool preserve) => Volatile.Write(ref _preserve, preserve);
+
     public void Suspend()
     {
         _backend.Send(new RequestDto("transfer.suspend"));
@@ -511,10 +521,12 @@ internal sealed class CoreTransferQueue : ITransferQueue
         lock (_gate)
         {
             jobs = [.. _requests.Values.Select(request => new TransferJobDto(
-                request.Direction == TransferDirection.Upload ? "upload" : "download",
+                request.CoreDirection,
                 request.Local,
                 request.Remote,
-                request.RemoteName))];
+                request.RemoteName,
+                request.ProfileId,
+                request.TargetProfileId))];
         }
 
         _backend.Send(new RequestDto("transfer.retain") { Jobs = jobs });
@@ -630,6 +642,13 @@ internal sealed class CoreTransferQueue : ITransferQueue
     /// </summary>
     private static TransferRequest Again(TransferRequest request, TransferItem stopped)
     {
+        // Ein anderer Transfer brachte inzwischen etwas unter den Namen: Der Kern lässt es auch diesmal aus – aber nur, wenn
+        // er weiß, dass es ein neuer Versuch ist, und das sagt ihm die Zahl. Wer überschreiben will, beginnt den Transfer neu.
+        if (stopped.Detail?.StartsWith("exists:", StringComparison.Ordinal) == true)
+        {
+            return request with { Resume = Math.Max(0, stopped.Bytes) };
+        }
+
         // Der Upload einer Datei, die es beim ersten Versuch gab: Hat sie sich inzwischen geändert, beginnt er von
         // vorn, und gemerkt wird der neue Stand.
         var singleUpload = request is { Direction: TransferDirection.Upload, Stamp: not null };
@@ -663,6 +682,9 @@ internal sealed class CoreTransferQueue : ITransferQueue
             request = request with { Stamp = LocalStamp.Of(request.Local) };
         }
 
+        // Die Einstellung gilt, wie sie beim ersten Versuch stand: Ein neuer Versuch bringt seine Wahl mit.
+        request = request with { Preserve = request.Preserve ?? Volatile.Read(ref _preserve) };
+
         var transfer = (ulong)Interlocked.Increment(ref _lastTransfer);
         var item = new TransferItem(transfer.ToString(), request.Name, request.Server, request.Direction, TransferState.Queued, 0);
 
@@ -677,7 +699,7 @@ internal sealed class CoreTransferQueue : ITransferQueue
         {
             Session = request.Session,
             Transfer = transfer,
-            Direction = request.IsRelay ? "relay" : request.Direction == TransferDirection.Upload ? "upload" : "download",
+            Direction = request.CoreDirection,
             TargetSession = request.TargetSession,
             Local = request.Local,
             Remote = request.Remote,
@@ -692,6 +714,7 @@ internal sealed class CoreTransferQueue : ITransferQueue
                 TransferKeep.Newer => "newer",
                 _ => null,
             },
+            Preserve = request.Preserve == true ? true : null,
         });
         if (!response.Ok)
         {

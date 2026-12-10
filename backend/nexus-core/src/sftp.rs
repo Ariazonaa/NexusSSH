@@ -110,6 +110,13 @@ pub(crate) struct Failure {
     pub(crate) message: String,
 }
 
+impl Failure {
+    /// Ob die Verbindung schuld ist und nicht die Datei: Sie ist weg, oder es kam keine Antwort.
+    pub(crate) fn lost(&self) -> bool {
+        matches!(self.code, "connection" | "timeout")
+    }
+}
+
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         let code = match &error {
@@ -239,6 +246,7 @@ fn entry(name: String, attributes: &FileAttributes, link: bool, names: &Names) -
         group: attributes.group.clone().or_else(|| names.group(attributes.gid)),
         target: None,
         dangling: false,
+        grain: None,
     }
 }
 
@@ -406,6 +414,14 @@ pub(crate) async fn list(sftp: &Arc<SftpSession>, path: &str, names: &Names) -> 
         }
     }
 
+    let times = crate::times::of(sftp);
+    if times.rough() {
+        let now = crate::times::now();
+        for entry in entries.iter_mut().filter(|entry| entry.kind == EntryKind::File) {
+            entry.grain = Some(times.grain(entry.modified, now));
+        }
+    }
+
     entries.sort_by(|a, b| {
         (b.kind == EntryKind::Directory)
             .cmp(&(a.kind == EntryKind::Directory))
@@ -519,6 +535,10 @@ pub(crate) async fn find(
                     directory: kind.is_dir(),
                     size: shown_size(attributes.size),
                     modified: attributes.mtime.map(u64::from),
+                    grain: None,
+                    unkept: false,
+                    unkept_here: false,
+                    zone_unknown: false,
                 });
                 if hits.len() >= FIND_HITS {
                     return Ok((hits, None));
@@ -969,7 +989,7 @@ pub(crate) async fn copy(
                 }
             }
 
-            keep(sftp, &target, &attributes).await;
+            keep(sftp, &target, &attributes, copied_time(sftp, None, &attributes).await).await;
         } else if !is_special(&attributes) {
             let mut input = sftp.open(source.as_str()).await?;
             // Nur anlegen, nie überschreiben: Entsteht das Ziel zwischen der Prüfung oben und jetzt, scheitert
@@ -980,6 +1000,8 @@ pub(crate) async fn copy(
                     OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
                 )
                 .await?;
+            // Vor dem Lesen gefragt: Ändert sich die Quelle dabei, ist die Kopie nicht jünger als ihr Inhalt.
+            let modified = copied_time(sftp, Some(&input), &attributes).await;
             loop {
                 let read = input.read(&mut buffer).await.map_err(io_failure)?;
                 if read == 0 {
@@ -993,19 +1015,44 @@ pub(crate) async fn copy(
             }
 
             output.shutdown().await.map_err(io_failure)?;
-            keep(sftp, &target, &attributes).await;
+            keep(sftp, &target, &attributes, modified).await;
         }
     }
 
     Ok(())
 }
 
+// Die Zeit, die eine Kopie bekommt: die der Quelle, wenn der Server sie nennt. Sagt die Liste sie nicht genau, wird die
+// Datei selbst gefragt ([`crate::times::exact`]) – gesetzt wird in UTC, und die Liste steht vielleicht in einer anderen
+// Zone. Für FTP-Ordner aus `LIST` gibt es keine solche Frage: Eine Mitternacht kann dort einen Tag oder eine lokale Uhrzeit
+// meinen. Lässt sich die Zone nicht herausfinden, bekommt die Kopie keine Zeit; wo keine ankommt, wird keine gesucht.
+async fn copied_time(
+    sftp: &SftpSession,
+    open: Option<&russh_sftp::client::fs::File>,
+    source: &FileAttributes,
+) -> Option<u32> {
+    let times = crate::times::of(sftp);
+    let listed = source.mtime.map(u64::from);
+    if !times.offered() || times.lost_zone() {
+        return None;
+    }
+
+    let time = match open {
+        None if times.needs_zone() => None,
+        Some(file) if !times.tells(listed) && times.worth_asking(false) => {
+            crate::times::exact(file).await.ok().flatten()
+        }
+        _ => crate::times::named(listed),
+    };
+    time.and_then(|time| u32::try_from(time).ok())
+}
+
 // Rechte und Zeiten der Quelle für die Kopie; verweigert der Server es, bleibt die Kopie trotzdem eine.
-async fn keep(sftp: &SftpSession, path: &str, source: &FileAttributes) {
+async fn keep(sftp: &SftpSession, path: &str, source: &FileAttributes, modified: Option<u32>) {
     let wanted = FileAttributes {
         permissions: source.permissions.map(|mode| mode & 0o7777),
-        atime: source.atime,
-        mtime: source.mtime,
+        atime: modified.and(source.atime.filter(|accessed| *accessed > 0).or(modified)),
+        mtime: modified,
         ..FileAttributes::empty()
     };
     let _ = sftp.set_metadata(path, wanted).await;

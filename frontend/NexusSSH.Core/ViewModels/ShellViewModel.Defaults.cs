@@ -48,6 +48,10 @@ public sealed partial class ShellViewModel
         ["Compact"] = (() => Compact == Defaults.Compact, () => Compact = Defaults.Compact),
         ["Animations"] = (() => Animations == Defaults.Animations, () => Animations = Defaults.Animations),
 
+        // Nur unter Linux auf der Seite: hell oder dunkel, und wer die Titelleiste zeichnet.
+        ["Theme"] = (() => Settings.Theme == Defaults.Theme, () => Settings.Theme = Defaults.Theme),
+        ["SystemTitleBar"] = (() => SystemTitleBar == Defaults.SystemTitleBar, () => SystemTitleBar = Defaults.SystemTitleBar),
+
         // Verbindungen
         ["AutoReconnect"] = (() => AutoReconnect == Defaults.AutoReconnect, () => AutoReconnect = Defaults.AutoReconnect),
         ["RememberUnlockedKeys"] = (() => RememberUnlockedKeys == Defaults.RememberUnlockedKeys, () => RememberUnlockedKeys = Defaults.RememberUnlockedKeys),
@@ -116,6 +120,7 @@ public sealed partial class ShellViewModel
             }
         ),
         ["TerminalLigatures"] = (() => TerminalLigatures == Defaults.TerminalLigatures, () => TerminalLigatures = Defaults.TerminalLigatures),
+        ["TerminalScrollback"] = (() => TerminalScrollback == Defaults.TerminalScrollback, () => TerminalScrollback = Defaults.TerminalScrollback),
         ["Highlights"] = (() => Highlights == Defaults.Highlights, () => Highlights = Defaults.Highlights),
         ["MouseCopyPaste"] = (() => MouseCopyPaste == Defaults.MouseCopyPaste, () => MouseCopyPaste = Defaults.MouseCopyPaste),
         ["McpEnabled"] = (() => McpEnabled == Defaults.McpEnabled, () => McpEnabled = Defaults.McpEnabled),
@@ -144,6 +149,7 @@ public sealed partial class ShellViewModel
         ["LocalShell"] = (() => Settings.LocalShell == Defaults.LocalShell, () => DefaultLocalShell = Defaults.LocalShell),
         ["ComparePath"] = (() => Settings.ComparePath == Defaults.ComparePath, () => Settings.ComparePath = Defaults.ComparePath),
         ["TransferRule"] = (() => Settings.TransferRule == Defaults.TransferRule, () => Settings.TransferRule = Defaults.TransferRule),
+        ["TransferPreserve"] = (() => TransferPreserve == Defaults.TransferPreserve, () => TransferPreserve = Defaults.TransferPreserve),
         ["TransferLimitKib"] = (() => TransferLimitKib == Defaults.TransferLimitKib, () => TransferLimitKib = Defaults.TransferLimitKib),
         ["ExcludePatterns"] = (() => Settings.ExcludePatterns.SequenceEqual(Defaults.ExcludePatterns), () => ExcludePatternsText = string.Join((char)10, Defaults.ExcludePatterns)),
         ["TransferLog"] = (() => KeepTransferLog == Defaults.TransferLog, () => KeepTransferLog = Defaults.TransferLog),

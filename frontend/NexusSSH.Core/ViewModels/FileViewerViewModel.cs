@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using NexusSSH.Core.Localization;
@@ -51,21 +52,27 @@ public sealed partial class FileViewerViewModel : ObservableObject
     private readonly IUserPrompts _prompts;
     private readonly Func<string, Task<(string? LocalPath, string? Failure)>>? _fetch;
     private readonly string _path;
+    private readonly bool _showsPdf;
     private readonly Stack<long> _earlier = new();
     private long _offset;
     private long _next;
     private long _size;
     private (long Size, DateTimeOffset Modified)? _stamp;
+
+    // Was nach allem, was hier bekannt ist, in der Datei steht (SHA-256): das Gelesene oder zuletzt Gespeicherte.
+    private byte[]? _content;
     private string _lineEnding = "\n";
     private bool _bom;
     private string _loadedText = string.Empty;
 
     /// <param name="fetch">Holt die ganze Datei als Kopie auf diesen Rechner (Bild, PDF); ohne das gibt es nur Text und Hex.</param>
-    public FileViewerViewModel(IRemoteFileSystem files, IUserPrompts prompts, string server, string path, Func<string, Task<(string? LocalPath, string? Failure)>>? fetch = null)
+    /// <param name="showsPdf">Ob die Oberfläche ein PDF zeichnen kann; sonst steht statt seiner ein Hinweis da, und geholt wird nichts.</param>
+    public FileViewerViewModel(IRemoteFileSystem files, IUserPrompts prompts, string server, string path, Func<string, Task<(string? LocalPath, string? Failure)>>? fetch = null, bool showsPdf = true)
     {
-        (_files, _prompts, _fetch, _path) = (files, prompts, fetch, path);
+        (_files, _prompts, _fetch, _path, _showsPdf) = (files, prompts, fetch, path, showsPdf);
         Name = Format.Visible(RemotePath.Name(path));
-        Title = L.Get("ViewerTitle", Name, server);
+        // Der Name des Servers kann aus einer fremden Datei kommen (Import, ~/.ssh/config).
+        Title = L.Get("ViewerTitle", Name, Format.Visible(server));
         Syntax = SyntaxColors.KindOf(RemotePath.Name(path));
     }
 
@@ -133,6 +140,13 @@ public sealed partial class FileViewerViewModel : ObservableObject
     public async Task LoadAsync()
     {
         var extension = Path.GetExtension(RemotePath.Name(_path)).ToLowerInvariant();
+        if (extension == ".pdf" && !_showsPdf)
+        {
+            Mode = ViewerMode.Problem;
+            Status = L.Get("ViewerPdfNotHere");
+            return;
+        }
+
         if (_fetch is not null && (extension == ".pdf" || ImageExtensions.Contains(extension)))
         {
             await FetchAsync(extension == ".pdf" ? ViewerMode.Pdf : ViewerMode.Image);
@@ -178,6 +192,8 @@ public sealed partial class FileViewerViewModel : ObservableObject
         IsBusy = true;
         try
         {
+            // Erst der Stand, dann der Inhalt: Was dazwischen geschieht, fällt beim Speichern auf.
+            _stamp = await StampAsync();
             var part = await _files.ReadAsync(_path, 0, (int)MaxEditSize + 1);
             if (part.TotalSize > MaxEditSize || Decode(part.Data, strict: true) is not { } text)
             {
@@ -185,7 +201,7 @@ public sealed partial class FileViewerViewModel : ObservableObject
                 return false;
             }
 
-            _stamp = await StampAsync();
+            _content = SHA256.HashData(part.Data);
             _bom = part.Data.AsSpan().StartsWith(Encoding.UTF8.Preamble);
             _lineEnding = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             _loadedText = Normalize(text);
@@ -220,7 +236,7 @@ public sealed partial class FileViewerViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            if (_stamp is { } known && await StampAsync() != known
+            if (_stamp is { } known && await ChangedAsync(known)
                 && !await _prompts.ConfirmAsync(L.Get("EditConflictTitle", Name), L.Get("ViewerConflictText", Name), L.Get("Overwrite")))
             {
                 Status = L.Get("ViewerNotSaved");
@@ -229,7 +245,12 @@ public sealed partial class FileViewerViewModel : ObservableObject
 
             var text = Normalize(EditText);
             var bytes = new UTF8Encoding(_bom).GetBytes(text.Replace("\n", _lineEnding, StringComparison.Ordinal));
-            await _files.WriteAsync(_path, _bom ? [.. Encoding.UTF8.Preamble, .. bytes] : bytes);
+            bytes = _bom ? [.. Encoding.UTF8.Preamble, .. bytes] : bytes;
+
+            // Scheitert das Schreiben mittendrin, weiß niemand, was dort steht.
+            _content = null;
+            await _files.WriteAsync(_path, bytes);
+            _content = SHA256.HashData(bytes);
             _loadedText = text;
             _stamp = await StampAsync();
             Status = L.Get("ViewerSaved", DateTime.Now.ToString("T", L.Culture));
@@ -374,13 +395,38 @@ public sealed partial class FileViewerViewModel : ObservableObject
         }
     }
 
-    // Größe und Änderungszeit der Datei, wie die Liste ihres Verzeichnisses sie nennt; `null`, wenn es sie nicht gibt.
-    private async Task<(long Size, DateTimeOffset Modified)?> StampAsync()
+    // Ob die Datei eine andere ist als die mit diesem Stand. Nennt die Liste die Zeit nur grob oder gar nicht, entscheidet
+    // der Inhalt; was nicht bekannt ist, gilt nicht als unverändert.
+    private async Task<bool> ChangedAsync((long Size, DateTimeOffset Modified) known)
+    {
+        if (await EntryAsync() is not { } entry || (entry.Size, entry.Modified) != known)
+        {
+            return true;
+        }
+
+        try
+        {
+            return !entry.TimeTells
+                && (_content is not { } content
+                    || await RemoteContent.HashAsync(_files, _path, entry.Size) is not { } there
+                    || !there.AsSpan().SequenceEqual(content));
+        }
+        catch (RemoteFileException)
+        {
+            return true;
+        }
+    }
+
+    // Die Datei, wie die Liste ihres Verzeichnisses sie nennt; `null`, wenn es sie nicht gibt.
+    private async Task<RemoteEntry?> EntryAsync()
     {
         var name = RemotePath.Name(_path);
         var entries = await _files.ListAsync(RemotePath.Parent(_path) ?? RemotePath.Root);
-        return entries.FirstOrDefault(entry => entry.Name == name) is { } entry ? (entry.Size, entry.Modified) : null;
+        return entries.FirstOrDefault(entry => entry.Name == name);
     }
+
+    private async Task<(long Size, DateTimeOffset Modified)?> StampAsync()
+        => await EntryAsync() is { } entry ? (entry.Size, entry.Modified) : null;
 
     // UTF-8 (auch mit BOM); zum Ansehen sonst die westeuropäische Kodierung, zum Bearbeiten (`strict`) nichts –
     // was nicht UTF-8 ist, ließe sich nicht unverändert zurückschreiben.

@@ -371,6 +371,31 @@ public sealed partial class ShellViewModel
         return names.Count == 0 ? L.Get("PluginNoPermissions") : string.Join(", ", names);
     }
 
+    /// <summary>
+    /// Was ein Plugin tut, in Zeilen, für Vorschau und Liste: seine Befehle, die Ereignisse, auf die es hört, die Muster, deren Zeilen es
+    /// sieht (wie <c>DialogService.PluginLines</c> der Windows-App).
+    /// </summary>
+    public static IReadOnlyList<string> PluginLines(PluginManifest manifest)
+    {
+        List<string> lines = [];
+        if (manifest.Commands.Count > 0)
+        {
+            lines.Add(L.Get("PluginCommandsList", string.Join(", ", manifest.Commands.Select(command => command.Title))));
+        }
+
+        if (manifest.Events.Count > 0)
+        {
+            lines.Add(L.Get("PluginEventsList", EventNames(manifest.Events)));
+        }
+
+        if (manifest.Watch.Count > 0)
+        {
+            lines.Add(L.Get("PluginWatchList", PatternTexts(manifest.Watch)));
+        }
+
+        return lines;
+    }
+
     /// <summary>Der Name eines Rechts, wie die App ihn zeigt.</summary>
     public static string PermissionName(string permission) => permission switch
     {

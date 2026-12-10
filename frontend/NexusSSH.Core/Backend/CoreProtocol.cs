@@ -228,8 +228,17 @@ internal sealed record RequestDto(string Op)
     /// <summary><c>sftp.tree</c>: statt des Baums das liefern, was die Muster auslassen würden.</summary>
     public bool? Excluded { get; init; }
 
+    /// <summary><c>sftp.tree</c>: zu jeder Datei sagen, wie genau sich ihre Zeit vergleichen lässt.</summary>
+    public bool? ExactTimes { get; init; }
+
     /// <summary>Bei <c>transfer.start</c>: welche vorhandenen Dateien am Ziel bleiben (<c>same</c>, <c>newer</c>).</summary>
     public string? Keep { get; init; }
+
+    /// <summary>
+    /// Bei <c>transfer.start</c>: Dateien behalten ihre Änderungszeit und zum Server hin ihre Rechte (Einstellung
+    /// <see cref="Settings.AppSettings.TransferPreserve"/>). Ohne Angabe wie bisher.
+    /// </summary>
+    public bool? Preserve { get; init; }
 
     /// <summary><c>sftp.pack</c>, <c>sftp.unpack</c>: Verzeichnis, in dem gepackt oder entpackt wird.</summary>
     public string? Directory { get; init; }
@@ -382,7 +391,7 @@ internal sealed record RequestDto(string Op)
 }
 
 /// <summary>Woran der Kern einen Transfer wiedererkennt – die Angaben aus <c>transfer.start</c> ohne Sitzung und Nummer.</summary>
-internal sealed record TransferJobDto(string Direction, string Local, string Remote, string? Name = null);
+internal sealed record TransferJobDto(string Direction, string Local, string Remote, string? Name = null, string? Profile = null, string? Target = null);
 
 internal sealed record ResponseDto(bool Ok, string? Error = null, string? Message = null)
 {
@@ -393,6 +402,12 @@ internal sealed record ResponseDto(bool Ok, string? Error = null, string? Messag
     public string? Sha256 { get; init; }
 
     public List<ProfileDto>? Profiles { get; init; }
+
+    /// <summary><c>profiles.list</c>: ob Gespeichertes das Programmende übersteht; fehlt, wo das immer so ist.</summary>
+    public bool? SecretsPersistent { get; init; }
+
+    /// <summary><c>profiles.list</c>: ob der Schlüsselbund gerade entsperrt wird; fehlt, wenn nicht (und unter Windows).</summary>
+    public bool? SecretsUnlocking { get; init; }
 
     public ProfileDto? Profile { get; init; }
 
@@ -482,7 +497,7 @@ internal sealed record FieldDto(string? Text, bool Echo);
 /// <c>Target</c> und <c>Dangling</c> gibt es nur bei einem Link: das Ziel, wie es im Link steht (Text vom Server), und
 /// ob es ins Leere zeigt. Fehlt beides, ist nichts bekannt – <c>Dangling</c> fehlend heißt nicht „zeigt auf etwas“.
 /// </remarks>
-internal sealed record EntryDto(string? Name, string? Kind, bool Link, long Size, long? Modified, int? Permissions = null, string? Owner = null, string? Group = null, string? Target = null, bool Dangling = false)
+internal sealed record EntryDto(string? Name, string? Kind, bool Link, long Size, long? Modified, int? Permissions = null, string? Owner = null, string? Group = null, string? Target = null, bool Dangling = false, long? Grain = null)
 {
     public RemoteEntry ToEntry() => new(
         Name ?? string.Empty,
@@ -495,17 +510,22 @@ internal sealed record EntryDto(string? Name, string? Kind, bool Link, long Size
         Group,
         IsSpecial: Kind == "other",
         LinkTarget: Link ? Target : null,
-        IsDangling: Link && Dangling);
+        IsDangling: Link && Dangling,
+        Grain: TimeSpan.FromSeconds(Math.Clamp(Grain ?? 0, 0, 86_400)));
 }
 
-internal sealed record TreeDto(string? Remote, string? Local, bool Directory, long Size, long? Modified)
+internal sealed record TreeDto(string? Remote, string? Local, bool Directory, long Size, long? Modified, long? Grain = null, bool Unkept = false, bool UnkeptHere = false, bool ZoneUnknown = false)
 {
     public RemoteTreeEntry ToEntry() => new(
         Remote ?? string.Empty,
         Local ?? string.Empty,
         Directory,
         Size,
-        Modified is { } seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds) : DateTimeOffset.MinValue);
+        Modified is { } seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds) : DateTimeOffset.MinValue,
+        TimeSpan.FromSeconds(Grain ?? 0),
+        Unkept,
+        UnkeptHere,
+        ZoneUnknown: ZoneUnknown);
 }
 
 /// <summary>Ereignis des Kerns. <see cref="Event"/> nennt die Art; gefüllt sind nur deren Felder.</summary>
@@ -515,6 +535,7 @@ internal sealed record EventDto
 
     public ulong? Session { get; init; }
 
+    // session.state, tunnel.state, transfer.state, delete.state, secrets.unlock (unlocking, unlocked, declined).
     public string? State { get; init; }
 
     public string? Reason { get; init; }
@@ -575,6 +596,12 @@ internal sealed record EventDto
     /// <summary>Bei geändertem Host-Schlüssel: Der alte Eintrag steht in der Datei des Benutzers, die die App nie ändert.</summary>
     public bool? KnownHostsForeign { get; init; }
 
+    /// <summary>Bei geändertem Host-Schlüssel: <see cref="KnownHostsFile"/> ließ sich nicht lesen, das ist der Grund.</summary>
+    public string? KnownHostsUnreadable { get; init; }
+
+    /// <summary>Bei unbekanntem Host-Schlüssel: die Arten, unter denen der Server schon bekannt ist.</summary>
+    public IReadOnlyList<string>? OtherTypes { get; init; }
+
     public string? Kind { get; init; }
 
     public string? User { get; init; }
@@ -588,6 +615,9 @@ internal sealed record EventDto
     public List<FieldDto>? Fields { get; init; }
 
     public bool? CanSave { get; init; }
+
+    // secrets.persistent: ob Gespeichertes das Programmende übersteht.
+    public bool? Persistent { get; init; }
 
     public int? Attempt { get; init; }
 

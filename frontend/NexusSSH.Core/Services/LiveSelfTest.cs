@@ -222,7 +222,7 @@ public static class LiveSelfTest
 public sealed class SelfTestPrompts(int port) : IUserPrompts
 {
     public Task<bool> ConfirmHostKeyAsync(ConnectionPrompt.HostKey prompt, CancellationToken cancellation)
-        => Task.FromResult(prompt.Host == LiveSelfTest.Host && prompt.Port == port && !prompt.Changed);
+        => Task.FromResult(prompt.Host == LiveSelfTest.Host && prompt.Port == port && !HostKeyWording.IsAlarming(prompt));
 
     public Task<SecretAnswer?> AskSecretAsync(ConnectionPrompt.Secret prompt, CancellationToken cancellation)
         => Task.FromResult(

@@ -1,0 +1,45 @@
+<!--  Schlagworte für mehrere Server: was dazukommt, was wegfällt. Enter nimmt es, Esc nicht. Der Inhalt rollt, die Knöpfe nicht.  -->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.TagsDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <Grid
+        Width="400"
+        Margin="24"
+        RowDefinitions="*,Auto"
+        RowSpacing="12">
+        <ScrollViewer x:Name="Scroller">
+            <StackPanel Spacing="8">
+                <TextBlock Text="{loc:Loc Key=BulkTagsAdd}" />
+                <TextBox
+                    x:Name="AddBox"
+                    AutomationProperties.Name="{loc:Loc Key=BulkTagsAdd}"
+                    MaxLength="1000" />
+                <TextBlock Margin="0,6,0,0" Text="{loc:Loc Key=BulkTagsRemove}" />
+                <TextBox
+                    x:Name="RemoveBox"
+                    AutomationProperties.Name="{loc:Loc Key=BulkTagsRemove}"
+                    MaxLength="1000" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel
+            Grid.Row="1"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button
+                x:Name="ApplyButton"
+                Content="{loc:Loc Key=BulkApply}"
+                IsDefault="True" />
+            <Button
+                x:Name="CancelButton"
+                Content="{loc:Loc Key=Cancel}"
+                IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</dialogs:AppDialog>

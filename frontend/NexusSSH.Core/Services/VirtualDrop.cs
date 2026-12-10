@@ -25,6 +25,9 @@ public sealed class VirtualDrop : IVirtualFiles
     /// <summary>Mehr Einträge werden nicht angeboten – das Backend nennt auch nicht mehr.</summary>
     public const int MaxEntries = 20_000;
 
+    /// <summary>Nach der Zeit von mehr einzelnen Dateien wird nicht gefragt – das kostet je Datei eine Anfrage; die übrigen haben keine.</summary>
+    public const int MaxTimesAsked = 32;
+
     /// <summary>
     /// Die Endung der Datei, in die ein Download schreibt, bis er vollständig ist – dieselbe wie im Kern
     /// (<c>transfers.rs</c>, <c>PARTIAL_SUFFIX</c>). Stimmte sie nicht, käme der Inhalt trotzdem an, nur erst am Stück.
@@ -186,21 +189,40 @@ public sealed class VirtualDrop : IVirtualFiles
 
         var entries = new List<VirtualEntry>();
         var tops = new List<int>();
+        var asked = 0;
         try
         {
             for (var top = 0; top < _items.Count; top++)
             {
                 var item = _items[top];
-                if (!item.IsDirectory)
+                if (!item.IsDirectory && (item.TimeIsExact || ++asked > MaxTimesAsked))
                 {
-                    entries.Add(new VirtualEntry(item.Name, false, item.Size, item.Modified));
+                    entries.Add(new VirtualEntry(item.Name, false, item.Size, item.TimeIsExact ? item.Modified : DateTimeOffset.MinValue));
                     tops.Add(top);
                     continue;
                 }
 
-                foreach (var entry in await files.TreeAsync(item.RemotePath).ConfigureAwait(false))
+                // Die Zeiten so, wie ein Transfer sie setzte (`exactTimes`): in UTC. Der Empfänger setzt sie auch; 1970
+                // steht, wo der Server keine nennt.
+                IReadOnlyList<RemoteTreeEntry> tree;
+                try
                 {
-                    entries.Add(new VirtualEntry(entry.LocalPath, entry.IsDirectory, entry.Size, entry.Modified));
+                    tree = await files.TreeAsync(item.RemotePath, exactTimes: true).ConfigureAwait(false);
+                }
+                catch (RemoteFileException exception) when (!item.IsDirectory)
+                {
+                    // Nur ihre Zeit war gefragt: Ohne sie geht es auch. Liegt es nicht an der Datei, fragt nach den übrigen
+                    // niemand mehr.
+                    asked = exception.Code == "not_found" ? asked : MaxTimesAsked;
+                    entries.Add(new VirtualEntry(item.Name, false, item.Size, DateTimeOffset.MinValue));
+                    tops.Add(top);
+                    continue;
+                }
+
+                foreach (var entry in tree)
+                {
+                    var modified = entry is { ZoneUnknown: false } && entry.Modified > DateTimeOffset.UnixEpoch ? entry.Modified : DateTimeOffset.MinValue;
+                    entries.Add(new VirtualEntry(entry.LocalPath, entry.IsDirectory, entry.Size, modified));
                     tops.Add(top);
                 }
 
@@ -239,7 +261,17 @@ public sealed class VirtualDrop : IVirtualFiles
             }
 
             // Jeder bekommt seinen eigenen Ordner: Zwei Einträge, die hier gleich heißen, kommen sich nicht in die Quere.
-            var folder = _fetcher.NewFolder();
+            string folder;
+            try
+            {
+                folder = _fetcher.NewFolder();
+            }
+            catch (WorkFolderException e)
+            {
+                Notify(DropNotice.NoFolder, e.Folder);
+                return null;
+            }
+
             var download = new Download(folder, files.Download(_items[top].RemotePath, folder), _cancellation.Token);
             _downloads[top] = download;
             Notify(DropNotice.Fetching);

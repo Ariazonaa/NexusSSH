@@ -1,0 +1,36 @@
+<!--  Eine Meldung oder eine Ja/Nein-Frage. Den Fokus hat der Knopf, der nichts tut; Esc ist derselbe.  -->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.MessageDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <Grid
+        MinWidth="320"
+        MaxWidth="560"
+        Margin="24"
+        RowDefinitions="*,Auto"
+        RowSpacing="16">
+        <ScrollViewer x:Name="Scroller">
+            <StackPanel Spacing="16">
+                <TextBlock
+                    x:Name="Heading"
+                    AutomationProperties.HeadingLevel="1"
+                    FontSize="18"
+                    FontWeight="SemiBold"
+                    TextWrapping="Wrap" />
+                <TextBlock x:Name="Message" TextWrapping="Wrap" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel
+            Grid.Row="1"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button x:Name="ConfirmButton" />
+            <Button x:Name="CancelButton" IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</dialogs:AppDialog>

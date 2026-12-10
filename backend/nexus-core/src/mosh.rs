@@ -401,7 +401,7 @@ pub(crate) async fn drive(
     chain: &[Profile],
     link: Arc<Link>,
     mut terminal: Terminal,
-    mut commands: UnboundedReceiver<Command>,
+    (mut commands, mut flow): (UnboundedReceiver<Command>, watch::Receiver<bool>),
 ) -> Result<Option<u32>, (CloseReason, String)> {
     shared.emit(Event::SessionMosh {
         session,
@@ -420,7 +420,7 @@ pub(crate) async fn drive(
     let mut responsive = true;
     let mut silent_since: Option<Instant> = None;
     let mut silence_reported = Instant::now();
-    let mut paused = false;
+    let mut paused = *flow.borrow_and_update();
     let mut output_done = false;
     let mut relinking: Option<Relinking<'_>> = None;
     let mut last_attempt: Option<Instant> = None;
@@ -442,6 +442,8 @@ pub(crate) async fn drive(
                 None => output_done = true,
             },
 
+            Ok(()) = flow.changed() => paused = *flow.borrow_and_update(),
+
             command = commands.recv() => match command {
                 Some(Command::Input(bytes)) => {
                     for piece in bytes.chunks(MAX_INPUT) {
@@ -456,7 +458,6 @@ pub(crate) async fn drive(
                 Some(Command::Monitor(enabled)) => {
                     let _ = watching.send(enabled);
                 }
-                Some(Command::Flow(pause)) => paused = pause,
                 Some(Command::Relink) => {
                     automatic = true;
                     if link.is_none() && relinking.is_none() {

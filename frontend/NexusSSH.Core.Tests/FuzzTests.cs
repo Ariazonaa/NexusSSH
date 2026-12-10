@@ -138,8 +138,9 @@ public class FuzzTests
                 """{"type":"link","id":"s1","data":"https://example.org/a?b=c#d"}""",
                 """{"type":"path","id":"s1","data":"~/logs/app.log"}""",
                 """{"type":"ack","id":"s1","count":4096}""",
+                """{"type":"failed","name":"TypeError"}""",
                 """{"type":"text","id":"s1","data":"line one\nline two\u001b[0m"}""",
-                """{"type":"snapshot","id":"s1","data":"line one\r\n\u001b[31mred\u001b[?1049h\u001b[H"}""",
+                """{"type":"snapshot","id":"s1","number":3,"data":"line one\r\n\u001b[31mred\u001b[?1049h\u001b[H"}""",
                 """{"type":"found","id":"s1","index":-1,"count":0}""",
                 """{"type":"shares","id":"s1","path":[1,0],"shares":[0.3,0.7]}""",
                 """{"type":"move","id":"s1","target":"s2","side":"left"}""",
@@ -161,6 +162,10 @@ public class FuzzTests
                         Assert.InRange(notice.Body.Length, 0, TerminalMessages.MaxNoticeBodyLength);
                         Assert.DoesNotContain((notice.Title + notice.Body).AsEnumerable(), Format.IsInvisible);
                         Assert.NotEqual(0, notice.Title.Length + notice.Body.Length);
+                        break;
+                    case WebMessage.Failed failed:
+                        // Was ins Protokoll kommt, ist ein Wort aus unserer Liste.
+                        Assert.Matches("^([A-Z][A-Za-z]{2,20}|unknown)$", failed.Kind);
                         break;
                     case WebMessage.Shares shares:
                         // Was als Anteile durchgeht, ist endlich und passt in den Baum.

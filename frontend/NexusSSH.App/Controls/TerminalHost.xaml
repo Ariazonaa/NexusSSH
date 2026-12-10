@@ -13,6 +13,45 @@
             AutomationProperties.Name="{loc:Loc Key=SettingsTerminal}"
             DefaultBackgroundColor="{StaticResource TerminalBackground}" />
 
+        <!--  Abgestürzte oder hängende Terminal-Seite (wie unter Linux): Sitzungen laufen weiter, „Neu laden“ lädt die Seite neu  -->
+        <ContentControl
+            x:Name="Problem"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            HorizontalContentAlignment="Stretch"
+            IsTabStop="False"
+            PreviewKeyDown="OnProblemPreviewKeyDown"
+            UseSystemFocusVisuals="True"
+            Visibility="Collapsed">
+            <Grid
+                MaxWidth="560"
+                Margin="24"
+                Padding="24"
+                Style="{StaticResource CardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock
+                        x:Name="ProblemTitle"
+                        HorizontalAlignment="Center"
+                        AutomationProperties.LiveSetting="Assertive"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        x:Name="ProblemText"
+                        HorizontalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        IsTextSelectionEnabled="True"
+                        TextAlignment="Center"
+                        TextWrapping="Wrap" />
+                    <Button
+                        x:Name="ReloadButton"
+                        HorizontalAlignment="Center"
+                        Click="OnReloadClicked"
+                        Content="{loc:Loc Key=TerminalReload}" />
+                </StackPanel>
+            </Grid>
+        </ContentControl>
+
         <StackPanel
             x:Name="ErrorPanel"
             MaxWidth="520"

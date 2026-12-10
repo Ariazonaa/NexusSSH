@@ -95,7 +95,7 @@ public sealed partial class ShellViewModel
 
         // Der Abgleich gehört zu diesem Tab: Er steht vorn, damit sein Dateibrowser zeigt, was geschieht.
         ActiveSession = session;
-        if (await session.Files.PlanSyncAsync(sync.LocalFolder, sync.Direction, sync.ByContent, sync.Exclude, sync.RemoteFolder) is not { } plan)
+        if (await session.Files.PlanSyncAsync(sync.LocalFolder, sync.Direction, sync.ByContent, sync.Exclude, sync.RemoteFolder, TransferPreserve) is not { } plan)
         {
             Log(L.Get("LogSyncFailed", sync.Name, session.Files.Error ?? string.Empty), LogSeverity.Error);
             return false;

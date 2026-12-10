@@ -306,10 +306,9 @@ public sealed class LocalTerminalTests
         Assert.Null(shell.OpenLocalTerminal("C:\\evil.exe"));
         Assert.Null(shell.OpenLocalTerminal("pwsh -c calc"));
 
-        // Ohne Antwort des Kerns die Shell, die es auf jedem System gibt.
-        var scripted = new ScriptedBackend();
-        var bare = TestShell.Create(scripted);
-        Assert.Equal(OperatingSystem.IsWindows() ? "powershell" : "login", bare.OpenLocalTerminal()!.Profile.Host);
+        // Ohne Antwort des Kerns die Shell, die es auf jedem System gibt – auf dem, für das die Shell gebaut ist.
+        Assert.Equal("powershell", TestShell.Create(new ScriptedBackend(), system: SystemKind.Windows).OpenLocalTerminal()!.Profile.Host);
+        Assert.Equal("login", TestShell.Create(new ScriptedBackend(), system: SystemKind.Linux).OpenLocalTerminal()!.Profile.Host);
     }
 
     [Fact]

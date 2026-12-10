@@ -227,12 +227,29 @@ public sealed partial class SftpBrowserView : UserControl
         }
     }
 
+    // --- Wofür ein Menü aufging ---
+
+    // Die Einträge der Menüs arbeiten mit dem, was gerade dasteht. Endet die Sitzung, solange eines offen ist, stehen dort
+    // die Dateien der nächsten – und die hat niemand gemeint.
+    private MenuTarget? _menuFor;
+
+    private bool IsMenuLate => _menuFor?.IsTooLate() == true;
+
+    private RoutedEventHandler InMenu(RoutedEventHandler click) => (sender, e) =>
+    {
+        if (!IsMenuLate)
+        {
+            click(sender, e);
+        }
+    };
+
     // --- Menü „⋯“ ---
 
     // Lesezeichen entstehen bei jedem Öffnen neu. „Als root“ führt hinein und heraus und braucht eine POSIX-Shell am
     // Server (FileMenus.IsShown); „ausblenden“ gibt es in „Zwei Spalten“ nicht.
     private void OnViewMenuOpening(object? sender, object e)
     {
+        _menuFor = new MenuTarget(Shell);
         FillBookmarks();
         ShowSort();
         RootMenuItem.Text = Files?.IsRoot == true ? L.Get("RootLeave") : L.Get("RootEnter");
@@ -329,7 +346,7 @@ public sealed partial class SftpBrowserView : UserControl
             Icon = new FontIcon { Glyph = bookmarked ? "" : "" },
             IsEnabled = bookmarked || Shell.CanBookmarkCurrentFolder,
         };
-        toggle.Click += (_, _) => Shell.ToggleBookmark();
+        toggle.Click += InMenu((_, _) => Shell.ToggleBookmark());
         BookmarksMenu.Items.Add(toggle);
         BookmarksMenu.Items.Add(new MenuFlyoutSeparator());
 
@@ -345,11 +362,11 @@ public sealed partial class SftpBrowserView : UserControl
         {
             // Der Pfad kam einmal vom Server: als reiner Text und ohne Steuerzeichen zeigen.
             var open = new MenuFlyoutItem { Text = Format.Visible(path), Icon = new FontIcon { Glyph = "" } };
-            open.Click += (_, _) => _ = Files?.NavigateToAsync(path);
+            open.Click += InMenu((_, _) => _ = Files?.NavigateToAsync(path));
             BookmarksMenu.Items.Add(open);
 
             var forget = new MenuFlyoutItem { Text = Format.Visible(path) };
-            forget.Click += (_, _) => Shell.RemoveBookmark(path);
+            forget.Click += InMenu((_, _) => Shell.RemoveBookmark(path));
             remove.Items.Add(forget);
         }
 
@@ -688,10 +705,10 @@ public sealed partial class SftpBrowserView : UserControl
         _contextMenu.Opening += OnContextMenuOpening;
         EntryList.ContextFlyout = _contextMenu;
 
-        _compareBothItem.Click += OnCompareBothClicked;
-        _compareLocalItem.Click += OnCompareLocalClicked;
-        _compareMarkItem.Click += OnCompareMarkClicked;
-        _compareMarkedItem.Click += OnCompareMarkedClicked;
+        _compareBothItem.Click += InMenu(OnCompareBothClicked);
+        _compareLocalItem.Click += InMenu(OnCompareLocalClicked);
+        _compareMarkItem.Click += InMenu(OnCompareMarkClicked);
+        _compareMarkedItem.Click += InMenu(OnCompareMarkedClicked);
     }
 
     // Ein Eintrag je Aktion. Was nur oben oder im Menü „⋯“ steht, gehört nicht hierher.
@@ -705,14 +722,14 @@ public sealed partial class SftpBrowserView : UserControl
                 item.KeyboardAcceleratorTextOverride = keys;
             }
 
-            item.Click += click;
+            item.Click += InMenu(click);
             return item;
         }
 
         switch (action)
         {
             case FileAction.Open:
-                _openItem.Click += OnOpenClicked;
+                _openItem.Click += InMenu(OnOpenClicked);
                 return _openItem;
 
             case FileAction.Compare:
@@ -761,6 +778,7 @@ public sealed partial class SftpBrowserView : UserControl
 
     private void OnContextMenuOpening(object? sender, object e)
     {
+        _menuFor = new MenuTarget(Shell);
         var selection = Selection();
         var (commands, windows) = (Files?.HasCommands != false, Files?.IsWindowsServer == true);
         foreach (var (action, item) in _contextItems)
@@ -800,7 +818,7 @@ public sealed partial class SftpBrowserView : UserControl
         foreach (var target in targets)
         {
             var item = new MenuFlyoutItem { Text = L.Get("SendToServerTarget", target.Title, Format.Visible(target.Files.CurrentPath)), Tag = target };
-            item.Click += OnSendToServerClicked;
+            item.Click += InMenu(OnSendToServerClicked);
             menu.Add(item);
         }
 
@@ -826,9 +844,16 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
+        var (source, destination) = (from.Files.Place, target.Files.Place);
+
+        if (!await FolderDownload.IsStillAsync(source) || !await FolderDownload.IsStillAsync(destination))
+        {
+            return;
+        }
+
         // Dieselbe Rückfrage wie beim Hochladen, einmal für alles.
         var rule = ExistingRule.Overwrite;
-        var existing = ShellViewModel.ExistingAt(target, entries);
+        var existing = ShellViewModel.ExistingAt(destination, entries);
         if (existing.Count > 0)
         {
             if (await App.Dialogs.AskExistingAsync(L.Get("OverwriteRemoteText", string.Join(", ", existing.Select(Format.Visible))), App.Shell.Settings) is not { } chosen)
@@ -839,20 +864,27 @@ public sealed partial class SftpBrowserView : UserControl
             rule = chosen;
         }
 
-        // Ordner: Was nach den Ausschlüssen nicht mitginge, wird vorher gezeigt – und gefragt, was trotzdem mit soll.
-        if (await App.Dialogs.AskExcludesAsync(Shell.ExcludeRules, rules => from.Files.FindExcludedAsync(rules, entries)) is not { } exclude)
+        if (!await FolderDownload.IsStillAsync(source) || !await FolderDownload.IsStillAsync(destination))
         {
             return;
         }
 
-        Shell.SendToServer(from, entries, target, rule, exclude);
+        // Ordner: Was nach den Ausschlüssen nicht mitginge, wird vorher gezeigt – und gefragt, was trotzdem mit soll.
+        if (await App.Dialogs.AskExcludesAsync(Shell.ExcludeRules, rules => source.Files.FindExcludedAsync(rules, entries, source)) is not { } exclude
+            || !await FolderDownload.IsStillAsync(source)
+            || !await FolderDownload.IsStillAsync(destination))
+        {
+            return;
+        }
+
+        Shell.SendToServer(source, entries, destination, rule, exclude);
     }
 
     // --- Suche auf dem Server ---
 
     private void OnSearchFilesClicked(object sender, RoutedEventArgs e)
     {
-        if (Files is not { } files)
+        if (IsMenuLate || Files is not { } files)
         {
             return;
         }
@@ -981,7 +1013,7 @@ public sealed partial class SftpBrowserView : UserControl
                 _ => L.Get("CopyPathPlain"),
             };
             var item = new MenuFlyoutItem { Text = text, Tag = kind };
-            item.Click += OnCopyPathClicked;
+            item.Click += InMenu(OnCopyPathClicked);
             menu.Add(item);
         }
     }
@@ -1023,13 +1055,13 @@ public sealed partial class SftpBrowserView : UserControl
 
     private void OnUploadClicked(object sender, RoutedEventArgs e) => _ = UploadPickedAsync();
 
-    private void OnUploadFolderClicked(object sender, RoutedEventArgs e) => _ = UploadFolderPickedAsync();
+    private void OnUploadFolderClicked(object sender, RoutedEventArgs e) => _ = IsMenuLate ? Task.CompletedTask : UploadFolderPickedAsync();
 
     private void OnDownloadClicked(object sender, RoutedEventArgs e) => _ = DownloadSelectedAsync();
 
     private void OnNewFolderClicked(object sender, RoutedEventArgs e) => _ = CreateFolderAsync();
 
-    private void OnNewFileClicked(object sender, RoutedEventArgs e) => _ = CreateFileAsync();
+    private void OnNewFileClicked(object sender, RoutedEventArgs e) => _ = IsMenuLate ? Task.CompletedTask : CreateFileAsync();
 
     private void OnRenameClicked(object sender, RoutedEventArgs e) => _ = RenameSelectedAsync();
 
@@ -1057,10 +1089,11 @@ public sealed partial class SftpBrowserView : UserControl
 
     private async Task ShowPropertiesAsync()
     {
-        if (Files is { } files && Selected is [var entry]
-            && await App.Dialogs.ShowPropertiesAsync(entry, files.PathOf(entry), () => files.FolderSizeTextAsync(entry), () => files.WithTargetAsync(entry), link => files.GoToTargetAsync(link)) is { } change)
+        if (Files is { Place: var place } files && Selected is [var entry]
+            && await App.Dialogs.ShowPropertiesAsync(entry, place.PathOf(entry), () => files.FolderSizeTextAsync(entry, place), () => files.WithTargetAsync(entry), link => files.GoToTargetAsync(link)) is { } change
+            && await FolderDownload.IsStillAsync(place))
         {
-            await files.ApplyAsync(entry, change);
+            await files.ApplyAsync(entry, change, place);
         }
     }
 
@@ -1117,10 +1150,11 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
+        var place = files.Place;
         var picker = new FileOpenPicker(XamlRoot.ContentIslandEnvironment.AppWindowId);
         picker.FileTypeFilter.Add("*");
         var picked = await picker.PickMultipleFilesAsync();
-        await UploadAsync(files, [.. picked.Select(file => file.Path)]);
+        await UploadAsync(place, [.. picked.Select(file => file.Path)]);
     }
 
     // Der Dateidialog nimmt nur Dateien; ein ganzer Ordner geht über diesen Weg oder per Ziehen aus dem Explorer.
@@ -1131,10 +1165,11 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
+        var place = files.Place;
         var picker = new FolderPicker(XamlRoot.ContentIslandEnvironment.AppWindowId);
         if (await picker.PickSingleFolderAsync() is { } folder)
         {
-            await UploadAsync(files, [folder.Path]);
+            await UploadAsync(place, [folder.Path]);
         }
     }
 
@@ -1148,10 +1183,11 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
+        var place = files.Place;
         var picker = new FolderPicker(XamlRoot.ContentIslandEnvironment.AppWindowId);
-        if (await picker.PickSingleFolderAsync() is { } folder)
+        if (await picker.PickSingleFolderAsync() is { } folder && await FolderDownload.IsStillAsync(place))
         {
-            await SyncWithAsync(folder.Path);
+            await SyncWithAsync(folder.Path, place);
         }
     }
 
@@ -1159,10 +1195,14 @@ public sealed partial class SftpBrowserView : UserControl
     /// Gleicht einen lokalen Ordner mit dem angezeigten ab – die Ansicht „Zwei Spalten“ nennt den ihrer linken Spalte.
     /// Wie immer: Richtung wählen, ansehen, was übertragen würde, erst dann geht etwas los.
     /// </summary>
-    public async Task SyncWithAsync(string localFolder)
+    public Task SyncWithAsync(string localFolder)
+        => Files is { IsAvailable: true, Place: var place } ? SyncWithAsync(localFolder, place) : Task.CompletedTask;
+
+    private async Task SyncWithAsync(string localFolder, FilesPlace place)
     {
-        if (Files is not { IsAvailable: true } files
-            || await App.Dialogs.AskSyncDirectionAsync(localFolder, files.CurrentPath, Shell.Settings.ExcludePatterns) is not { } chosen)
+        var files = place.Files;
+        if (await App.Dialogs.AskSyncDirectionAsync(localFolder, place.Path, Shell.Settings.ExcludePatterns) is not { } chosen
+            || !await FolderDownload.IsStillAsync(place))
         {
             return;
         }
@@ -1170,30 +1210,32 @@ public sealed partial class SftpBrowserView : UserControl
         // Mit einem Namen gemerkt – für den Server der Sitzung, zu der dieser Dateibrowser gehört.
         if (chosen.Name is { } name && Shell.Sessions.FirstOrDefault(session => ReferenceEquals(session.Files, files)) is { } owner)
         {
-            Shell.SaveSync(name, owner.Profile, localFolder, files.CurrentPath, chosen.Direction, chosen.ByContent, chosen.Exclude);
+            Shell.SaveSync(name, owner.Profile, localFolder, place.Path, chosen.Direction, chosen.ByContent, chosen.Exclude);
         }
 
-        if (await files.PlanSyncAsync(localFolder, chosen.Direction, chosen.ByContent, chosen.Exclude) is not { } plan)
+        if (await files.PlanSyncAsync(localFolder, chosen.Direction, chosen.ByContent, chosen.Exclude, place.Path, Shell.TransferPreserve) is not { } plan
+            || !await FolderDownload.IsStillAsync(place))
         {
             return;
         }
 
-        if (await App.Dialogs.ConfirmSyncAsync(plan) is { } deleteExtra)
+        if (await App.Dialogs.ConfirmSyncAsync(plan) is { } deleteExtra && await FolderDownload.IsStillAsync(place))
         {
             await files.StartSyncAsync(plan, deleteExtra);
         }
     }
 
-    private static async Task UploadAsync(SftpBrowserViewModel files, IReadOnlyList<string> paths)
+    private static async Task UploadAsync(FilesPlace place, IReadOnlyList<string> paths)
     {
-        if (paths.Count == 0)
+        var files = place.Files;
+        if (paths.Count == 0 || !await FolderDownload.IsStillAsync(place))
         {
             return;
         }
 
         // Einmal für alles: überschreiben, Gleiches oder nicht Älteres stehen lassen, oder das Neue umbenennen.
         var rule = ExistingRule.Overwrite;
-        var existing = files.ExistingNames(paths.Select(path => Path.GetFileName(Path.TrimEndingDirectorySeparator(path))));
+        var existing = files.ExistingNames(paths.Select(path => Path.GetFileName(Path.TrimEndingDirectorySeparator(path))), place);
         if (existing.Count > 0)
         {
             if (await App.Dialogs.AskExistingAsync(L.Get("OverwriteRemoteText", string.Join(", ", existing)), App.Shell.Settings) is not { } chosen)
@@ -1204,12 +1246,14 @@ public sealed partial class SftpBrowserView : UserControl
             rule = chosen;
         }
 
-        if (await App.Dialogs.AskExcludesAsync(App.Shell.ExcludeRules, rules => ShellViewModel.FindExcludedLocallyAsync(rules, paths)) is not { } exclude)
+        if (!await FolderDownload.IsStillAsync(place)
+            || await App.Dialogs.AskExcludesAsync(App.Shell.ExcludeRules, rules => ShellViewModel.FindExcludedLocallyAsync(rules, paths)) is not { } exclude
+            || !await FolderDownload.IsStillAsync(place))
         {
             return;
         }
 
-        files.Upload(paths, rule, exclude);
+        files.Upload(paths, rule, exclude, place);
     }
 
     private async Task DownloadSelectedAsync()
@@ -1219,6 +1263,7 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
+        var place = files.Place;
         var picker = new FolderPicker(XamlRoot.ContentIslandEnvironment.AppWindowId)
         {
             SuggestedStartLocation = PickerLocationId.Downloads,
@@ -1236,34 +1281,17 @@ public sealed partial class SftpBrowserView : UserControl
         }
 
         Shell.Settings.LastDownloadFolder = folder.Path;
-
-        var rule = ExistingRule.Overwrite;
-        var existing = files.ExistingLocally(entries, folder.Path);
-        if (existing.Count > 0)
-        {
-            if (await App.Dialogs.AskExistingAsync(L.Get("OverwriteLocalText", string.Join(", ", existing.Select(Format.Visible))), App.Shell.Settings) is not { } chosen)
-            {
-                return;
-            }
-
-            rule = chosen;
-        }
-
-        if (await App.Dialogs.AskExcludesAsync(Shell.ExcludeRules, rules => files.FindExcludedAsync(rules, entries)) is not { } exclude)
-        {
-            return;
-        }
-
-        files.Download(entries, folder.Path, rule, exclude);
+        _ = await FolderDownload.AskAndStartAsync(place, entries, folder.Path);
     }
 
     // Eine leere Datei – zum Beispiel, um sie gleich danach im Editor zu füllen.
     private async Task CreateFileAsync()
     {
-        if (Files is { } files
-            && await App.Dialogs.AskTextAsync(L.Get("NewFile"), L.Get("NewFileLabel"), string.Empty, L.Get("Create"), RemotePath.IsValidName) is { } name)
+        if (Files is { Place: var place } files
+            && await App.Dialogs.AskTextAsync(L.Get("NewFile"), L.Get("NewFileLabel"), string.Empty, L.Get("Create"), RemotePath.IsValidName) is { } name
+            && await FolderDownload.IsStillAsync(place))
         {
-            await files.CreateFileAsync(name);
+            await files.CreateFileAsync(name, place);
         }
     }
 
@@ -1272,19 +1300,21 @@ public sealed partial class SftpBrowserView : UserControl
     // Ein symbolischer Link auf den gewählten Eintrag, im angezeigten Ordner.
     private async Task CreateLinkAsync()
     {
-        if (Files is { } files && Selected is [var target]
-            && await App.Dialogs.AskTextAsync(L.Get("NewLinkTitle", target.DisplayName), L.Get("NewLinkLabel"), string.Empty, L.Get("Create"), RemotePath.IsValidName) is { } name)
+        if (Files is { Place: var place } files && Selected is [var target]
+            && await App.Dialogs.AskTextAsync(L.Get("NewLinkTitle", target.DisplayName), L.Get("NewLinkLabel"), string.Empty, L.Get("Create"), RemotePath.IsValidName) is { } name
+            && await FolderDownload.IsStillAsync(place))
         {
-            await files.CreateLinkAsync(target, name);
+            await files.CreateLinkAsync(target, name, place);
         }
     }
 
     private async Task CreateFolderAsync()
     {
-        if (Files is { } files
-            && await App.Dialogs.AskTextAsync(L.Get("NewFolder"), L.Get("NewFolderLabel"), string.Empty, L.Get("Create"), RemotePath.IsValidName) is { } name)
+        if (Files is { Place: var place } files
+            && await App.Dialogs.AskTextAsync(L.Get("NewFolder"), L.Get("NewFolderLabel"), string.Empty, L.Get("Create"), RemotePath.IsValidName) is { } name
+            && await FolderDownload.IsStillAsync(place))
         {
-            await files.CreateFolderAsync(name);
+            await files.CreateFolderAsync(name, place);
         }
     }
 
@@ -1305,13 +1335,13 @@ public sealed partial class SftpBrowserView : UserControl
     // Liegt am Ziel schon etwas mit dem Namen, entscheidet der Benutzer: ersetzen, auslassen oder gar nicht.
     private async Task PasteHeldAsync()
     {
-        if (Files is not { CanPaste: true } files)
+        if (Files is not { CanPaste: true, Place: var place } files)
         {
             return;
         }
 
         var replace = false;
-        if (files.PasteConflicts() is { Count: > 0 } existing)
+        if (files.PasteConflicts(place) is { Count: > 0 } existing)
         {
             var names = string.Join(", ", existing.Take(5).Select(Format.Visible)) + (existing.Count > 5 ? " …" : string.Empty);
             if (await App.Dialogs.ChooseAsync(L.Get("OverwriteTitle"), L.Get("OverwriteRemoteText", names), L.Get("Overwrite"), L.Get("ArrangeSkip")) is not { } answer)
@@ -1322,20 +1352,23 @@ public sealed partial class SftpBrowserView : UserControl
             replace = answer;
         }
 
-        await files.PasteAsync(replace);
+        if (await FolderDownload.IsStillAsync(place))
+        {
+            await files.PasteAsync(replace, place);
+        }
     }
 
     private async Task RenameManyAsync()
     {
-        if (Files is not { } files || Selected is not { Count: > 1 } entries)
+        if (Files is not { Place: var place } files || Selected is not { Count: > 1 } entries)
         {
             return;
         }
 
         var rename = new BatchRenameViewModel([.. entries.Select(entry => entry.Name)], [.. files.Entries.Select(entry => entry.Name)]);
-        if (await App.Dialogs.BatchRenameAsync(rename) is { Count: > 0 } changes)
+        if (await App.Dialogs.BatchRenameAsync(rename) is { Count: > 0 } changes && await FolderDownload.IsStillAsync(place))
         {
-            await files.RenameManyAsync(changes);
+            await files.RenameManyAsync(changes, place);
         }
     }
 
@@ -1374,23 +1407,24 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
+        var place = session.Files.Place;
         var picker = new FileOpenPicker(XamlRoot.ContentIslandEnvironment.AppWindowId);
         picker.FileTypeFilter.Add("*");
-        if (await picker.PickSingleFileAsync() is { } file)
+        if (await picker.PickSingleFileAsync() is { } file && await FolderDownload.IsStillAsync(place))
         {
-            await Shell.CompareWithLocalAsync(session, entry, file.Path);
+            await Shell.CompareWithLocalAsync(place, entry, file.Path);
         }
     }
 
     // --- Als root (sudo) ---
 
-    private void OnRootClicked(object sender, RoutedEventArgs e) => _ = ToggleRootAsync();
+    private void OnRootClicked(object sender, RoutedEventArgs e) => _ = IsMenuLate ? Task.CompletedTask : ToggleRootAsync();
 
     // Hinein nur nach einer ausdrücklichen Bestätigung, die sagt, was das heißt; das Passwort wird nur gefragt,
     // wenn sudo es verlangt.
     private async Task ToggleRootAsync()
     {
-        if (Files is not { } files || Shell.ActiveSession is not { } session)
+        if (Files is not { Place: var place } files || Shell.ActiveSession is not { } session)
         {
             return;
         }
@@ -1401,12 +1435,14 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
-        if (!await App.Dialogs.ConfirmAsync(L.Get("RootTitle"), L.Get("RootText"), L.Get("RootConfirm")))
+        if (!await App.Dialogs.ConfirmDirectAsync(L.Get("RootTitle"), L.Get("RootText"), L.Get("RootConfirm")) || !await FolderDownload.IsStillAsync(place))
         {
             return;
         }
 
-        if (await files.ElevateAsync() is null && await App.Dialogs.AskSudoPasswordAsync(session.Profile.Name) is { } password)
+        if (await files.ElevateAsync() is null
+            && await App.Dialogs.AskSudoPasswordAsync(session.Profile.Name) is { } password
+            && await FolderDownload.IsStillAsync(place))
         {
             await files.ElevateAsync(password);
         }
@@ -1445,34 +1481,36 @@ public sealed partial class SftpBrowserView : UserControl
     private async Task PackSelectedAsync()
     {
         var entries = Selected;
-        if (Files is { } files && entries.Count > 0
-            && await App.Dialogs.AskTextAsync(L.Get("PackTitle"), L.Get("PackLabel"), entries[0].Name, L.Get("Create"), RemotePath.IsValidName) is { } name)
+        if (Files is { Place: var place } files && entries.Count > 0
+            && await App.Dialogs.AskTextAsync(L.Get("PackTitle"), L.Get("PackLabel"), entries[0].Name, L.Get("Create"), RemotePath.IsValidName) is { } name
+            && await FolderDownload.IsStillAsync(place))
         {
-            await files.PackAsync(entries, name);
+            await files.PackAsync(entries, name, place);
         }
     }
 
     private async Task RenameSelectedAsync()
     {
-        if (Files is { } files && Selected is [var entry]
+        if (Files is { Place: var place } files && Selected is [var entry]
             && await App.Dialogs.AskTextAsync(L.Get("Rename"), L.Get("RenameLabel"), entry.Name, L.Get("Rename"), RemotePath.IsValidName) is { } name
-            && name != entry.Name)
+            && name != entry.Name
+            && await FolderDownload.IsStillAsync(place))
         {
-            await files.RenameAsync(entry, name);
+            await files.RenameAsync(entry, name, place);
         }
     }
 
     private async Task DeleteSelectedAsync()
     {
-        if (Files is not { } files || Selected is not { Count: > 0 } entries)
+        if (Files is not { Place: var place } files || Selected is not { Count: > 0 } entries)
         {
             return;
         }
 
         var title = entries is [var single] ? L.Get("DeleteEntryTitle", single.DisplayName) : L.Get("DeleteEntriesTitle", entries.Count);
-        if (await App.Dialogs.ConfirmAsync(title, L.Get("DeleteEntriesText"), L.Get("Delete")))
+        if (await App.Dialogs.ConfirmDirectAsync(title, L.Get("DeleteEntriesText"), L.Get("Delete")) && await FolderDownload.IsStillAsync(place))
         {
-            await files.DeleteAsync(entries);
+            await files.DeleteAsync(entries, place);
         }
     }
 
@@ -1515,9 +1553,10 @@ public sealed partial class SftpBrowserView : UserControl
             return;
         }
 
+        var place = session.Files.Place;
         _draggingOut = true;
         List<RemoteEntry> dragged = [.. e.Items.OfType<RemoteEntry>().Where(entry => entry.IsTransferable)];
-        DraggedOut = dragged;
+        (DraggedOut, DraggedFrom) = (dragged, place);
 
         // Der Explorer bekommt einen Merker statt der Einträge; wo er landet, dorthin lädt die App selbst.
         var landing = Shell.NewDropLanding();
@@ -1539,14 +1578,14 @@ public sealed partial class SftpBrowserView : UserControl
                 finally
                 {
                     _draggingOut = false;
-                    DraggedOut = null;
+                    (DraggedOut, DraggedFrom) = (null, null);
                 }
 
                 if (landing is not null)
                 {
                     if (outcome.ToExplorer)
                     {
-                        _ = LandAsync(session, dragged, landing, outcome.Finished);
+                        _ = LandAsync(session, place, dragged, landing, outcome.Finished);
                     }
                     else
                     {
@@ -1556,7 +1595,7 @@ public sealed partial class SftpBrowserView : UserControl
             }))
         {
             _draggingOut = false;
-            DraggedOut = null;
+            (DraggedOut, DraggedFrom) = (null, null);
             landing?.Dispose();
             drop.Completed(succeeded: false);
         }
@@ -1567,7 +1606,7 @@ public sealed partial class SftpBrowserView : UserControl
 
     // Im Explorer abgelegt: Wo die Kopie des Merkers auftaucht, dorthin wird geladen – wie jeder andere Download,
     // mit der Frage nach Überschreiben und Ausschlüssen und mit dem Fortschritt unter „Transfers“.
-    private static async Task LandAsync(SessionViewModel session, IReadOnlyList<RemoteEntry> entries, DropLanding landing, Task explorerDone)
+    private static async Task LandAsync(SessionViewModel session, FilesPlace place, IReadOnlyList<RemoteEntry> entries, DropLanding landing, Task explorerDone)
     {
         try
         {
@@ -1581,7 +1620,7 @@ public sealed partial class SftpBrowserView : UserControl
 
                 // Die Kopie des Merkers verschwindet, wenn der Explorer fertig ist – unabhängig von den Fragen hier.
                 var removal = RemoveCopyAsync(landing, explorerDone);
-                _ = await FolderDownload.AskAndStartAsync(session, entries, folder);
+                _ = await FolderDownload.AskAndStartAsync(place, entries, folder);
                 await removal;
             }
         }
@@ -1606,6 +1645,9 @@ public sealed partial class SftpBrowserView : UserControl
     /// der Ansicht „Zwei Spalten“) erfährt hier, was unterwegs ist, und kann das Ablegen annehmen.
     /// </summary>
     internal static IReadOnlyList<RemoteEntry>? DraggedOut { get; private set; }
+
+    /// <summary>Woher <see cref="DraggedOut"/> stammt: Bis losgelassen ist, kann eine andere Sitzung aktiv sein.</summary>
+    internal static FilesPlace? DraggedFrom { get; private set; }
 
     /// <summary>
     /// Einträge wurden aus einer Dateiliste des Servers gezogen und losgelassen, ohne dass ein Empfänger sie nahm;
@@ -1643,6 +1685,7 @@ public sealed partial class SftpBrowserView : UserControl
         // Das Ereignis muss offen bleiben, bis die Liste der Dateien geholt ist – aber nicht länger: Solange es
         // offen ist, wartet der Explorer, und die Rückfrage „überschreiben?“ kann dauern.
         List<string> paths = [];
+        var place = files.Place;
         var deferral = e.GetDeferral();
         try
         {
@@ -1658,6 +1701,6 @@ public sealed partial class SftpBrowserView : UserControl
             deferral.Complete();
         }
 
-        await UploadAsync(files, paths);
+        await UploadAsync(place, paths);
     }
 }

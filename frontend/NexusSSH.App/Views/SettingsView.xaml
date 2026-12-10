@@ -592,6 +592,33 @@
                                     Style="{StaticResource HintStyle}"
                                     Text="{loc:Loc Key=SettingLigaturesHint}" />
                             </StackPanel>
+                            <!--  Zeilen im Verlauf: gelten sofort, auch für offene Terminals; Grenzen in Scrollback  -->
+                            <StackPanel Tag="set:TerminalScrollback" Spacing="4">
+                                <NumberBox
+                                    Width="260"
+                                    HorizontalAlignment="Left"
+                                    AutomationProperties.Name="{loc:Loc Key=SettingScrollback}"
+                                    Header="{loc:Loc Key=SettingScrollback}"
+                                    LargeChange="10000"
+                                    Maximum="500000"
+                                    Minimum="1000"
+                                    SmallChange="1000"
+                                    SpinButtonPlacementMode="Inline"
+                                    Value="{x:Bind app:Ui.ToDouble(Shell.TerminalScrollback), BindBack=SetScrollback, Mode=TwoWay}" />
+                                <TextBlock
+                                    MaxWidth="420"
+                                    HorizontalAlignment="Left"
+                                    Style="{StaticResource HintStyle}"
+                                    Text="{loc:Loc Key=SettingScrollbackHint}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    MaxWidth="420"
+                                    HorizontalAlignment="Left"
+                                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                    Text="{x:Bind Shell.ScrollbackWarning, Mode=OneWay}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind app:Ui.VisibleIfText(Shell.ScrollbackWarning), Mode=OneWay}" />
+                            </StackPanel>
                             <!--  Regeln zum Hervorheben; jede Änderung gilt sofort für neue Ausgabe  -->
                             <StackPanel Tag="set:Highlights" Spacing="4">
                                 <TextBox
@@ -798,6 +825,17 @@
                                 <ComboBoxItem Content="{loc:Loc Key=ExistingNewer}" />
                                 <ComboBoxItem Content="{loc:Loc Key=ExistingRename}" />
                             </ComboBox>
+                            <!--  Zeit und Rechte der Quelle mitnehmen; gilt für Transfers, die danach beginnen  -->
+                            <StackPanel Tag="set:TransferPreserve" Spacing="2">
+                                <CheckBox Content="{loc:Loc Key=SettingTransferPreserve}" IsChecked="{x:Bind Shell.TransferPreserve, Mode=TwoWay}" />
+                                <TextBlock
+                                    MaxWidth="460"
+                                    Margin="28,0,0,0"
+                                    HorizontalAlignment="Left"
+                                    Style="{StaticResource HintStyle}"
+                                    Text="{loc:Loc Key=SettingTransferPreserveHint}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
                             <!--  Bandbreite: eine Grenze für alle Transfers zusammen, 0 = keine  -->
                             <StackPanel Tag="set:TransferLimitKib" Spacing="4">
                                 <NumberBox

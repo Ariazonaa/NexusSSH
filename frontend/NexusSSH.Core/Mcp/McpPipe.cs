@@ -114,7 +114,10 @@ public static class McpPipe
         await Task.WhenAll(serving);
     }
 
-    private static async Task ServeAsync(NamedPipeServerStream pipe, Func<McpCall, CancellationToken, Task<McpResult>> call, CancellationToken stop)
+    /// <summary>
+    /// Beantwortet den einen Aufruf einer Verbindung und schließt sie dann – auch für den Socket unter Linux (<see cref="McpSocket"/>).
+    /// </summary>
+    internal static async Task ServeAsync(Stream pipe, Func<McpCall, CancellationToken, Task<McpResult>> call, CancellationToken stop)
     {
         await using (pipe)
         {
@@ -191,7 +194,7 @@ public static class McpPipe
         }
     }
 
-    private static McpResult? ParseResult(ReadOnlySpan<byte> message)
+    internal static McpResult? ParseResult(ReadOnlySpan<byte> message)
     {
         try
         {
@@ -208,7 +211,7 @@ public static class McpPipe
         }
     }
 
-    private static byte[] EncodeCall(McpCall call) => Encode(writer =>
+    internal static byte[] EncodeCall(McpCall call) => Encode(writer =>
     {
         writer.WriteString("tool", call.Tool);
         writer.WritePropertyName("arguments");
@@ -224,7 +227,7 @@ public static class McpPipe
     // Mit demselben Encoder wie die Antworten: Ihr JSON steht hier als Text, und jedes " darin würde sonst zu ".
     private static byte[] Encode(Action<Utf8JsonWriter> content) => McpJson.Encode(content);
 
-    private static async Task WriteAsync(Stream pipe, byte[] message, CancellationToken cancellation)
+    internal static async Task WriteAsync(Stream pipe, byte[] message, CancellationToken cancellation)
     {
         if (message.Length > MaxMessage)
         {
@@ -237,7 +240,7 @@ public static class McpPipe
         await pipe.WriteAsync(message, cancellation);
     }
 
-    private static async Task<byte[]?> ReadAsync(Stream pipe, CancellationToken cancellation)
+    internal static async Task<byte[]?> ReadAsync(Stream pipe, CancellationToken cancellation)
     {
         var header = new byte[4];
         try

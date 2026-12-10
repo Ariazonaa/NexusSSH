@@ -1,0 +1,377 @@
+<!--
+    Die Dateien des Servers der aktiven Sitzung: oben sechs Symbole und „⋯“, darunter der Weg, das Pfadfeld, die Spalten, die Liste und
+    unten die Zahl und der Filter. Was in den Zeilen steht, kommt vom Server und steht nur gesäubert da. Die Menüs entstehen im Code aus
+    FileMenus (Core).
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.SftpBrowserView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:NexusSSH.Linux.Controls"
+    xmlns:core="using:NexusSSH.Core"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:models="using:NexusSSH.Core.Models"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:SftpBrowserViewModel">
+    <Panel>
+        <!--  Ohne Dateizugriff: warum, und bei Mosh der Weg zurück  -->
+        <StackPanel
+            x:Name="UnavailablePane"
+            Margin="16"
+            Spacing="8">
+            <TextBlock
+                x:Name="UnavailableText"
+                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                TextWrapping="Wrap" />
+            <Button x:Name="RelinkButton" Content="{loc:Loc Key=MoshRelink}" />
+        </StackPanel>
+
+        <Grid x:Name="Browser" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
+            <!--  Die Symbolzeile; Tag nennt die Aktion aus FileMenus.Toolbar  -->
+            <StackPanel
+                x:Name="Toolbar"
+                Margin="6,4"
+                Orientation="Horizontal"
+                Spacing="2">
+                <Button
+                    x:Name="UpButton"
+                    AutomationProperties.Name="{loc:Loc Key=Up}"
+                    Tag="Up"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=Up}">
+                    <Path Data="M7,13 V2 M2,7 L7,2 L12,7" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                </Button>
+                <Button
+                    x:Name="RefreshButton"
+                    AutomationProperties.Name="{loc:Loc Key=Refresh}"
+                    Tag="Refresh"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=Refresh}">
+                    <Path Data="M12,7 A5,5 0 1 1 10.5,3.5 M10.5,0.5 V3.5 H13.5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                </Button>
+                <Button
+                    x:Name="DownloadButton"
+                    AutomationProperties.Name="{loc:Loc Key=Download}"
+                    Tag="Download"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=Download}">
+                    <Path Data="M7,1 V10 M3,6 L7,10 L11,6 M1,13 H13" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                </Button>
+                <Button
+                    x:Name="UploadButton"
+                    AutomationProperties.Name="{loc:Loc Key=Upload}"
+                    Tag="Upload"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=Upload}">
+                    <Path Data="M7,11 V2 M3,6 L7,2 L11,6 M1,13 H13" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                </Button>
+                <Button
+                    x:Name="NewFolderButton"
+                    AutomationProperties.Name="{loc:Loc Key=NewFolder}"
+                    Tag="NewFolder"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=NewFolder}">
+                    <Path Data="M1,3 H6 L7.5,4.5 H15 V13 H1 Z M8,6.5 V11 M5.75,8.75 H10.25" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                </Button>
+                <Button
+                    x:Name="DeleteButton"
+                    AutomationProperties.Name="{loc:Loc Key=Delete}"
+                    Tag="Delete"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=Delete}">
+                    <Path Data="M1,3 H13 M5,3 V1 H9 V3 M3,3 L4,14 H10 L11,3" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                </Button>
+                <Button
+                    x:Name="ViewMenuButton"
+                    AutomationProperties.Name="{loc:Loc Key=SftpViewMenu}"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=SftpViewMenu}">
+                    <Path Data="M1,7 H2.5 M6.25,7 H7.75 M11.5,7 H13" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2" />
+                </Button>
+            </StackPanel>
+
+            <!--  Der Weg als Brotkrumen; jeder Teil führt dorthin  -->
+            <ScrollViewer
+                Grid.Row="1"
+                Margin="6,0"
+                HorizontalScrollBarVisibility="Auto"
+                VerticalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="SftpCrumbs" ItemsSource="{Binding Segments}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="core:PathSegment">
+                            <Button
+                                Padding="4,1"
+                                AutomationProperties.Name="{Binding Name, Converter={x:Static views:FileLooks.Visible}}"
+                                Background="Transparent"
+                                Content="{Binding Name, Converter={x:Static views:FileLooks.Visible}}"
+                                Tag="{Binding FullPath}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!--  Das Pfadfeld (Enter wechselt, Esc und Fokusverlust verwerfen), „root“ und „Terminal-Ordner folgen“  -->
+            <Grid
+                Grid.Row="2"
+                Margin="6,2"
+                ColumnDefinitions="*,Auto">
+                <TextBox x:Name="PathBox" AutomationProperties.Name="{loc:Loc Key=EditPath}" />
+                <Border
+                    x:Name="RootBadge"
+                    Grid.Column="1"
+                    Margin="6,0,0,0"
+                    Padding="6,2"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{loc:Loc Key=RootBadgeTip}"
+                    Background="{DynamicResource ProblemBackgroundBrush}"
+                    CornerRadius="4"
+                    IsVisible="{Binding IsRoot}"
+                    ToolTip.Tip="{loc:Loc Key=RootBadgeTip}">
+                    <TextBlock Foreground="{DynamicResource ProblemTextBrush}" Text="{loc:Loc Key=RootBadge}" />
+                </Border>
+            </Grid>
+            <CheckBox
+                x:Name="FollowBox"
+                Grid.Row="3"
+                Margin="8,0"
+                Content="{loc:Loc Key=SftpFollowShell}" />
+
+            <!--  Was zuletzt schiefging; vom Server kommt hier nur gesäuberter Text  -->
+            <Border
+                x:Name="ErrorBar"
+                Grid.Row="4"
+                Margin="6,4"
+                Padding="8,4"
+                Background="{DynamicResource ProblemBackgroundBrush}"
+                CornerRadius="4"
+                IsVisible="{Binding HasError}">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock
+                        x:Name="ErrorText"
+                        VerticalAlignment="Center"
+                        AutomationProperties.LiveSetting="Polite"
+                        Foreground="{DynamicResource ProblemTextBrush}"
+                        Text="{Binding Error, Converter={x:Static views:FileLooks.Visible}}"
+                        TextWrapping="Wrap" />
+                    <Button
+                        x:Name="DismissErrorButton"
+                        Grid.Column="1"
+                        Margin="6,0,0,0"
+                        Command="{Binding DismissErrorCommand}"
+                        Content="{loc:Loc Key=Close}" />
+                </Grid>
+            </Border>
+
+            <Grid
+                x:Name="ListArea"
+                Grid.Row="5"
+                RowDefinitions="0,Auto,*">
+                <!--
+                    Der Baum der Verzeichnisse (files.tree): lädt beim Aufklappen nach, folgt der Liste (aufgeklappt bis zum angezeigten
+                    Verzeichnis, das gewählt ist), wechselt mit Enter oder Klick dorthin. Eine Liste, deren Zeilen Core aus dem Baum macht
+                    (DirectoryTreeRows); rechts und links klappen auf und zu wie in jedem Baum.
+                -->
+                <ListBox
+                    x:Name="TreeList"
+                    AutomationProperties.Name="{loc:Loc Key=DirectoryTree}"
+                    Background="Transparent"
+                    IsVisible="False">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DirectoryTreeRow">
+                            <StackPanel
+                                Margin="{Binding Depth, Converter={x:Static views:FileLooks.TreeIndent}}"
+                                Orientation="Horizontal"
+                                Spacing="4">
+                                <Panel
+                                    Width="14"
+                                    Height="14"
+                                    Background="Transparent"
+                                    Tag="arrow">
+                                    <Path
+                                        Data="{Binding Node.IsExpanded, Converter={x:Static views:FileLooks.TreeArrow}}"
+                                        IsVisible="{Binding HasArrow}"
+                                        Stroke="{DynamicResource TextFillColorSecondaryBrush}"
+                                        StrokeThickness="1.2" />
+                                </Panel>
+                                <Path
+                                    Width="14"
+                                    Height="14"
+                                    VerticalAlignment="Center"
+                                    Data="M1,3 H6 L7.5,4.5 H15 V13 H1 Z"
+                                    Stretch="Uniform"
+                                    Stroke="{DynamicResource FolderIconBrush}"
+                                    StrokeThickness="1" />
+                                <TextBlock Text="{Binding Node.DisplayName}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <controls:PaneSplitter
+                    x:Name="TreeSplitter"
+                    Grid.Row="1"
+                    Height="4"
+                    AutomationProperties.Name="{loc:Loc Key=DirectoryTree}"
+                    Background="Transparent"
+                    IsVisible="False"
+                    ResizeDirection="Rows" />
+                <DockPanel Grid.Row="2">
+                    <!--  Die Spalten: ein Klick sortiert (entsteht im Code)  -->
+                    <Grid
+                        x:Name="Headers"
+                        Margin="6,0"
+                        DockPanel.Dock="Top" />
+                    <Panel>
+                        <ListBox
+                            x:Name="EntryList"
+                            AutomationProperties.Name="{loc:Loc Key=SftpBrowser}"
+                            Background="Transparent"
+                            Focusable="True"
+                            ItemsSource="{Binding Entries}"
+                            SelectionMode="Multiple">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:RemoteEntry">
+                                    <views:FileRow ColumnDefinitions="18,*,0,0,0,0,0,0">
+                                        <Path
+                                            Width="14"
+                                            Height="14"
+                                            VerticalAlignment="Center"
+                                            Data="{Binding Converter={x:Static views:FileLooks.RemoteIcon}}"
+                                            Stretch="Uniform"
+                                            Stroke="{DynamicResource TextFillColorSecondaryBrush}"
+                                            StrokeThickness="1" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Text="{Binding Converter={x:Static views:FileLooks.RemoteName}}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="2"
+                                            Margin="8,0,0,0"
+                                            HorizontalAlignment="Right"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Converter={x:Static views:FileLooks.Size}}" />
+                                        <TextBlock
+                                            Grid.Column="3"
+                                            Margin="8,0,0,0"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Converter={x:Static views:FileLooks.Modified}}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="4"
+                                            Margin="8,0,0,0"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Converter={x:Static views:FileLooks.Mode}}" />
+                                        <TextBlock
+                                            Grid.Column="5"
+                                            Margin="8,0,0,0"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Owner, Converter={x:Static views:FileLooks.Visible}}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="6"
+                                            Margin="8,0,0,0"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Group, Converter={x:Static views:FileLooks.Visible}}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            Grid.Column="7"
+                                            Margin="8,0,0,0"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding TypeText}"
+                                            TextTrimming="CharacterEllipsis" />
+                                    </views:FileRow>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock
+                            Margin="12"
+                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                            IsHitTestVisible="False"
+                            IsVisible="{Binding IsEmpty}"
+                            Text="{loc:Loc Key=EmptyFolder}" />
+                    </Panel>
+                </DockPanel>
+            </Grid>
+
+            <!--  Suche auf dem Server: Treffer aus allen Ordnern darunter  -->
+            <Border
+                x:Name="SearchPane"
+                Grid.Row="6"
+                Padding="6"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="0,1,0,0"
+                IsVisible="{Binding IsSearchOpen}">
+                <DockPanel>
+                    <Grid ColumnDefinitions="*,Auto" DockPanel.Dock="Top">
+                        <TextBox
+                            x:Name="SearchFilesBox"
+                            AutomationProperties.Name="{loc:Loc Key=SearchFiles}"
+                            PlaceholderText="{loc:Loc Key=SearchFilesPlaceholder}"
+                            Text="{Binding SearchText, Mode=TwoWay}" />
+                        <Button
+                            x:Name="CloseSearchButton"
+                            Grid.Column="1"
+                            Margin="4,0,0,0"
+                            AutomationProperties.Name="{loc:Loc Key=FindClose}"
+                            Theme="{StaticResource TitleButtonStyle}"
+                            ToolTip.Tip="{loc:Loc Key=FindClose}">
+                            <Path Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                        </Button>
+                    </Grid>
+                    <TextBlock
+                        Margin="2,4"
+                        AutomationProperties.LiveSetting="Polite"
+                        DockPanel.Dock="Top"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{Binding SearchStatus, Converter={x:Static views:FileLooks.Visible}}"
+                        TextWrapping="Wrap" />
+                    <ListBox
+                        x:Name="HitList"
+                        MaxHeight="180"
+                        AutomationProperties.Name="{loc:Loc Key=SearchFiles}"
+                        Background="Transparent"
+                        Focusable="True"
+                        ItemsSource="{Binding Hits}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:FileHit">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Name, Converter={x:Static views:FileLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="11"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding Location, Converter={x:Static views:FileLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!--  Unten: die Zahl und der Filter, auf einer eigenen Fläche  -->
+            <Border
+                Grid.Row="7"
+                Padding="6,4"
+                Background="{DynamicResource CardBackgroundBrush}">
+                <Grid ColumnDefinitions="Auto,*">
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{Binding CountText}" />
+                    <TextBox
+                        x:Name="FilesFilterBox"
+                        Grid.Column="1"
+                        Margin="8,0,0,0"
+                        AutomationProperties.Name="{loc:Loc Key=FilterFiles}"
+                        PlaceholderText="{loc:Loc Key=FilterFilesHint}"
+                        Text="{Binding Filter, Mode=TwoWay}" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Panel>
+</UserControl>

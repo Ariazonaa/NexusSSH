@@ -77,13 +77,26 @@ struct Config {
 }
 
 #[cfg(windows)]
-fn secret_store() -> Arc<dyn SecretStore> {
+fn secret_store(_data_dir: &std::path::Path) -> Arc<dyn SecretStore> {
     Arc::new(crate::secrets::CredentialManager)
 }
 
-// Außerhalb von Windows gibt es noch keinen Schlüsselbund-Anschluss: Geheimnisse leben nur bis zum Programmende.
-#[cfg(not(windows))]
-fn secret_store() -> Arc<dyn SecretStore> {
+// Der Schlüsselbund des Desktops; ohne ihn leben Geheimnisse nur bis zum Programmende, und die App sagt es. Die Tests
+// dieser Datei laufen im Prozess von `cargo test`: Sie fassen den Schlüsselbund dessen, der sie startet, nicht an.
+#[cfg(target_os = "linux")]
+fn secret_store(data_dir: &std::path::Path) -> Arc<dyn SecretStore> {
+    use crate::secrets::{MemorySecretStore, linux::SecretServiceStore};
+
+    if cfg!(test) {
+        return Arc::new(MemorySecretStore::default());
+    }
+
+    Arc::new(SecretServiceStore::connect(&data_dir.join("keyring.json")))
+}
+
+// Sonst gibt es keinen Schlüsselbund-Anschluss: Geheimnisse leben nur bis zum Programmende.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn secret_store(_data_dir: &std::path::Path) -> Arc<dyn SecretStore> {
     Arc::new(crate::secrets::MemorySecretStore::default())
 }
 
@@ -127,7 +140,8 @@ pub unsafe extern "C" fn nexus_core_create(
             core_config.ssh_dir = config.ssh_dir;
         }
 
-        match Core::new(core_config, secret_store(), sink.clone()) {
+        let secrets = secret_store(&core_config.data_dir);
+        match Core::new(core_config, secrets, sink.clone()) {
             Ok(core) => Box::into_raw(Box::new(NexusCore {
                 core,
                 sink: sink.clone(),

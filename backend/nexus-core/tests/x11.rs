@@ -263,3 +263,272 @@ fn the_display_of_the_local_x_server_can_be_set() {
     let refused = fixture.request(json!({ "op": "x11.display", "display": 64 }));
     assert_eq!(refused["ok"], false, "{refused}");
 }
+
+/// Unter Linux lauscht ein X-Server auf Unix-Sockets – abstrakt (`@/tmp/.X11-unix/X0`) und als Datei –, auf TCP
+/// meist gar nicht.
+#[cfg(target_os = "linux")]
+mod unix_sockets {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    use std::path::{Path, PathBuf};
+
+    use super::*;
+
+    const OWN: [u8; 16] = [0x3C; 16];
+    const GREETING: &[u8] = b"hello from the server";
+
+    /// Was ein Programm dieses Rechners schickte: der Anfang mit dem Geheimnis des X-Servers hier, dann der Gruß.
+    fn sent_with(cookie: Option<&[u8; 16]>) -> Vec<u8> {
+        let mut bytes = vec![b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        if let Some(cookie) = cookie {
+            (bytes[6], bytes[8]) = (18, 16);
+            bytes.extend(b"MIT-MAGIC-COOKIE-1\0\0");
+            bytes.extend(cookie);
+        }
+
+        bytes.extend(GREETING);
+        bytes
+    }
+
+    fn listen_abstract(display: u16) -> std::io::Result<UnixListener> {
+        let name = format!("/tmp/.X11-unix/X{display}");
+        UnixListener::bind_addr(&SocketAddr::from_abstract_name(name).unwrap())
+    }
+
+    /// Ein X-Server an einem Unix-Socket: meldet, was jede Verbindung schickt, die etwas schickt.
+    fn serve(listener: UnixListener) -> mpsc::Receiver<Vec<u8>> {
+        let (seen, received) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut bytes = Vec::new();
+                let mut buffer = [0_u8; 256];
+                while !bytes.ends_with(GREETING) {
+                    match stream.read(&mut buffer) {
+                        Ok(count) if count > 0 => bytes.extend_from_slice(&buffer[..count]),
+                        _ => break,
+                    }
+                }
+
+                if !bytes.is_empty() {
+                    let _ = stream.write_all(b"welcome to the socket");
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    let _ = seen.send(bytes);
+                }
+            }
+        });
+        received
+    }
+
+    /// Ein Eintrag einer Xauthority-Datei mit der Familie „Local“ (256).
+    fn entry(host: &[u8], display: u16, cookie: &[u8; 16]) -> Vec<u8> {
+        let mut bytes = vec![0x01, 0x00];
+        for part in [host, display.to_string().as_bytes(), b"MIT-MAGIC-COOKIE-1", cookie] {
+            bytes.extend(u16::try_from(part.len()).unwrap().to_be_bytes());
+            bytes.extend(part);
+        }
+
+        bytes
+    }
+
+    /// Die Umgebung (`XAUTHORITY`) gilt für den ganzen Prozess: Der Test läuft deshalb in einem eigenen. Liefert
+    /// dort die Datei, im Elternprozess `None` – dann ist er schon gelaufen.
+    fn in_its_own_process(test: &str) -> Option<PathBuf> {
+        if let Some(file) = variable("NEXUS_X11_CHILD") {
+            return Some(PathBuf::from(file));
+        }
+
+        let file = std::env::temp_dir().join(format!("nexus-x11-{}-{test}", std::process::id()));
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("unix_sockets::{test}"), "--nocapture"])
+            .env("NEXUS_X11_CHILD", &file)
+            .env("XAUTHORITY", &file)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&file);
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        None
+    }
+
+    fn write_authority(file: &Path, display: u16) {
+        // Ein Eintrag eines anderen Rechners mit demselben Display steht davor und zählt nicht.
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        let mut bytes = entry(b"some-other-host", display, &[0xEE; 16]);
+        bytes.extend(entry(host.trim().as_bytes(), display, &OWN));
+        std::fs::write(file, bytes).unwrap();
+    }
+
+    /// Verbindet und lässt den Server eine X11-Verbindung öffnen; zurück kommt, was dessen Programm davon sah.
+    fn draw_on(display: u16) -> (Fixture, String) {
+        let fixture = Fixture::new(with_password());
+        fixture.ok(json!({ "op": "x11.display", "display": display }));
+        let profile = fixture.profile(json!({ "forward_x11": true }));
+        connect(&fixture, &profile);
+        assert!(fixture.core.write(1, b"x11\r"));
+        let answer = fixture.recorder.output(1, "\r\n$ ");
+        (fixture, answer)
+    }
+
+    /// Ein Display, dessen abstrakter Name frei ist. Jeder Test hat seinen eigenen Bereich – sie laufen nebeneinander.
+    fn free_display(range: std::ops::Range<u16>) -> (u16, UnixListener) {
+        let mut range = range;
+        range
+            .find_map(|display| Some((display, listen_abstract(display).ok()?)))
+            .expect("a free display")
+    }
+
+    #[test]
+    fn x11_reaches_a_local_server_over_its_unix_socket_with_the_local_cookie() {
+        let Some(file) = in_its_own_process("x11_reaches_a_local_server_over_its_unix_socket_with_the_local_cookie")
+        else {
+            return;
+        };
+        let (display, listener) = free_display(30..40);
+        write_authority(&file, display);
+        let received = serve(listener);
+
+        let (fixture, answer) = draw_on(display);
+        assert!(answer.contains("x11: welcome to the socket"), "{answer:?}");
+        assert!(!fixture.recorder.saw("core.warning"));
+        assert_eq!(
+            first_with_data(&received, Duration::from_secs(5)),
+            Some(sent_with(Some(&OWN)))
+        );
+    }
+
+    #[test]
+    fn a_socket_without_an_entry_for_this_computer_gets_no_cookie() {
+        let Some(file) = in_its_own_process("a_socket_without_an_entry_for_this_computer_gets_no_cookie") else {
+            return;
+        };
+        let (display, listener) = free_display(40..48);
+        std::fs::write(&file, entry(b"some-other-host", display, &[0xEE; 16])).unwrap();
+        let received = serve(listener);
+
+        let (_fixture, answer) = draw_on(display);
+        assert!(answer.contains("x11: welcome to the socket"), "{answer:?}");
+        assert_eq!(
+            first_with_data(&received, Duration::from_secs(5)),
+            Some(sent_with(None))
+        );
+    }
+
+    #[test]
+    fn a_socket_of_another_user_never_gets_the_cookie() {
+        // Den abstrakten Namen kann jeder Benutzer dieses Rechners belegen. Nachstellen kann das nur root.
+        // SAFETY: liest nur die Kennung des Prozesses.
+        if unsafe { libc::geteuid() } != 0 {
+            eprintln!("skipped: needs root");
+            return;
+        }
+
+        let Some(file) = in_its_own_process("a_socket_of_another_user_never_gets_the_cookie") else {
+            return;
+        };
+        let directory = PathBuf::from("/tmp/.X11-unix");
+        let _ = std::fs::create_dir(&directory);
+        let (display, socket) = (48..57)
+            .map(|display| (display, directory.join(format!("X{display}"))))
+            .find(|(display, socket)| !socket.exists() && listen_abstract(*display).is_ok())
+            .expect("a free display");
+        write_authority(&file, display);
+        let tcp = TcpListener::bind(("127.0.0.1", 6000 + display)).unwrap();
+        tcp.set_nonblocking(true).unwrap();
+
+        // Der Besitzer einer Gegenstelle ist, wer `listen` gerufen hat. Der Aufruf gilt nur diesem Thread (anders
+        // als die Funktion der C-Bibliothek).
+        let foreign = std::thread::spawn(move || {
+            // SAFETY: ändert nur die Kennung dieses Threads, der danach nichts anderes tut als zu lauschen.
+            assert_eq!(unsafe { libc::syscall(libc::SYS_setresuid, 65534, 65534, 65534) }, 0);
+            serve(listen_abstract(display).unwrap())
+        })
+        .join()
+        .unwrap();
+
+        // Nur die fremde Gegenstelle: Für den Kern ist dort kein X-Server.
+        let (fixture, answer) = draw_on(display);
+        assert!(!answer.contains("welcome"), "{answer:?}");
+        let warning = fixture
+            .recorder
+            .find("Warnung", |event| event["event"] == "core.warning");
+        assert_eq!(warning["code"], "x11_unavailable", "{warning}");
+        assert!(tcp.accept().is_err(), "and it does not lead to TCP either");
+        drop(fixture);
+
+        // Daneben der eigene X-Server an der Datei: Der ist es.
+        let own = serve(UnixListener::bind(&socket).unwrap());
+        let (fixture, answer) = draw_on(display);
+        let _ = std::fs::remove_file(&socket);
+        assert!(answer.contains("x11: welcome to the socket"), "{answer:?}");
+        assert!(!fixture.recorder.saw("core.warning"));
+        assert_eq!(
+            first_with_data(&own, Duration::from_secs(5)),
+            Some(sent_with(Some(&OWN)))
+        );
+        assert_eq!(first_with_data(&foreign, Duration::from_millis(300)), None);
+    }
+
+    /// Der Anfang, den der X-Server über TCP bekommt, trägt nie das eigene Geheimnis – auch wenn die Datei eines nennt,
+    /// das dort gälte.
+    #[test]
+    fn without_any_socket_the_server_is_reached_over_tcp_without_the_local_cookie() {
+        let Some(file) =
+            in_its_own_process("without_any_socket_the_server_is_reached_over_tcp_without_the_local_cookie")
+        else {
+            return;
+        };
+        let (display, listener) = (20..30)
+            .find_map(|display| Some((display, TcpListener::bind(("127.0.0.1", 6000 + display)).ok()?)))
+            .expect("a free display");
+        write_authority(&file, display);
+        // Dazu ein Eintrag für 127.0.0.1 (Familie 0).
+        let mut bytes = std::fs::read(&file).unwrap();
+        let mut internet = entry(&[127, 0, 0, 1], display, &OWN);
+        internet[0] = 0;
+        bytes.extend(internet);
+        std::fs::write(&file, bytes).unwrap();
+        let received = super::serve(&listener);
+
+        let (fixture, answer) = draw_on(display);
+        assert!(answer.contains("x11: welcome to display 0"), "{answer:?}");
+        assert!(!fixture.recorder.saw("core.warning"));
+        assert_eq!(
+            first_with_data(&received, Duration::from_secs(5)),
+            Some(sent_with(None))
+        );
+    }
+
+    /// Wie eben, nur hat der X-Server seine Datei hinterlassen: Dann ist dort keiner, und niemand bekommt die Verbindung.
+    #[test]
+    fn a_stale_socket_file_is_not_an_x_server_and_does_not_lead_to_tcp() {
+        let Some(file) = in_its_own_process("a_stale_socket_file_is_not_an_x_server_and_does_not_lead_to_tcp") else {
+            return;
+        };
+        let directory = PathBuf::from("/tmp/.X11-unix");
+        let _ = std::fs::create_dir(&directory);
+        let (display, socket, stale) = (10..20)
+            .map(|display| (display, directory.join(format!("X{display}"))))
+            .find_map(|(display, socket)| Some((display, UnixListener::bind(&socket).ok()?, socket)))
+            .map(|(display, listener, socket)| (display, socket, listener))
+            .expect("a free display");
+        drop(stale);
+        write_authority(&file, display);
+        let tcp = TcpListener::bind(("127.0.0.1", 6000 + display)).unwrap();
+        tcp.set_nonblocking(true).unwrap();
+
+        let (fixture, answer) = draw_on(display);
+        let _ = std::fs::remove_file(&socket);
+        assert!(!answer.contains("welcome"), "{answer:?}");
+        let warning = fixture
+            .recorder
+            .find("Warnung", |event| event["event"] == "core.warning");
+        assert_eq!(warning["code"], "x11_unavailable", "{warning}");
+        assert!(tcp.accept().is_err(), "nobody connected over TCP");
+    }
+}

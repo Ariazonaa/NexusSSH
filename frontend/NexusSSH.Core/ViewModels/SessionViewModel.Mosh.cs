@@ -70,6 +70,8 @@ public sealed partial class SessionViewModel
 
     private void ApplyLink(IServerConnection connection)
     {
+        // Die Anmeldung unter dem Terminal ist entschieden, so oder so.
+        SettlePrompts();
         if (connection.IsLinkLost)
         {
             // Ein neuer Aufbau, der scheiterte, kommt als weitere Meldung: dann ändert sich nur der Text.

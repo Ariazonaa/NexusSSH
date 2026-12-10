@@ -1,3 +1,5 @@
+using NexusSSH.Core.Localization;
+
 namespace NexusSSH.Core.Services;
 
 /// <summary>
@@ -8,12 +10,17 @@ namespace NexusSSH.Core.Services;
 /// <param name="Rights">Die erlaubten Rechte als Bits, wie Windows sie führt.</param>
 public sealed record FolderGrant(string Sid, string Name, int Rights);
 
+/// <summary>Besitzer und Rechte eines Ordners unter Linux.</summary>
+/// <param name="OwnerUid">Die Nummer des Besitzers.</param>
+/// <param name="Mode">Die Rechte (<c>rwxrwxrwx</c>).</param>
+public sealed record FolderOwnership(uint OwnerUid, UnixFileMode Mode);
+
 /// <summary>
 /// Prüft, wem der Datenordner gehört. Die App vertraut ihm ganz: Dort steht, welches Programm „Bearbeiten“ und
 /// „Vergleichen“ starten, welche Transfers sich wiederholen lassen, welchen Servern und Zertifikaten sie traut und
 /// wohin ein Profil führt. Wer dort schreiben kann, kann das alles ändern – das soll nur der Benutzer selbst sein
-/// (und, wer den Rechner verwaltet). Ob es so ist, sagt die Zugriffsliste des Ordners; die liest die Oberfläche,
-/// hier steht nur die Auswertung.
+/// (und, wer den Rechner verwaltet). Ob es so ist, sagt die Zugriffsliste des Ordners (Linux: Besitzer
+/// und Rechte); die liest die Oberfläche, hier steht nur die Auswertung.
 /// </summary>
 public static class DataFolderCheck
 {
@@ -60,5 +67,63 @@ public static class DataFolderCheck
         }
 
         return others;
+    }
+
+    /// <summary>
+    /// Wer außer dem Benutzer im Ordner schreiben darf, nach den Regeln von POSIX: ein anderer Besitzer (auch root – die
+    /// App liefe dann mit einem Ordner, den sie nicht selbst angelegt hat), die Gruppe, alle anderen. Ein fremder
+    /// Besitzer zählt auch ohne Schreibrecht: Er kann es sich geben.
+    /// </summary>
+    public static IReadOnlyList<string> OthersWhoCanWrite(FolderOwnership folder, uint ownUid)
+    {
+        var others = new List<string>();
+        if (folder.OwnerUid != ownUid)
+        {
+            others.Add(L.Get("DataFolderOwner", folder.OwnerUid));
+        }
+
+        if (folder.Mode.HasFlag(UnixFileMode.GroupWrite))
+        {
+            others.Add(L.Get("DataFolderGroup"));
+        }
+
+        if (folder.Mode.HasFlag(UnixFileMode.OtherWrite))
+        {
+            others.Add(L.Get("DataFolderEveryone"));
+        }
+
+        return others;
+    }
+
+    /// <summary>
+    /// Was zum Datenordner unter Linux zu sagen ist; <c>null</c>, wenn er dem Benutzer allein gehört. Lässt sich das
+    /// nicht feststellen, wird das gesagt – „nicht nachgesehen“ heißt nicht „in Ordnung“.
+    /// </summary>
+    /// <param name="ownUid">Die Nummer des Benutzers, unter der die App läuft (<c>geteuid</c>).</param>
+    /// <param name="read">
+    /// Besitzer und Rechte eines Ordners, wie <c>stat</c> sie nennt; <c>null</c> oder eine Ausnahme heißt „nicht zu
+    /// lesen“. Ist der Ordner ein Verweis, zählt der, auf den er zeigt (also nicht <c>lstat</c>) – die Rechte eines
+    /// Verweises selbst sind unter Linux immer 0777.
+    /// </param>
+    public static string? Warning(string folder, uint ownUid, Func<string, FolderOwnership?> read)
+    {
+        FolderOwnership? ownership;
+        try
+        {
+            ownership = read(folder);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            ownership = null;
+        }
+
+        if (ownership is null)
+        {
+            return L.Get("LogDataFolderUnknown", Format.Visible(folder));
+        }
+
+        return OthersWhoCanWrite(ownership, ownUid) is { Count: > 0 } others
+            ? L.Get("LogDataFolderShared", Format.Visible(folder), string.Join(", ", others))
+            : null;
     }
 }

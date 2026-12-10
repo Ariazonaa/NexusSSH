@@ -788,6 +788,35 @@ public sealed class McpToolTests
         shell.StopMcp();
     }
 
+    // Unter Linux derselbe Schalter vor einem Unix-Socket (McpSocket): Die Shell lauscht über den Weg, den die Oberfläche ihr gibt.
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    public async Task Under_linux_the_socket_is_there_only_while_the_setting_is_on()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Unix-Sockets mit SO_PEERCRED gibt es so nur unter Linux");
+        using var folder = new TempFolder();
+        var socket = Path.Combine(folder.Path, "mcp.sock");
+        var shell = TestShell.Create(out _);
+        var call = new McpCall(McpTools.Servers, "{}");
+        var cancellation = TestContext.Current.CancellationToken;
+
+        shell.WatchMcp((answer, stop) => McpSocket.ListenAsync(socket, answer, stop));
+        Assert.Null(await McpSocket.CallAsync(socket, call, cancellation));
+
+        shell.McpEnabled = true;
+        var answer = await EventuallyAsync(() => McpSocket.CallAsync(socket, call, cancellation), result => result is not null);
+        Assert.False(answer!.IsError, answer.Text);
+
+        shell.McpEnabled = false;
+        Assert.Null(await EventuallyAsync(() => McpSocket.CallAsync(socket, call, cancellation), result => result is null));
+        Assert.False(File.Exists(socket));
+
+        shell.McpEnabled = true;
+        Assert.NotNull(await EventuallyAsync(() => McpSocket.CallAsync(socket, call, cancellation), result => result is not null));
+        shell.StopMcp();
+        Assert.Null(await EventuallyAsync(() => McpSocket.CallAsync(socket, call, cancellation), result => result is null));
+    }
+
     private static async Task<T> EventuallyAsync<T>(Func<Task<T>> ask, Func<T, bool> wanted)
     {
         var answer = await ask();

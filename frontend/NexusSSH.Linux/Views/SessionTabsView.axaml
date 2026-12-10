@@ -1,0 +1,186 @@
+<!--
+    „Start“, die Reiter der Sitzungen und „+“; sie stehen in der Titelleiste. Passen die Reiter nicht, rollen sie, und rechts
+    davon liegen zwei Pfeile und die Liste aller Reiter. Was Symbol ist, hat einen Namen; was ein Reiter zeigt, sagt sein Name.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.SessionTabsView"
+    x:Name="Root"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:NexusSSH.Linux.Controls"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="views:SessionTabsView">
+    <UserControl.Styles>
+        <!--  Die Zeichen im Reiter: 12 hoch, als Linie in der Farbe der Schrift oder des Akzents  -->
+        <Style Selector="Path.mark">
+            <Setter Property="Width" Value="12" />
+            <Setter Property="Height" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Stroke" Value="{DynamicResource TitleIconBrush}" />
+            <Setter Property="StrokeThickness" Value="1.2" />
+        </Style>
+        <Style Selector="Path.accent">
+            <Setter Property="Stroke" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <controls:TabRow>
+        <Button
+            x:Name="HomeButton"
+            Margin="0,0,8,0"
+            AutomationProperties.Name="{loc:Loc Key=CmdHome}"
+            Theme="{StaticResource TitleButtonStyle}"
+            ToolTip.Tip="{loc:Loc Key=CmdHome}">
+            <Path
+                Data="M1,7 L7.5,1.5 L14,7 M3,6 V13.5 H6 V9.5 H9 V13.5 H12 V6"
+                Stroke="{Binding $parent[Button].Foreground}"
+                StrokeThickness="1.2" />
+        </Button>
+        <ScrollViewer
+            x:Name="Scroller"
+            Focusable="False"
+            HorizontalScrollBarVisibility="Hidden"
+            VerticalScrollBarVisibility="Disabled">
+            <Panel>
+                <controls:SessionTabs
+                    x:Name="Tabs"
+                    AutomationProperties.Name="{loc:Loc Key=OpenTabsName}"
+                    KeyboardNavigation.TabNavigation="Once">
+                    <controls:SessionTabs.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </controls:SessionTabs.ItemsPanel>
+                    <controls:SessionTabs.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SessionViewModel">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <!--  Kennfarbe des Profils  -->
+                                    <Rectangle
+                                        Width="3"
+                                        Height="16"
+                                        VerticalAlignment="Center"
+                                        Fill="{Binding Profile.ShownColor, Converter={x:Static views:TabLooks.Color}}"
+                                        IsVisible="{Binding Profile.ShownColor, Converter={x:Static views:TabLooks.HasColor}}"
+                                        RadiusX="1.5"
+                                        RadiusY="1.5" />
+                                    <Path
+                                        Classes="mark"
+                                        Data="M4,0.5 H8 L7.5,4.5 L10,7 H2 L4.5,4.5 Z M6,7 V11.5"
+                                        IsVisible="{Binding IsPinned}" />
+                                    <Path
+                                        Classes="mark"
+                                        Data="M0.5,1.5 H11.5 V10.5 H0.5 Z M2.5,4 L4.5,6 L2.5,8 M6,8 H9"
+                                        IsVisible="{Binding Profile.IsLocal}" />
+                                    <Path
+                                        Classes="mark"
+                                        Data="M0.5,1.5 H11.5 V10.5 H0.5 Z M6,1.5 V10.5"
+                                        IsVisible="{Binding IsSplit}" />
+                                    <Path
+                                        Classes="mark accent"
+                                        Data="M2,9 H10 L9,7.5 V5 A3,3 0 0 0 3,5 V7.5 Z M5,10.5 H7"
+                                        IsVisible="{Binding HasBell}" />
+                                    <!--  Neue Ausgabe, während der Tab nicht zu sehen war  -->
+                                    <Path
+                                        Classes="mark accent"
+                                        Data="M1,3 H11 M1,6 H11 M1,9 H7"
+                                        IsVisible="{Binding ShowsActivity}" />
+                                    <Path
+                                        Classes="mark accent"
+                                        Data="M1,5 V7 H3 L6,9.5 V2.5 L3,5 Z M8,4 L11,8 M11,4 L8,8"
+                                        IsVisible="{Binding HasSilence}" />
+                                    <Path
+                                        Classes="mark"
+                                        Data="M0.5,6 Q6,0.5 11.5,6 Q6,11.5 0.5,6 M4.5,6 A1.5,1.5 0 1 0 7.5,6 A1.5,1.5 0 1 0 4.5,6"
+                                        IsVisible="{Binding WatchesSilence}" />
+                                    <Path
+                                        Classes="mark"
+                                        Data="M2,6 A4,4 0 1 0 10,6 A4,4 0 1 0 2,6 M4.5,6 H7.5"
+                                        IsVisible="{Binding IsLogging}" />
+                                    <Path
+                                        Classes="mark accent"
+                                        Data="M2,3.5 H10 V10 H2 Z M6,3.5 V1 M4.5,6 V7 M7.5,6 V7"
+                                        IsVisible="{Binding IsMcpActive}" />
+                                </StackPanel>
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Margin="6,0,0,0"
+                                    Text="{Binding Title}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="NoWrap" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Center"
+                                    FontSize="11"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    IsVisible="{Binding RetryText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                    Text="{Binding RetryText}" />
+                            </Grid>
+                        </DataTemplate>
+                    </controls:SessionTabs.ItemTemplate>
+                </controls:SessionTabs>
+                <!--  Wohin ein gezogener Reiter fällt  -->
+                <Rectangle
+                    x:Name="Mark"
+                    Width="2"
+                    HorizontalAlignment="Left"
+                    Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                    IsHitTestVisible="False"
+                    IsVisible="False" />
+            </Panel>
+        </ScrollViewer>
+        <!--  Nur zum Rollen mit der Maus; mit der Tastatur rollt die Leiste von selbst mit  -->
+        <StackPanel
+            x:Name="Overflow"
+            IsVisible="False"
+            Orientation="Horizontal">
+            <Button
+                x:Name="LeftButton"
+                Width="22"
+                AutomationProperties.Name="{loc:Loc Key=TabsScrollLeft}"
+                Focusable="False"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=TabsScrollLeft}">
+                <Path
+                    Data="M6,1 L1,6 L6,11"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1.2" />
+            </Button>
+            <Button
+                x:Name="RightButton"
+                Width="22"
+                AutomationProperties.Name="{loc:Loc Key=TabsScrollRight}"
+                Focusable="False"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=TabsScrollRight}">
+                <Path
+                    Data="M1,1 L6,6 L1,11"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1.2" />
+            </Button>
+            <Button
+                x:Name="AllButton"
+                AutomationProperties.Name="{loc:Loc Key=TabsAll}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=TabsAll}">
+                <Path
+                    Data="M1,1 L6,6 L11,1"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1.2" />
+            </Button>
+        </StackPanel>
+        <Button
+            x:Name="AddButton"
+            Margin="4,0,0,0"
+            AutomationProperties.Name="{loc:Loc Key=TabsOpen}"
+            Theme="{StaticResource TitleButtonStyle}"
+            ToolTip.Tip="{loc:Loc Key=TabsOpen}">
+            <Path
+                Data="M6,0.5 V11.5 M0.5,6 H11.5"
+                Stroke="{Binding $parent[Button].Foreground}"
+                StrokeThickness="1.2" />
+        </Button>
+    </controls:TabRow>
+</UserControl>

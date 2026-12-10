@@ -7,8 +7,13 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version};
+use crate::TimeSetting;
+use russh_sftp::protocol::{
+    Attrs, Data, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status, StatusCode,
+    Version,
+};
 
 /// So viele Einträge eines Verzeichnisses gehen in eine Antwort.
 const READDIR_CHUNK: usize = 200;
@@ -37,15 +42,26 @@ enum Open {
 
 pub(crate) struct Sftp {
     root: PathBuf,
-    handles: HashMap<String, Open>,
+    handles: HashMap<SftpHandle, Open>,
     next_handle: u64,
     /// Offene Dateien, deren Inhalt langsam kommt ([`is_slow`]).
-    slow: std::collections::HashSet<String>,
+    slow: std::collections::HashSet<SftpHandle>,
     /// Mit `setstat` gesetzte Rechte. Sie gelten nur für diese Verbindung: Das Dateisystem des Rechners kennt
     /// unter Windows keine Unix-Rechte, also merkt der Testserver sie sich selbst.
     modes: HashMap<PathBuf, u32>,
     /// Mit `setstat` gesetzte Besitzer und Gruppen, wie [`Sftp::modes`].
     owners: HashMap<PathBuf, (u32, u32)>,
+    /// Was aus einer Änderungszeit in `setstat` wird.
+    times: TimeSetting,
+    on_open: Option<crate::OpenHook>,
+    refuses: Refuses,
+    gate: crate::Gate,
+    /// Siehe [`crate::Options::one_realpath`].
+    one_realpath: Option<&'static str>,
+    /// Siehe [`crate::Options::looked_at`].
+    looked_at: Arc<Mutex<Vec<String>>>,
+    /// Welche Datei hinter einem Handle steht.
+    paths: HashMap<SftpHandle, PathBuf>,
 }
 
 fn ok(id: u32) -> Status {
@@ -122,8 +138,10 @@ fn parts(path: &str) -> Vec<&str> {
     parts
 }
 
+type Refuses = std::sync::Arc<std::sync::Mutex<Vec<(&'static str, bool)>>>;
+
 impl Sftp {
-    pub(crate) fn new(root: PathBuf) -> Self {
+    pub(crate) fn new(root: PathBuf, times: TimeSetting, on_open: Option<crate::OpenHook>, refuses: Refuses) -> Self {
         Self {
             root,
             handles: HashMap::new(),
@@ -131,18 +149,72 @@ impl Sftp {
             slow: std::collections::HashSet::new(),
             modes: HashMap::new(),
             owners: HashMap::new(),
+            times,
+            on_open,
+            refuses,
+            gate: crate::Gate::default(),
+            one_realpath: None,
+            looked_at: Arc::default(),
+            paths: HashMap::new(),
         }
     }
 
+    pub(crate) fn noting(self, looked_at: Arc<Mutex<Vec<String>>>) -> Self {
+        Self { looked_at, ..self }
+    }
+
+    /// Siehe [`crate::Options::looked_at`].
+    fn look_at(&self, path: &str) {
+        let mut looked_at = self.looked_at.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        looked_at.push(format!("/{}", parts(path).join("/")));
+    }
+
+    pub(crate) fn behind(self, gate: crate::Gate) -> Self {
+        Self { gate, ..self }
+    }
+
+    pub(crate) fn answering(self, one_realpath: Option<&'static str>) -> Self {
+        Self { one_realpath, ..self }
+    }
+
+    /// Wie OpenSSH (`realpath`): Links sind aufgelöst, und nur der letzte Teil darf fehlen. `None`: Es geht nicht.
+    fn resolved(&self, path: &str) -> Option<String> {
+        let (root, local) = (fs::canonicalize(&self.root).ok()?, self.local(path));
+        let real = match fs::canonicalize(&local) {
+            Ok(real) => real,
+            Err(_) => fs::canonicalize(local.parent()?).ok()?.join(local.file_name()?),
+        };
+        let below = real.strip_prefix(&root).ok()?;
+        let names: Vec<_> = below.iter().map(std::ffi::OsStr::to_string_lossy).collect();
+        Some(format!("/{}", names.join("/")))
+    }
+
+    /// Siehe [`crate::Options::refuses`].
+    fn allowed(&self, what: &str) -> Result<(), StatusCode> {
+        let refuses = self.refuses.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match refuses.iter().find(|(refused, _)| *refused == what) {
+            Some((_, true)) => Err(StatusCode::ConnectionLost),
+            Some((_, false)) => Err(StatusCode::Failure),
+            None => Ok(()),
+        }
+    }
+
+    /// Wo ein Pfad des Clients auf der Platte liegt. Unter Windows ist ein Teil mit `\` oder `:` kein Name: Er führte aus dem
+    /// Ordner heraus (`..\x`, `C:x`). Dann ein Pfad, an dem jeder Zugriff scheitert. Unter Unix sind es gewöhnliche Namen.
     fn local(&self, path: &str) -> PathBuf {
+        let parts = parts(path);
+        if cfg!(windows) && parts.iter().any(|part| part.contains(['\\', ':'])) {
+            return self.root.join("\0");
+        }
+
         let mut local = self.root.clone();
-        local.extend(parts(path));
+        local.extend(parts);
         local
     }
 
-    fn remember(&mut self, open: Open) -> String {
+    fn remember(&mut self, open: Open) -> SftpHandle {
         self.next_handle += 1;
-        let handle = self.next_handle.to_string();
+        let handle = SftpHandle::from(self.next_handle.to_string());
         self.handles.insert(handle.clone(), open);
         handle
     }
@@ -210,13 +282,40 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn init(&mut self, _version: u32, _extensions: HashMap<String, String>) -> Result<Version, Self::Error> {
-        Ok(Version::new())
+        let mut version = Version::new();
+        version
+            .extensions
+            .insert(russh_sftp::extensions::STATVFS.to_owned(), "2".to_owned());
+        Ok(version)
+    }
+
+    /// `statvfs@openssh.com`: wie viel Platz ist. Keiner, solange der Server `space` ablehnt ([`crate::Options::refuses`]).
+    async fn extended(&mut self, id: u32, request: String, _data: Vec<u8>) -> Result<Packet, Self::Error> {
+        if request != russh_sftp::extensions::STATVFS {
+            return Err(StatusCode::OpUnsupported);
+        }
+
+        let free = if self.allowed("space").is_ok() { 1 << 20 } else { 0 };
+        // Blockgröße, Einheit, Blöcke, freie Blöcke (alle, für Benutzer), dann Inodes und Angaben zum Dateisystem.
+        let numbers: [u64; 11] = [4096, 4096, 1 << 20, free, free, 0, 0, 0, 0, 0, 255];
+        let data = numbers.iter().flat_map(|number| number.to_be_bytes()).collect();
+        Ok(Packet::ExtendedReply(ExtendedReply { id, data }))
     }
 
     async fn realpath(&mut self, id: u32, path: String) -> Result<Name, Self::Error> {
+        if let Some(always) = self.one_realpath {
+            return Ok(Name {
+                id,
+                files: vec![File::dummy(always)],
+            });
+        }
+
         Ok(Name {
             id,
-            files: vec![File::dummy(format!("/{}", parts(&path).join("/")))],
+            files: vec![File::dummy(
+                self.resolved(&path)
+                    .unwrap_or_else(|| format!("/{}", parts(&path).join("/"))),
+            )],
         })
     }
 
@@ -250,7 +349,7 @@ impl russh_sftp::server::Handler for Sftp {
         })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         match self.handles.get_mut(&handle) {
             // In Stücken, wie ein echter Server: Ein ganzes Verzeichnis in einem einzigen Paket sprengt bei sehr
             // vielen Einträgen die Größe, die die Gegenseite für ein Paket annimmt.
@@ -292,6 +391,19 @@ impl russh_sftp::server::Handler for Sftp {
             return std::future::pending().await;
         }
 
+        self.gate.pass(&local, 0).await;
+        if !flags.contains(OpenFlags::WRITE) {
+            self.allowed("open")?;
+        } else if flags.contains(OpenFlags::TRUNCATE) {
+            self.allowed("create")?;
+        } else if !flags.contains(OpenFlags::TRUNCATE) && !flags.contains(OpenFlags::EXCLUDE) {
+            self.allowed("update")?;
+        }
+
+        if let Some(hook) = self.on_open.as_ref().filter(|_| !flags.contains(OpenFlags::WRITE)) {
+            hook(&local);
+        }
+
         let file = OpenOptions::new()
             .read(flags.contains(OpenFlags::READ))
             .write(flags.contains(OpenFlags::WRITE))
@@ -301,6 +413,7 @@ impl russh_sftp::server::Handler for Sftp {
             .open(&local)
             .map_err(status)?;
         let handle = self.remember(Open::File(file));
+        self.paths.insert(handle.clone(), local.clone());
         if is_slow(&local) {
             self.slow.insert(handle.clone());
         }
@@ -308,7 +421,12 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(Handle { id, handle })
     }
 
-    async fn read(&mut self, id: u32, handle: String, offset: u64, length: u32) -> Result<Data, Self::Error> {
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, length: u32) -> Result<Data, Self::Error> {
+        if let Some(path) = self.paths.get(&handle) {
+            self.gate.pass(path, offset).await;
+        }
+
+        self.allowed("read")?;
         if self.slow.contains(&handle) {
             tokio::time::sleep(SLOW_READ).await;
         }
@@ -328,7 +446,12 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(Data { id, data })
     }
 
-    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+        if let Some(path) = self.paths.get(&handle) {
+            self.gate.pass(path, offset).await;
+        }
+
+        self.allowed("write")?;
         let Some(Open::File(file)) = self.handles.get_mut(&handle) else {
             return Err(StatusCode::Failure);
         };
@@ -338,13 +461,17 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(ok(id))
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         self.handles.remove(&handle);
         self.slow.remove(&handle);
+        self.paths.remove(&handle);
         Ok(ok(id))
     }
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+        self.look_at(&path);
+        self.allowed("stat")?;
+        self.allowed(&format!("stat {path}"))?;
         Ok(Attrs {
             id,
             attrs: self.attributes(&self.local(&path))?,
@@ -352,13 +479,15 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, Self::Error> {
+        self.look_at(&path);
         Ok(Attrs {
             id,
             attrs: self.own_attributes(&self.local(&path))?,
         })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
+        self.allowed("fstat")?;
         match self.handles.get(&handle) {
             Some(Open::File(file)) => Ok(Attrs {
                 id,
@@ -376,13 +505,48 @@ impl russh_sftp::server::Handler for Sftp {
         }
 
         if let (Some(uid), Some(gid)) = (attributes.uid, attributes.gid) {
-            self.owners.insert(local, (uid, gid));
+            self.owners.insert(local.clone(), (uid, gid));
+        }
+
+        // Die Änderungszeit geht wirklich an die Datei – das kann jedes Dateisystem, anders als Unix-Rechte.
+        match (attributes.mtime, self.times) {
+            (Some(_), TimeSetting::Unknown) => return Err(StatusCode::OpUnsupported),
+            (Some(_), TimeSetting::Refuses) => return Err(StatusCode::PermissionDenied),
+            (Some(_), TimeSetting::RefusesForeign)
+                if local
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("foreign")) =>
+            {
+                return Err(StatusCode::PermissionDenied);
+            }
+            (Some(_), TimeSetting::Vanishes) => {
+                let _ = fs::remove_file(&local);
+                return Err(StatusCode::Failure);
+            }
+            _ => {}
+        }
+
+        if let Some(mtime) = attributes.mtime
+            && matches!(self.times, TimeSetting::Sets | TimeSetting::RefusesForeign)
+        {
+            OpenOptions::new()
+                .write(true)
+                .open(&local)
+                .and_then(|file| {
+                    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(u64::from(mtime)))
+                })
+                .map_err(status)?;
         }
 
         Ok(ok(id))
     }
 
-    async fn fsetstat(&mut self, id: u32, _handle: String, _attributes: FileAttributes) -> Result<Status, Self::Error> {
+    async fn fsetstat(
+        &mut self,
+        id: u32,
+        _handle: SftpHandle,
+        _attributes: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         Ok(ok(id))
     }
 
@@ -441,6 +605,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn rename(&mut self, id: u32, old_path: String, new_path: String) -> Result<Status, Self::Error> {
+        self.allowed("rename")?;
         let target = self.local(&new_path);
         // Wie SFTP v3: Umbenennen überschreibt nicht.
         if target.exists() {
@@ -458,7 +623,7 @@ mod tests {
 
     #[test]
     fn paths_cannot_leave_the_root() {
-        let sftp = Sftp::new(PathBuf::from("root"));
+        let sftp = Sftp::new(PathBuf::from("root"), TimeSetting::Sets, None, Refuses::default());
         assert_eq!(sftp.local("/"), PathBuf::from("root"));
         assert_eq!(sftp.local("/a/./b"), PathBuf::from("root").join("a").join("b"));
         assert_eq!(
@@ -466,5 +631,18 @@ mod tests {
             PathBuf::from("root").join("etc").join("passwd")
         );
         assert_eq!(sftp.local("a/../.."), PathBuf::from("root"));
+
+        // Was unter Windows aus der Wurzel führte, führt dort nirgends hin; unter Unix sind es Namen wie andere.
+        for path in ["/..\\..\\x", "/a\\b", "/C:x", "/C:\\Windows", "/a/b:c"] {
+            let local = sftp.local(path);
+            let expected = match cfg!(windows) {
+                true => PathBuf::from("root").join("\0"),
+                false => PathBuf::from("root").join(path.trim_start_matches('/')),
+            };
+            assert_eq!(local, expected, "{path}");
+            if cfg!(windows) {
+                assert!(fs::metadata(&local).is_err(), "{path}");
+            }
+        }
     }
 }

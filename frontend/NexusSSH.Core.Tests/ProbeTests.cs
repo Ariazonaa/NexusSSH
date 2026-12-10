@@ -45,6 +45,10 @@ public sealed class ProbeTests
     {
         Assert.Contains("✓ Host key known (ssh-ed25519, SHA256:abc)", ProbeWording.Lines(Good with { KeyState = ProbeReport.Trusted }));
         Assert.Contains(ProbeWording.Lines(Good with { KeyState = ProbeReport.Changed }), line => line.StartsWith("✗ The host key differs", StringComparison.Ordinal));
+        // Eine known_hosts ließ sich nicht lesen: weder „unbekannt“ (eine Entwarnung) noch „ein anderer“ (das stimmt nicht).
+        Assert.Contains(
+            "✗ The host key cannot be checked: a known_hosts file could not be read (ssh-ed25519, SHA256:abc) – you will be warned when connecting",
+            ProbeWording.Lines(Good with { KeyState = "unreadable" }));
     }
 
     [Fact]

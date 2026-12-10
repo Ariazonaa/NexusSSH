@@ -10,13 +10,15 @@ use std::time::{Duration, Instant};
 
 use russh_sftp::client::SftpSession;
 use tokio::runtime::Runtime;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
 use crate::hostkeys::HostKeys;
 use crate::profiles::{ChainError, ProfileStore};
-use crate::protocol::{Answer, CloseReason, Entry, Event, ProfileInfo, Request, Response, SessionState, TreeEntry};
-use crate::secrets::{SecretStore, passphrase_key};
+use crate::protocol::{
+    Answer, CloseReason, Entry, Event, ProfileInfo, Request, Response, SessionState, TreeEntry, UnlockState,
+};
+use crate::secrets::{Kind, Saved, SecretId, SecretStore, UnlockStatus};
 use crate::session::{self, Command, Link, Route};
 use crate::transfers::{self, Halt, Job};
 use crate::{authkeys, exec, keys, plugins, sftp, sftp::Failure, sshconfig};
@@ -70,7 +72,14 @@ pub struct Core {
 
 struct SessionEntry {
     commands: mpsc::UnboundedSender<Command>,
+    /// Ob die Ausgabe angehalten ist. Nicht in der Schlange der Befehle: Angehalten kann ein Befehl davor auf den Leser
+    /// warten – und der auf „weiter“.
+    flow: watch::Sender<bool>,
     task: AbortHandle,
+    profile_id: String,
+    host: String,
+    /// Der Rechner als Ziel von Transfers.
+    side: crate::targets::Side,
 }
 
 struct PendingPrompt {
@@ -115,8 +124,8 @@ pub(crate) struct Shared {
     pub(crate) tls_trust: crate::ftp::TlsTrust,
     pub(crate) ssh_dir: Option<PathBuf>,
     pub(crate) agent: Option<String>,
-    /// Wo der X-Server dieses Rechners lauscht; `None` = Display 0. Die App kann das Display ändern (`x11.display`).
-    pub(crate) x11: Mutex<Option<String>>,
+    /// Wo der X-Server dieses Rechners lauscht. Die App kann das Display ändern (`x11.display`).
+    pub(crate) x11: Mutex<crate::x11::Server>,
     /// Lebenszeichen für Profile ohne eigene Angabe: Abstand in Sekunden (0 = keine) und wie viele unbeantwortet
     /// bleiben dürfen (`keepalive.set`).
     pub(crate) keepalive: Mutex<(u32, u32)>,
@@ -218,6 +227,100 @@ impl Shared {
             .cloned()
     }
 
+    /// Das gespeicherte Passwort eines Profils, wenn es für sein Ziel gespeichert ist. Das Profil einer Sitzung kann älter
+    /// sein als das gespeicherte; vergessen wird nur, was auch zu dem nicht passt.
+    pub(crate) fn saved_password(&self, profile: &crate::profiles::Profile) -> Option<Saved> {
+        let saved = self.secrets.saved_password(profile, &|| {
+            lock(&self.profiles)
+                .list()
+                .iter()
+                .find(|saved| saved.id == profile.id)
+                .map(crate::secrets::target_of)
+        });
+        saved.unwrap_or_else(|message| {
+            self.secret_not_removed(message);
+            None
+        })
+    }
+
+    /// Wie [`Self::saved_password`], wartet aber bei gesperrtem Schlüsselbund auf das Entsperren (solange `gone`
+    /// nicht fertig wird) und liest danach einmal neu. `Err(())`: `gone` wurde während des Wartens fertig.
+    pub(crate) async fn saved_password_waiting(
+        &self,
+        profile: &crate::profiles::Profile,
+        gone: impl Future<Output = ()>,
+    ) -> Result<Option<Saved>, ()> {
+        let Some(mut watcher) = self.secrets.unlock_status() else {
+            return Ok(self.saved_password(profile));
+        };
+        let before = *watcher.borrow();
+        if let Some(saved) = self.saved_password(profile) {
+            return Ok(Some(saved));
+        }
+
+        if wait_for_unlock(&mut watcher, before, gone).await? {
+            return Ok(self.saved_password(profile));
+        }
+
+        Ok(None)
+    }
+
+    /// Wie [`SecretStore::saved_passphrase`], wartet aber bei gesperrtem Schlüsselbund auf das Entsperren.
+    pub(crate) async fn saved_passphrase_waiting(
+        &self,
+        profile_id: &str,
+        gone: impl Future<Output = ()>,
+    ) -> Result<Option<Saved>, ()> {
+        let Some(mut watcher) = self.secrets.unlock_status() else {
+            return Ok(self.secrets.saved_passphrase(profile_id));
+        };
+        let before = *watcher.borrow();
+        if let Some(saved) = self.secrets.saved_passphrase(profile_id) {
+            return Ok(Some(saved));
+        }
+
+        if wait_for_unlock(&mut watcher, before, gone).await? {
+            return Ok(self.secrets.saved_passphrase(profile_id));
+        }
+
+        Ok(None)
+    }
+
+    /// Stößt vor einer Geheimnisfrage mit „Speichern“ das Entsperren an und wartet, solange der Schlüsselbund
+    /// entsperrt wird – damit nicht zwei Fragen zugleich aufgehen. `Err(())`: `gone` wurde während des Wartens fertig.
+    pub(crate) async fn prepare_secret_prompt(&self, gone: impl Future<Output = ()>) -> Result<(), ()> {
+        let Some(mut watcher) = self.secrets.unlock_status() else {
+            self.secrets.soon_needed();
+            return Ok(());
+        };
+        let before = *watcher.borrow();
+        self.secrets.soon_needed();
+        let _ = wait_for_unlock(&mut watcher, before, gone).await?;
+        Ok(())
+    }
+
+    /// Vergisst ein gespeichertes Geheimnis, das nicht stimmte.
+    pub(crate) fn reject_secret(&self, kind: Kind, profile: &str, id: Option<SecretId>) {
+        if let Err(message) = self.secrets.reject(kind, profile, id) {
+            self.secret_not_removed(message);
+        }
+    }
+
+    /// Vergisst, was zu einem Profil gespeichert ist – und sagt es, wenn das nicht ging: Wer etwas löscht, verlässt
+    /// sich darauf.
+    fn forget_secrets(&self, profile: &str) {
+        if let Err(message) = crate::secrets::forget_all(&*self.secrets, profile) {
+            self.secret_not_removed(message);
+        }
+    }
+
+    fn secret_not_removed(&self, message: String) {
+        self.emit(Event::Warning {
+            code: "secret_not_removed",
+            message,
+        });
+    }
+
     pub(crate) fn emit(&self, event: Event) {
         if let Ok(json) = serde_json::to_string(&event) {
             self.sink.event(&json);
@@ -269,14 +372,33 @@ impl Shared {
         Quiet { shared: self, session }
     }
 
-    /// Stellt dem Benutzer eine Rückfrage und wartet auf die Antwort. `None`, wenn sie nie kommt, weil die
-    /// Sitzung vorher endet.
-    pub(crate) async fn ask(&self, session: u64, build: impl FnOnce(u64) -> Event) -> Option<Answer> {
+    /// Stellt dem Benutzer eine Rückfrage und wartet auf die Antwort – solange es die Verbindung gibt, für die gefragt
+    /// wird: Wird `gone` fertig, zieht der Kern die Frage zurück (`prompt.withdrawn`). `None`, wenn die Antwort nie
+    /// kommt, also auch dann.
+    pub(crate) async fn ask(
+        &self,
+        session: u64,
+        gone: impl Future<Output = ()>,
+        build: impl FnOnce(u64) -> Event,
+    ) -> Option<Answer> {
         let prompt = self.next_prompt.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
         lock(&self.prompts).insert(prompt, PendingPrompt { session, reply });
         self.emit(build(prompt));
-        answer.await.ok()
+        let mut answer = std::pin::pin!(answer);
+        tokio::select! {
+            biased;
+            answer = &mut answer => return answer.ok(),
+            () = gone => {}
+        }
+
+        // Kam die Antwort im selben Augenblick, gilt sie.
+        if lock(&self.prompts).remove(&prompt).is_none() {
+            return answer.await.ok();
+        }
+
+        self.emit(Event::PromptWithdrawn { session, prompt });
+        None
     }
 
     /// Die stehende Verbindung einer anderen Sitzung zum Mitbenutzen – nur, wenn sie zum selben Profil gehört
@@ -436,10 +558,8 @@ impl Shared {
     }
 
     /// Wo der X-Server dieses Rechners lauscht – Display 0, wenn die App kein anderes eingestellt hat.
-    pub(crate) fn x_server(&self) -> String {
-        lock(&self.x11)
-            .clone()
-            .unwrap_or_else(|| crate::x11::DEFAULT_SERVER.to_owned())
+    pub(crate) fn x_server(&self) -> crate::x11::Server {
+        lock(&self.x11).clone()
     }
 
     fn exec_result(&self, request: u64, result: Result<exec::Answer, Failure>) {
@@ -642,17 +762,27 @@ impl Shared {
 impl Core {
     /// Startet den Kern. Scheitert nur, wenn der Datenordner nicht nutzbar ist.
     pub fn new(config: CoreConfig, secrets: Arc<dyn SecretStore>, sink: Arc<dyn EventSink>) -> Result<Self, String> {
-        std::fs::create_dir_all(&config.data_dir)
+        crate::folder::create_private(&config.data_dir)
             .map_err(|error| format!("cannot create {}: {error}", config.data_dir.display()))?;
         let (mut profiles, set_aside) = ProfileStore::load(config.data_dir.join("profiles.json"))
             .map_err(|error| format!("cannot read profiles.json: {error}"))?;
 
+        // Vor dem Abräumen vorläufiger Profile abonnieren: Ein dabei gestartetes Entsperren (oder eines, das schon
+        // vorher lief) geht sonst an `watch_secrets` vorbei.
+        let persistent = secrets.persistent();
+        let unlock_events = secrets.unlock_events();
+        let initially_unlocking = secrets
+            .unlock_status()
+            .is_some_and(|status| status.borrow().state == Some(UnlockState::Unlocking));
+
         // Vorläufige Profile („Schnellverbinden“) eines Laufs, der nicht ordentlich endete: weg damit, samt dem, was
-        // im Schlüsselbund zu ihnen liegt.
-        for id in profiles.drop_transient() {
-            crate::secrets::forget_password(&*secrets, &id);
-            secrets.delete(&passphrase_key(&id));
-        }
+        // im Schlüsselbund zu ihnen liegt. Gilt davon noch etwas, bleibt das Profil bis zum nächsten Start.
+        let mut left = Vec::new();
+        let gone = profiles.drop_transient(|id| secrets.revoke(id).map_err(|message| left.push(message)).is_ok());
+        left.extend(
+            gone.iter()
+                .filter_map(|id| crate::secrets::forget_all(&*secrets, id).err()),
+        );
 
         // Zuerst, bevor irgendetwas ein Profil ändern kann: Jedes gespeicherte Passwort gehört zu dem Ziel, das
         // sein Profil jetzt hat (Passwörter aus einer älteren Version tragen den Vermerk noch nicht).
@@ -682,7 +812,10 @@ impl Core {
             tls_trust: crate::ftp::TlsTrust::load(config.data_dir.join("tls_trust.json")),
             ssh_dir: config.ssh_dir,
             agent: config.agent,
-            x11: Mutex::new(config.x11),
+            x11: Mutex::new(match config.x11 {
+                Some(address) => crate::x11::Server::Address(address),
+                None => crate::x11::Server::Display(0),
+            }),
             keepalive: Mutex::new(crate::profiles::KEEPALIVE_DEFAULT),
             unlocked: crate::unlocked::Unlocked::default(),
             transfer_slots: transfers::Slots::default(),
@@ -714,6 +847,18 @@ impl Core {
         }
 
         runtime.spawn(watch_config(Arc::downgrade(&shared)));
+        for message in left {
+            shared.secret_not_removed(message);
+        }
+
+        if persistent.is_some() || unlock_events.is_some() || initially_unlocking {
+            runtime.spawn(watch_secrets(
+                Arc::downgrade(&shared),
+                persistent,
+                unlock_events,
+                initially_unlocking,
+            ));
+        }
 
         Ok(Self {
             runtime: Some(runtime),
@@ -741,28 +886,39 @@ impl Core {
     fn handle(&self, request: Request) -> Response {
         let shared = &self.shared;
         match request {
-            Request::ProfilesList => Response {
-                ok: true,
-                profiles: Some(
-                    lock(&shared.profiles)
-                        .list()
-                        .iter()
-                        .map(|profile| ProfileInfo {
-                            // Ein Passwort, das zu einem anderen Ziel gehört, zählt nicht – und ist danach vergessen.
-                            saved_secret: crate::secrets::saved_password(&*shared.secrets, profile).is_some()
-                                || shared.secrets.get(&passphrase_key(&profile.id)).is_some(),
-                            profile: profile.clone(),
-                        })
-                        .collect(),
-                ),
-                ..Response::default()
-            },
-
-            Request::SecretsForget { id } => {
-                crate::secrets::forget_password(&*shared.secrets, &id);
-                shared.secrets.delete(&passphrase_key(&id));
-                Response::ok()
+            Request::ProfilesList => {
+                // Unter dem Schloss der Profile: Was dabei vergessen wird, gehört zu dem Stand, der gerade gilt. Den
+                // Schlüsselbund von Linux fragt die Liste nicht.
+                let profiles = lock(&shared.profiles);
+                let saved = crate::secrets::have_saved(&*shared.secrets, profiles.list());
+                Response {
+                    ok: true,
+                    profiles: Some(
+                        profiles
+                            .list()
+                            .iter()
+                            .zip(saved)
+                            .map(|(profile, saved_secret)| ProfileInfo {
+                                profile: profile.clone(),
+                                saved_secret,
+                            })
+                            .collect(),
+                    ),
+                    secrets_persistent: shared.secrets.persistent().map(|persistent| *persistent.borrow()),
+                    secrets_unlocking: shared
+                        .secrets
+                        .unlock_status()
+                        .is_some_and(|status| status.borrow().state == Some(UnlockState::Unlocking))
+                        .then_some(true),
+                    ..Response::default()
+                }
             }
+
+            // Wer etwas vergessen lässt, erfährt in der Antwort, dass es nicht ging – und nur dort, sonst stünde es zweimal da.
+            Request::SecretsForget { id } => match crate::secrets::forget_all(&*shared.secrets, &id) {
+                Ok(()) => Response::ok(),
+                Err(message) => Response::error("secret_not_removed", message),
+            },
 
             Request::ProfilesSave { profile } => {
                 let profile = match (*profile).normalized() {
@@ -789,15 +945,27 @@ impl Core {
                 }
             }
 
-            Request::ProfilesDelete { id } => match lock(&shared.profiles).delete(&id) {
-                Ok(_) => {
-                    // Mit dem Profil gehen auch seine Geheimnisse – sonst blieben sie verwaist im Schlüsselbund.
-                    crate::secrets::forget_password(&*shared.secrets, &id);
-                    shared.secrets.delete(&passphrase_key(&id));
-                    Response::ok()
+            Request::ProfilesDelete { id } => {
+                // Zuerst gilt nichts mehr, was dazu gespeichert ist: Bliebe es nach einem Absturz gültig, bekäme es das
+                // nächste Profil mit dieser Kennung und diesem Ziel. Geht das nicht, bleibt auch das Profil, für den
+                // nächsten Versuch.
+                if let Err(message) = shared.secrets.revoke(&id) {
+                    return Response::error("secret_not_removed", message);
                 }
-                Err(error) => Response::error("storage", error.to_string()),
-            },
+
+                let mut profiles = lock(&shared.profiles);
+                match profiles.delete(&id) {
+                    Ok(_) => {
+                        // Unter Linux kann das auf den Schlüsselbund warten; die Profile tun es nicht.
+                        #[cfg(target_os = "linux")]
+                        drop(profiles);
+                        // Mit dem Profil gehen auch seine Geheimnisse – sonst blieben sie verwaist im Schlüsselbund.
+                        shared.forget_secrets(&id);
+                        Response::ok()
+                    }
+                    Err(error) => Response::error("storage", error.to_string()),
+                }
+            }
 
             Request::SessionOpen {
                 session,
@@ -837,7 +1005,13 @@ impl Core {
                     return Response::error("session_exists", session.to_string());
                 }
 
+                let host = chain.last().map(|profile| profile.host.clone()).unwrap_or_default();
+                let steps = chain
+                    .iter()
+                    .map(|step| (step.user.as_str(), step.host.as_str(), step.port));
+                let side = crate::targets::Side::new(steps);
                 let (commands, receiver) = mpsc::unbounded_channel();
+                let (flow, paused) = watch::channel(false);
                 let task = runtime.spawn(session::run(
                     Arc::clone(shared),
                     session,
@@ -846,12 +1020,17 @@ impl Core {
                     (cols.max(1), rows.max(1)),
                     crate::mosh::prediction(mosh_predict.as_deref()),
                     receiver,
+                    paused,
                 ));
                 sessions.insert(
                     session,
                     SessionEntry {
                         commands,
+                        flow,
                         task: task.abort_handle(),
+                        profile_id,
+                        host,
+                        side,
                     },
                 );
                 Response::ok()
@@ -1018,6 +1197,7 @@ impl Core {
                 path,
                 exclude,
                 excluded,
+                exact_times,
             } => {
                 // Ein Muster, das keines sein kann: lieber gar nicht antworten als etwas anderes auslassen.
                 let Some(exclude) = crate::excludes::Excludes::new(&exclude.unwrap_or_default()) else {
@@ -1029,7 +1209,10 @@ impl Core {
 
                 let shared = Arc::clone(shared);
                 runtime.spawn(async move {
-                    shared.sftp_tree(request, transfers::tree(&sftp, &path, &exclude, excluded).await);
+                    shared.sftp_tree(
+                        request,
+                        transfers::tree(&sftp, &path, &exclude, excluded, exact_times).await,
+                    );
                 });
                 Response::ok()
             }
@@ -1489,6 +1672,7 @@ impl Core {
                 resume,
                 limit,
                 keep,
+                preserve,
             } => {
                 let (Some(sftp), Some(runtime)) = (lock(&shared.sftp).get(&session).cloned(), &self.runtime) else {
                     return Response::error("no_sftp", session.to_string());
@@ -1510,6 +1694,29 @@ impl Core {
                         return Response::error("bad_request", "a relay needs a target session");
                     }
                     _ => None,
+                };
+
+                // Ohne die Sitzung, zu der er gehört, beginnt kein Transfer: Endet sie gerade, ist ihr Kanal schon so gut wie
+                // zu, und die Spur wüsste nicht, an welchem Server er lief.
+                let server_of = |session| {
+                    lock(&shared.sessions)
+                        .get(&session)
+                        .map(|entry| (entry.profile_id.clone(), entry.host.clone(), entry.side.clone()))
+                };
+                let Some((profile, host, here)) = server_of(session) else {
+                    return Response::error("no_sftp", session.to_string());
+                };
+                let from = match direction {
+                    crate::protocol::Direction::Upload => String::new(),
+                    _ => here.server.clone(),
+                };
+                let (target, side) = match (direction, relay.as_ref().and(target_session)) {
+                    (_, Some(target)) => match server_of(target) {
+                        Some((target, _, side)) => (Some(target), side),
+                        None => return Response::error("no_sftp", target.to_string()),
+                    },
+                    (crate::protocol::Direction::Upload, None) => (None, here),
+                    _ => (None, crate::targets::Side::default()),
                 };
 
                 let mut transfers = lock(&shared.transfers);
@@ -1535,9 +1742,15 @@ impl Core {
                         only,
                         exclude,
                         relay,
+                        profile: Some(profile),
+                        host: Some(host),
+                        target,
                         resume,
                         limit,
                         keep,
+                        preserve,
+                        side,
+                        from,
                     },
                     halted,
                 ));
@@ -1558,7 +1771,14 @@ impl Core {
             Request::TransferRetain { jobs } => {
                 let keys: Vec<transfers::Key> = jobs
                     .into_iter()
-                    .map(|job| (job.direction, PathBuf::from(job.local), job.remote, job.name))
+                    .map(|job| transfers::Key {
+                        direction: job.direction,
+                        local: PathBuf::from(job.local),
+                        remote: job.remote,
+                        name: job.name,
+                        profile: job.profile,
+                        target: job.target,
+                    })
                     .collect();
                 shared.trails.retain(&keys);
                 Response::ok()
@@ -1668,7 +1888,7 @@ impl Core {
                     return Response::error("invalid_display", display.to_string());
                 }
 
-                *lock(&shared.x11) = Some(crate::x11::server_of(display));
+                *lock(&shared.x11) = crate::x11::Server::Display(display);
                 Response::ok()
             }
 
@@ -1717,7 +1937,7 @@ impl Core {
 
             Request::SessionFlow { session, paused } => match lock(&shared.sessions).get(&session) {
                 Some(entry) => {
-                    let _ = entry.commands.send(Command::Flow(paused));
+                    entry.flow.send_replace(paused);
                     Response::ok()
                 }
                 None => Response::error("unknown_session", session.to_string()),
@@ -2090,6 +2310,120 @@ const TRANSFERS_END: Duration = Duration::from_secs(3);
 
 /// So oft wird nachgesehen, ob sich `~/.ssh/config` geändert hat.
 const CONFIG_CHECK: Duration = Duration::from_secs(3);
+
+/// Wartet, bis ein laufendes (oder seit `before` begonnenes) Entsperren des Schlüsselbunds beendet ist.
+/// `Ok(true)`: entsperrt, Geheimnis kann gelesen werden. `Ok(false)`: kein Entsperren oder abgelehnt/Frist.
+/// `Err(())`: `gone` wurde fertig (die Verbindung endete während des Wartens).
+async fn wait_for_unlock(
+    watcher: &mut watch::Receiver<UnlockStatus>,
+    before: UnlockStatus,
+    gone: impl Future<Output = ()>,
+) -> Result<bool, ()> {
+    let current = *watcher.borrow_and_update();
+    let state = if current.state == Some(UnlockState::Unlocking) {
+        let done = watcher.wait_for(|status| status.state != Some(UnlockState::Unlocking));
+        tokio::select! {
+            biased;
+            () = gone => return Err(()),
+            outcome = done => match outcome {
+                Ok(status) => status.state,
+                Err(_) => return Ok(false),
+            },
+        }
+    } else if current != before {
+        current.state
+    } else {
+        return Ok(false);
+    };
+
+    Ok(state == Some(UnlockState::Unlocked))
+}
+
+/// Nächste Meldung aus dem Schlüsselbund für [`watch_secrets`].
+enum SecretEvent {
+    Persistent(Result<(), watch::error::RecvError>),
+    Unlock(Result<UnlockState, broadcast::error::RecvError>),
+}
+
+/// Sagt der App, ob Gespeichertes das Programmende übersteht – am Anfang und bei jeder Änderung – und wann der
+/// Schlüsselbund entsperrt wird oder das Entsperren endet. Gemeldet wird aus dem Runtime des Kerns, nie aus dem
+/// Thread des Schlüsselbunds: Die App kann darauf gleich zurückfragen, und der Thread muss dann antworten können.
+async fn watch_secrets(
+    shared: Weak<Shared>,
+    mut persistent: Option<watch::Receiver<bool>>,
+    mut unlock: Option<broadcast::Receiver<UnlockState>>,
+    initially_unlocking: bool,
+) {
+    if let Some(persistent) = persistent.as_mut() {
+        let now = *persistent.borrow_and_update();
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        shared.emit(Event::SecretsPersistent { persistent: now });
+    }
+    let mut unlocking_reported = initially_unlocking;
+    if initially_unlocking {
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        shared.emit(Event::SecretsUnlock {
+            state: UnlockState::Unlocking,
+        });
+    }
+
+    while persistent.is_some() || unlock.is_some() {
+        let next_persistent = async {
+            match persistent.as_mut() {
+                Some(persistent) => persistent.changed().await,
+                None => std::future::pending().await,
+            }
+        };
+        let next_unlock = async {
+            match unlock.as_mut() {
+                Some(events) => events.recv().await,
+                None => std::future::pending().await,
+            }
+        };
+        let event = tokio::select! {
+            // `secrets.persistent` zuerst: Nach dem Entsperren erfährt die App erst, dass gespeichert werden kann,
+            // und dann, dass das Entsperren beendet ist.
+            biased;
+            changed = next_persistent => SecretEvent::Persistent(changed),
+            state = next_unlock => SecretEvent::Unlock(state),
+        };
+        match event {
+            SecretEvent::Persistent(Ok(())) => {
+                let Some(now) = persistent.as_mut().map(|watch| *watch.borrow_and_update()) else {
+                    continue;
+                };
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                shared.emit(Event::SecretsPersistent { persistent: now });
+            }
+            SecretEvent::Persistent(Err(_)) => persistent = None,
+            SecretEvent::Unlock(Ok(state)) => {
+                if state == UnlockState::Unlocking && unlocking_reported {
+                    continue;
+                }
+                unlocking_reported = state == UnlockState::Unlocking;
+                let Some(shared) = shared.upgrade() else {
+                    return;
+                };
+                // Vor dem Ende des Entsperrens eine schon vorliegende Änderung von `persistent` vorziehen.
+                if let Some(watch) = persistent.as_mut()
+                    && watch.has_changed().unwrap_or(false)
+                {
+                    let now = *watch.borrow_and_update();
+                    shared.emit(Event::SecretsPersistent { persistent: now });
+                }
+                shared.emit(Event::SecretsUnlock { state });
+            }
+            SecretEvent::Unlock(Err(broadcast::error::RecvError::Lagged(_))) => {}
+            SecretEvent::Unlock(Err(broadcast::error::RecvError::Closed)) => unlock = None,
+        }
+    }
+}
 
 /// Verknüpfte Profile folgen ihrer Datei auch, während die App läuft. Nachgesehen wird nur, solange es ein
 /// verknüpftes Profil gibt, und gelesen nur, wenn Größe oder Änderungszeit einer der Dateien anders ist – auch die

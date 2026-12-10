@@ -64,6 +64,17 @@ public sealed class AppSettings
     /// <summary>Das Fenster war zuletzt maximiert; Position und Größe bleiben die des normalen Fensters.</summary>
     public bool WindowMaximized { get; set; }
 
+    /// <summary>
+    /// Hell oder dunkel (<see cref="Appearance"/>). Nur unter Linux; unter Windows ist die App immer dunkel, und die
+    /// Vorgabe steht nicht in der Datei. Rechnereigen.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public AppearanceChoice Theme { get; set; }
+
+    /// <summary>Die Titelleiste zeichnet der Fenstermanager statt die App. Nur unter Linux, sonst wie <see cref="Theme"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SystemTitleBar { get; set; }
+
     /// <summary>Kennung des Farbschemas (<see cref="TerminalThemes"/>).</summary>
     public string TerminalTheme { get; set; } = TerminalThemes.DefaultId;
 
@@ -100,6 +111,9 @@ public sealed class AppSettings
     /// wer Cascadia Code oder Fira Code gewählt hat, sah sie schon.
     /// </summary>
     public bool TerminalLigatures { get; set; } = true;
+
+    /// <summary>So viele Zeilen behält jedes Terminal zum Zurückblättern und Suchen (<see cref="Scrollback"/>).</summary>
+    public int TerminalScrollback { get; set; } = Scrollback.Default;
 
     /// <summary>
     /// Eingefügten Text bereinigen: Steuerzeichen, unsichtbare Zeichen und der Zeilenumbruch am Ende fallen weg,
@@ -477,6 +491,12 @@ public sealed class AppSettings
     /// </summary>
     public ExistingRule TransferRule { get; set; } = ExistingRule.Ask;
 
+    /// <summary>
+    /// Übertragene Dateien behalten ihre Änderungszeit und zum Server hin ihre Rechte (von einem Rechner mit
+    /// Unix-Rechten, von Server zu Server). Aus wie bisher: Dann trägt eine Datei die Zeit der Übertragung.
+    /// </summary>
+    public bool TransferPreserve { get; set; }
+
     /// <summary>Beim Start prüfen, ob eine neuere Version vorliegt (eine Anfrage an GitHub, höchstens 1×/Tag).</summary>
     public bool CheckForUpdates { get; set; } = true;
 
@@ -535,6 +555,13 @@ public sealed class AppSettings
 
     public const int MaxMcpAllowedCommands = 500;
 
+    /// <summary>
+    /// Felder aus einer neueren Version (oder von Hand eingetragen), die diese Version nicht kennt: Sie bleiben beim Speichern
+    /// stehen. <see cref="JsonElement"/> statt <see cref="object"/> bleibt mit dem Source-Generator AOT-tauglich.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
+
     /// <summary>Holt von Hand bearbeitete oder beschädigte Werte in den erlaubten Bereich zurück.</summary>
     public AppSettings Sanitize()
     {
@@ -566,6 +593,7 @@ public sealed class AppSettings
             ? TerminalTheme
             : TerminalThemes.Find(TerminalTheme, CustomThemes).Id;
         Accent = AccentColors.Find(Accent).Id;
+        Theme = Enum.IsDefined(Theme) ? Theme : AppearanceChoice.Dark;
         TerminalFont = TerminalThemes.Font(TerminalFont);
         Highlights = TerminalHighlights.Limit(Highlights);
         TerminalFontSize = Math.Clamp(TerminalFontSize, TerminalThemes.MinFontSize, TerminalThemes.MaxFontSize);
@@ -575,6 +603,7 @@ public sealed class AppSettings
         TerminalBackgroundDim = TerminalBackdrop.Dim(TerminalBackgroundDim);
         TerminalLineHeight = TerminalLook.Height(TerminalLineHeight);
         TerminalLetterSpacing = TerminalLook.Spacing(TerminalLetterSpacing);
+        TerminalScrollback = Scrollback.Lines(TerminalScrollback);
         if (!Enum.IsDefined(Language))
         {
             Language = AppLanguage.Auto;
@@ -758,29 +787,135 @@ public sealed record Snippet(string Name, string Text, bool Run, string Folder =
 }
 
 /// <summary>Liest und schreibt <c>settings.json</c>. Eine fehlende oder kaputte Datei ergibt die Standardwerte.</summary>
-public sealed class SettingsStore(string path)
+/// <param name="keepUnreadable">
+/// Eine Datei, die da ist und sich nicht lesen lässt, vor dem ersten Speichern beiseitelegen statt sie zu überschreiben
+/// (<see cref="Unreadable"/>). Nur unter Linux; die Windows-App macht davon keinen Gebrauch.
+/// </param>
+public sealed class SettingsStore(string path, bool keepUnreadable = false)
 {
+    /// <summary>Die Datei ist da, ließ sich beim letzten <see cref="Load"/> aber nicht lesen.</summary>
+    public bool Unreadable { get; private set; }
+
+    /// <summary>Warum die beiseitegelegte Datei beim letzten <see cref="Save"/> nicht privat zu bekommen war; sonst <c>null</c>.</summary>
+    public Exception? NotPrivate { get; private set; }
+
+    /// <summary>Wie eine beiseitegelegte Datei privat wird; die Tests lassen es scheitern.</summary>
+    internal Action<string> MakePrivate { get; set; } = SetPrivate;
+
+    private static void SetPrivate(string file)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
     public AppSettings Load()
     {
+        Unreadable = false;
         try
         {
             using var stream = File.OpenRead(path);
-            return (JsonSerializer.Deserialize(stream, SettingsJsonContext.Default.AppSettings) ?? new AppSettings()).Sanitize();
+            if (JsonSerializer.Deserialize(stream, SettingsJsonContext.Default.AppSettings) is { } settings)
+            {
+                return settings.Sanitize();
+            }
+
+            Unreadable = keepUnreadable;
+            return new AppSettings().Sanitize();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
+            // Ein Verweis, der nirgends hinführt, ist da: Sein Ziel kann nur gerade nicht eingehängt sein.
+            Unreadable = keepUnreadable && (e is not (FileNotFoundException or DirectoryNotFoundException) || IsLink(path));
             return new AppSettings();
         }
     }
 
-    /// <summary>Schreibt erst in eine Nachbardatei und tauscht dann – ein Absturz mitten im Schreiben lässt die alte Datei heil.</summary>
-    public void Save(AppSettings settings)
+    /// <summary>Der Text der Datei, wie er dasteht; <c>null</c>, wenn es sie nicht gibt oder sie sich nicht lesen lässt.</summary>
+    public string? ReadText()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Schreibt erst in eine Nachbardatei und tauscht dann – ein Absturz mitten im Schreiben lässt die alte Datei heil.</summary>
+    public void Save(AppSettings settings) => Save(Serialize(settings));
+
+    /// <summary>Was <see cref="Save(AppSettings)"/> schreiben würde.</summary>
+    public static string Serialize(AppSettings settings) => JsonSerializer.Serialize(settings, SettingsJsonContext.Default.AppSettings);
+
+    /// <summary>
+    /// Schreibt den Text aus <see cref="Serialize"/>, wie <see cref="Save(AppSettings)"/>: Unter Unix gehört die Datei danach dem
+    /// Benutzer allein, auch wenn sie vorher offener war (wie bei <see cref="Services.DataFolder.Replace"/>).
+    /// </summary>
+    public void Save(string text)
+    {
+        Services.DataFolder.Create(Path.GetDirectoryName(path)!);
+        NotPrivate = null;
         var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(settings, SettingsJsonContext.Default.AppSettings));
+        Services.DataFolder.WriteFile(temp, text);
+
+        // Erst jetzt: Scheitert das Schreiben, liegt die alte Datei noch da, wo sie war.
+        if (Unreadable)
+        {
+            PutAside();
+        }
+
         File.Move(temp, path, overwrite: true);
     }
+
+    // Umbenannt, nicht kopiert: So bleibt auch eine Datei erhalten, die sich gar nicht öffnen lässt. Scheitert es, wirft
+    // es, und geschrieben wird nichts.
+    private void PutAside()
+    {
+        // Der Benutzer kann sie inzwischen selbst weggenommen haben.
+        if (!Exists(path))
+        {
+            Unreadable = false;
+            return;
+        }
+
+        for (var number = 1; ; number++)
+        {
+            var aside = $"{path}.unreadable-{number}";
+            if (Exists(aside))
+            {
+                continue;
+            }
+
+            File.Move(path, aside, overwrite: false);
+            Unreadable = false;
+
+            // Nur die Datei selbst: Bei einem Verweis gälte es dem, auf den er zeigt.
+            if (IsLink(aside))
+            {
+                return;
+            }
+
+            try
+            {
+                MakePrivate(aside);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Sie gehört jemand anderem: Das kostet nicht die Einstellungen dieser Sitzung. Der Aufrufer sagt es.
+                NotPrivate = e;
+            }
+
+            return;
+        }
+    }
+
+    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path) || IsLink(path);
+
+    private static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null;
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]

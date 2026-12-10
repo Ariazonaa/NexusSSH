@@ -16,6 +16,7 @@ struct Files {
     remote: PathBuf,
     /// Der lokale Rechner des Benutzers.
     local: PathBuf,
+    profile: String,
     next_request: std::cell::Cell<u64>,
 }
 
@@ -98,6 +99,7 @@ impl Files {
             fixture,
             remote,
             local,
+            profile,
             next_request: std::cell::Cell::new(1),
         }
     }
@@ -166,9 +168,13 @@ impl Files {
                 ..with_password()
             },
         );
+        // Dasselbe Profil: Daran erkennt der Kern, dass es derselbe Server ist.
         let profile = self
             .fixture
-            .profile(json!({ "name": "wieder da", "port": server.address.port() }));
+            .profile(json!({ "id": self.profile, "port": server.address.port() }));
+        assert_eq!(profile, self.profile);
+        // Das Passwort gilt nur für den Port, für den es gespeichert wurde.
+        self.fixture.secrets.delete(&nexus_core::secrets::target_key(&profile));
         self.fixture
             .secrets
             .set(&password_key(&profile), "demo", "geheim")
@@ -806,6 +812,105 @@ fn a_file_uploads_byte_for_byte_and_reports_its_progress() {
     assert_eq!(states.first().map(String::as_str), Some("queued"));
     assert!(states.contains(&"running".to_owned()));
     assert_eq!(files.names("/www"), ["css", "backup.bin", "index.html"]);
+}
+
+/// Was aus dem Editor zurückgeht, ist ein Upload ohne `preserve` (die App nennt es dort nie): Eine Datei mit 0600 am Server bleibt
+/// 0600, auch wenn die lokale Kopie 0644 hat. Mit `preserve` gingen die Rechte der Kopie mit – das sieht dieser Test auch.
+#[test]
+fn an_upload_without_preserve_keeps_the_rights_of_the_file_on_the_server() {
+    let files = Files::connected();
+    write(files.remote.join("secret.conf"), "old");
+    files.done(json!({ "op": "sftp.chmod", "path": "/secret.conf", "mode": 0o600 }));
+    write(files.local.join("secret.conf"), "edited");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(files.local.join("secret.conf"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    files.start(1, "upload", &files.local.join("secret.conf"), "/");
+    assert_eq!(files.finished(1)["state"], "completed");
+    assert_eq!(
+        std::fs::read_to_string(files.remote.join("secret.conf")).unwrap(),
+        "edited"
+    );
+    assert_eq!(entry_of(&files, "/", "secret.conf")["permissions"], 0o600);
+
+    #[cfg(unix)]
+    {
+        files.fixture.ok(json!({
+            "op": "transfer.start", "session": 1, "transfer": 2, "direction": "upload",
+            "local": files.local.join("secret.conf"), "remote": "/", "preserve": true,
+        }));
+        assert_eq!(files.finished(2)["state"], "completed");
+        assert_eq!(entry_of(&files, "/", "secret.conf")["permissions"], 0o644);
+    }
+}
+
+/// Eine Pipe oder ein Gerät wird für einen Upload nie geöffnet – auch nicht hinter einem Verweis, und auch nicht, wenn die App sie
+/// selbst nennt (aus dem Dateimanager gezogen): Die Pipe hielte den Transfer für immer an, /dev/zero liefe ohne Ende.
+#[test]
+#[cfg(unix)]
+fn a_pipe_or_a_device_is_never_read_for_an_upload() {
+    let files = Files::connected();
+    let pipe = files.local.join("queue");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::fs::symlink(&pipe, files.local.join("link")).unwrap();
+
+    for (transfer, local) in [
+        (1, pipe.clone()),
+        (2, files.local.join("link")),
+        (3, PathBuf::from("/dev/zero")),
+    ] {
+        files.start(transfer, "upload", &local, "/");
+        let end = files.finished(transfer);
+        assert_eq!(end["state"], "failed", "{end}");
+        assert!(end["message"].as_str().unwrap().starts_with("not_a_file"), "{end}");
+    }
+
+    assert!(
+        !files.remote.join("queue").exists()
+            && !files.remote.join("link").exists()
+            && !files.remote.join("zero").exists()
+    );
+}
+
+/// Ein Verweis auf eine gewöhnliche Datei, oben genannt, geht als diese Datei hoch: ihr Inhalt, ihre Größe und mit `preserve` ihre
+/// Zeit – nicht die des Verweises.
+#[test]
+#[cfg(unix)]
+fn a_link_to_a_plain_file_uploads_the_file_it_points_to() {
+    const THEN: u64 = 1_700_000_000;
+    let files = Files::connected();
+    let real = files.local.join("real.txt");
+    write(&real, "the real content");
+    std::fs::File::options()
+        .write(true)
+        .open(&real)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(THEN))
+        .unwrap();
+    std::os::unix::fs::symlink(&real, files.local.join("alias.txt")).unwrap();
+
+    files.fixture.ok(json!({
+        "op": "transfer.start", "session": 1, "transfer": 1, "direction": "upload",
+        "local": files.local.join("alias.txt"), "remote": "/", "preserve": true,
+    }));
+    let end = files.finished(1);
+    assert_eq!(end["state"], "completed", "{end}");
+    assert_eq!(end["total"], 16, "{end}");
+
+    let uploaded = files.remote.join("alias.txt");
+    assert!(!std::fs::symlink_metadata(&uploaded).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(&uploaded).unwrap(), "the real content");
+    let modified = std::fs::metadata(&uploaded).unwrap().modified().unwrap();
+    assert_eq!(modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), THEN);
 }
 
 #[test]
@@ -1895,9 +2000,10 @@ fn a_folder_downloaded_again_does_not_load_what_is_already_here() {
     let mut continued = Vec::new();
     for name in &partials {
         let length = std::fs::metadata(target.join("album").join(name)).unwrap().len();
-        if length > 0 {
+        partly += length;
+        // Den letzten Block (256 KiB) vergleicht der neue Versuch; die Marke muss davor liegen.
+        if length > 256 * 1024 {
             mark(target.join("album").join(name));
-            partly += length;
             continued.push(name.trim_end_matches(".nexus-part").to_owned());
         }
     }
@@ -2154,7 +2260,7 @@ fn crashed_download(files: &mut Files, content: &[u8]) -> (PathBuf, u64) {
         .unwrap()
         .as_secs();
     let trails = json!({ "version": 1, "trails": [{
-        "direction": "download", "local": files.local, "remote": "/big.bin", "name": null,
+        "direction": "download", "local": files.local, "remote": "/big.bin", "name": null, "profile": files.profile,
         "files": { "/big.bin": {
             "source": { "size": content.len(), "modified": { "secs": modified, "nanos": 0 } },
             "reached": { "writing": { "partial": partial, "safe": safe } },
@@ -2221,7 +2327,7 @@ fn an_upload_continues_after_a_crash_from_what_the_server_has_and_the_trail_name
         .unwrap();
     let source = local.to_string_lossy().into_owned();
     let trails = json!({ "version": 1, "trails": [{
-        "direction": "upload", "local": local, "remote": "/", "name": null,
+        "direction": "upload", "local": local, "remote": "/", "name": null, "profile": files.profile,
         "files": { source: {
             "source": { "size": content.len(), "modified": { "secs": modified.as_secs(), "nanos": modified.subsec_nanos() } },
             "reached": { "sent": 23 * MIB },
@@ -2325,7 +2431,7 @@ fn what_a_broken_download_left_behind_goes_away_when_the_app_no_longer_lists_the
     let content = pattern(48 * MIB);
     let (left, partial, _server) = download_cut_off(&mut files, &content);
     write(files.local.join("bleibt.txt"), "bleibt");
-    let job = json!({ "direction": "download", "local": files.local, "remote": "/big.bin" });
+    let job = json!({ "direction": "download", "local": files.local, "remote": "/big.bin", "profile": files.profile });
     let other = json!({ "direction": "upload", "local": files.local.join("anderes"), "remote": "/", "name": "x" });
 
     // Solange die App den Transfer noch zeigt, bleibt liegen, womit er weitergehen kann – auch über einen Neustart.
@@ -2977,7 +3083,7 @@ fn a_folder_with_many_small_files_travels_completely_in_both_directions() {
 }
 
 #[test]
-fn a_file_that_fails_in_a_folder_stops_the_rest_and_leaves_no_partial_files() {
+fn a_file_that_fails_in_a_folder_stops_the_rest_and_keeps_only_what_arrived() {
     let files = Files::connected();
     for file in 0..60 {
         write(
@@ -2994,14 +3100,16 @@ fn a_file_that_fails_in_a_folder_stops_the_rest_and_leaves_no_partial_files() {
     let last = files.finished(1);
     assert_eq!(last["state"], "failed", "{last}");
 
-    // Was daneben schon lief, ist fertig geworden oder hat hinter sich aufgeräumt.
+    // Was daneben schon lief, ist fertig geworden oder hat hinter sich aufgeräumt. Nur was ganz ankam und seinen Platz
+    // nicht bekam, bleibt liegen: Ein neuer Versuch holt es nicht noch einmal.
     let names: Vec<String> = std::fs::read_dir(target.join("mixed"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert!(names.iter().all(|name| !name.ends_with(".nexus-part")), "{names:?}");
+    let partials: Vec<_> = names.iter().filter(|name| name.ends_with(".nexus-part")).collect();
+    assert_eq!(partials, ["f-30.bin.nexus-part"], "{names:?}");
     assert!(
-        names.len() < 61,
+        names.len() < 62,
         "nach dem Fehler beginnt keine neue Datei mehr: {names:?}"
     );
 }
@@ -3189,6 +3297,7 @@ fn real_server() -> Option<(Files, String)> {
         remote: fixture.directory.join("remote"),
         local: fixture.directory.join("local"),
         fixture,
+        profile,
         next_request: std::cell::Cell::new(1),
     };
     std::fs::create_dir_all(&files.local).unwrap();
@@ -3712,23 +3821,42 @@ fn a_new_attempt_between_two_servers_leaves_what_is_already_complete_at_the_targ
     let files = Files::connected();
     let other = files.fixture.directory.join("other");
     let _server = second_server(&files, &other);
-    let (first, second) = (pattern(MIB), pattern(2 * MIB));
+    let (first, second, third) = (pattern(2 * MIB), pattern(2 * MIB), pattern(32 * MIB));
     write(files.remote.join("set").join("a.bin"), &first);
     write(files.remote.join("set").join("deep").join("b.bin"), &second);
+    write(files.remote.join("set").join("deep").join("c.bin"), &third);
     write(files.remote.join("set").join("empty.txt"), "");
-
-    // Am Ziel liegt a.bin schon richtig; b.bin ist gleich groß, aber etwas anderes.
-    write(other.join("set").join("a.bin"), &first);
-    write(other.join("set").join("deep").join("b.bin"), vec![1u8; 2 * MIB]);
-    files.fixture.ok(json!({
+    let mut request = json!({
         "op": "transfer.start", "session": 1, "transfer": 1, "direction": "relay",
-        "local": "/", "remote": "/set", "target_session": 2, "resume": 1,
-    }));
+        "local": "/", "remote": "/set", "target_session": 2,
+    });
 
-    let end = files.finished(1);
+    // Der erste Versuch schafft die kleinen Dateien und wird in der großen angehalten.
+    files
+        .fixture
+        .ok(json!({ "op": "transfer.limit", "bytes_per_second": 8 * MIB }));
+    files.fixture.ok(request.clone());
+    files.reached(1, 12 * MIB);
+    files.fixture.ok(json!({ "op": "transfer.suspend" }));
+    assert_eq!(files.finished(1)["state"], "failed");
+    files
+        .fixture
+        .ok(json!({ "op": "transfer.limit", "bytes_per_second": 0 }));
+
+    // Am Ziel liegt a.bin richtig (die Marke zeigt, dass es nicht noch einmal geht); b.bin ist inzwischen gleich groß,
+    // aber etwas anderes.
+    mark(other.join("set").join("a.bin"));
+    write(other.join("set").join("deep").join("b.bin"), vec![1u8; 2 * MIB]);
+    request["transfer"] = json!(2);
+    request["resume"] = json!(1);
+    files.fixture.ok(request);
+
+    let end = files.finished(2);
     assert_eq!(end["state"], "completed", "{end}");
-    assert_eq!(files.resumed(1), Some(MIB as u64));
+    assert!(end["resumed"].as_u64().unwrap() > 2 * MIB as u64, "{end}");
+    assert!(is_marked(other.join("set").join("a.bin"), &first));
     assert!(std::fs::read(other.join("set").join("deep").join("b.bin")).unwrap() == second);
+    assert!(std::fs::read(other.join("set").join("deep").join("c.bin")).unwrap() == third);
     assert!(other.join("set").join("empty.txt").exists());
 }
 
@@ -4441,11 +4569,11 @@ fn a_folder_transfer_leaves_out_what_the_patterns_name() {
     arrived(&files.local.join("full"));
 
     // Von Server zu Server (hier: derselbe Server als Ziel).
+    std::fs::create_dir_all(files.remote.join("copy")).unwrap();
     files.fixture.ok(json!({
         "op": "transfer.start", "session": 1, "transfer": 3, "direction": "relay",
         "local": "/copy", "remote": "/full", "target_session": 1, "exclude": patterns,
     }));
-    std::fs::create_dir_all(files.remote.join("copy")).unwrap();
     let across = files.finished(3);
     assert_eq!(across["state"], "completed", "{across}");
     arrived(&files.remote.join("copy").join("full"));
@@ -4467,4 +4595,158 @@ fn a_folder_transfer_leaves_out_what_the_patterns_name() {
             .request(json!({ "op": "sftp.tree", "session": 1, "request": 999, "path": "/full", "exclude": bad }));
         assert_eq!(tree["error"], "invalid_exclude", "{tree}");
     }
+}
+
+/// Auf Wunsch (`preserve`) behalten übertragene Dateien ihre Änderungszeit – in jede Richtung, auch in Ordnern und von
+/// Server zu Server –, zum Server hin auch ihre Rechte. Ohne den Wunsch trägt das Ziel wie bisher die Zeit der
+/// Übertragung. Mit erhaltener Zeit heißt „gleiche überspringen“ gleich groß **und** gleich alt.
+#[test]
+fn with_preserve_files_keep_their_time_and_rights() {
+    const THEN: u64 = 1_700_000_000;
+    let files = Files::connected();
+    let aged = |path: &Path, content: &str, seconds: u64| {
+        write(path, content);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
+    };
+    let time_of = |path: &Path| {
+        std::fs::metadata(path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let transfer = |number: u64, direction: &str, local: &Path, remote: &str, extra: Value| {
+        let mut request = json!({
+            "op": "transfer.start", "session": 1, "transfer": number, "direction": direction,
+            "local": local, "remote": remote,
+        });
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        files.fixture.ok(request);
+        let end = files.finished(number);
+        assert_eq!(end["state"], "completed", "{end}");
+    };
+
+    // Hochladen: mit dem Wunsch die Zeit der Quelle, ohne ihn die der Übertragung.
+    aged(&files.local.join("kept.txt"), "kept", THEN);
+    aged(&files.local.join("plain.txt"), "plain", THEN);
+    transfer(
+        1,
+        "upload",
+        &files.local.join("kept.txt"),
+        "/",
+        json!({ "preserve": true }),
+    );
+    transfer(2, "upload", &files.local.join("plain.txt"), "/", json!({}));
+    assert_eq!(time_of(&files.remote.join("kept.txt")), THEN);
+    assert!(time_of(&files.remote.join("plain.txt")) > THEN + 1_000_000);
+
+    // Ein ganzer Ordner, Dateien tief darin eingeschlossen.
+    aged(&files.local.join("site").join("a.txt"), "a", THEN + 60);
+    aged(&files.local.join("site").join("deep").join("b.txt"), "b", THEN + 120);
+    transfer(3, "upload", &files.local.join("site"), "/", json!({ "preserve": true }));
+    assert_eq!(time_of(&files.remote.join("site").join("a.txt")), THEN + 60);
+    assert_eq!(
+        time_of(&files.remote.join("site").join("deep").join("b.txt")),
+        THEN + 120
+    );
+
+    // Herunterladen: die Zeit des Servers.
+    aged(&files.remote.join("from-server.txt"), "server", THEN + 3_600);
+    let down = files.local.join("down");
+    std::fs::create_dir_all(&down).unwrap();
+    transfer(4, "download", &down, "/from-server.txt", json!({ "preserve": true }));
+    assert_eq!(time_of(&down.join("from-server.txt")), THEN + 3_600);
+
+    // Mit erhaltener Zeit ist eine gleich große, aber später geänderte Datei am Ziel nicht mehr „gleich“: Sie wird
+    // ersetzt. Ohne den Wunsch bleibt sie stehen (nicht älter genügt dann).
+    aged(&files.remote.join("kept.txt"), "KEPT", THEN + 500);
+    transfer(
+        5,
+        "upload",
+        &files.local.join("kept.txt"),
+        "/",
+        json!({ "keep": "same" }),
+    );
+    assert_eq!(std::fs::read_to_string(files.remote.join("kept.txt")).unwrap(), "KEPT");
+    transfer(
+        6,
+        "upload",
+        &files.local.join("kept.txt"),
+        "/",
+        json!({ "keep": "same", "preserve": true }),
+    );
+    assert_eq!(std::fs::read_to_string(files.remote.join("kept.txt")).unwrap(), "kept");
+    assert_eq!(time_of(&files.remote.join("kept.txt")), THEN);
+
+    // Jetzt gleich groß und gleich alt: Ein neuer Transfer lässt sie stehen.
+    std::fs::write(files.remote.join("kept.txt"), "KEPT").unwrap();
+    aged(&files.remote.join("kept.txt"), "KEPT", THEN);
+    transfer(
+        7,
+        "upload",
+        &files.local.join("kept.txt"),
+        "/",
+        json!({ "keep": "same", "preserve": true }),
+    );
+    assert_eq!(std::fs::read_to_string(files.remote.join("kept.txt")).unwrap(), "KEPT");
+
+    // Unter Unix gehen auch die Rechte der lokalen Datei mit (unter Windows hat sie keine).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        aged(&files.local.join("script.sh"), "#!/bin/sh\n", THEN);
+        std::fs::set_permissions(files.local.join("script.sh"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        transfer(
+            8,
+            "upload",
+            &files.local.join("script.sh"),
+            "/",
+            json!({ "preserve": true }),
+        );
+        let listed = files.sftp(json!({ "op": "sftp.list", "path": "/" }));
+        let script = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == "script.sh")
+            .unwrap()
+            .clone();
+        assert_eq!(script["permissions"], 0o750, "{script}");
+    }
+
+    // Von Server zu Server: Zeit und Rechte der Quelle.
+    let other = files.fixture.directory.join("other");
+    let _server = second_server(&files, &other);
+    aged(&files.remote.join("relayed.txt"), "relayed", THEN + 7_200);
+    files.done(json!({ "op": "sftp.chmod", "path": "/relayed.txt", "mode": 0o600 }));
+    files.fixture.ok(json!({
+        "op": "transfer.start", "session": 1, "transfer": 9, "direction": "relay",
+        "local": "/", "remote": "/relayed.txt", "target_session": 2, "preserve": true,
+    }));
+    assert_eq!(files.finished(9)["state"], "completed");
+    assert_eq!(time_of(&other.join("relayed.txt")), THEN + 7_200);
+    files
+        .fixture
+        .ok(json!({ "op": "sftp.list", "session": 2, "request": 9_000, "path": "/" }));
+    let listed = files.fixture.recorder.find("Liste des Ziels", |event| {
+        event["event"] == "sftp.result" && event["request"] == 9_000
+    });
+    let relayed = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "relayed.txt")
+        .unwrap()
+        .clone();
+    assert_eq!(relayed["permissions"], 0o600, "{relayed}");
 }

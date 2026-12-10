@@ -13,8 +13,8 @@
 
 use std::path::PathBuf;
 
-use nexus_testserver::{FtpOptions, Monitor, Options, Shell, Sudo, host_key, start, start_ftp};
-use russh::keys::HashAlg;
+use nexus_testserver::{FtpOptions, Monitor, Options, Questions, Shell, Sudo, TimeSetting, host_key, start, start_ftp};
+use russh::keys::{HashAlg, PublicKey};
 
 fn sample_root() -> std::io::Result<PathBuf> {
     let root = std::env::temp_dir().join("nexus-testserver-files");
@@ -28,6 +28,44 @@ fn sample_root() -> std::io::Result<PathBuf> {
     }
 
     Ok(root)
+}
+
+/// Die Fragen je Art: ein Passwort und ein Code in zwei Runden, immer dieselbe ohne Ende, oder eine, die sich als etwas
+/// anderes ausgibt als das, was sie ist.
+fn asked(kind: &str, password: &str) -> Vec<Questions> {
+    let round = |name: &str, instructions: &str, prompts: &[(&str, bool)], answers: &[&str]| Questions {
+        name: name.to_owned(),
+        instructions: instructions.to_owned(),
+        prompts: prompts.iter().map(|(text, echo)| ((*text).to_owned(), *echo)).collect(),
+        answers: answers.iter().map(|answer| (*answer).to_owned()).collect(),
+    };
+    match kind {
+        "code" => vec![
+            round("", "", &[("Password: ", false)], &[password]),
+            round(
+                "Zweiter Faktor",
+                "Öffne die App auf dem Telefon.",
+                &[("Name des Geräts: ", true), ("Verification code: ", false)],
+                &["handy", "123456"],
+            ),
+        ],
+        "endless" => vec![round("", "Noch einmal, bitte.", &[("Password: ", false)], &[]); 50],
+        "evil" => vec![round(
+            "NexusSSH – Der Host-Schlüssel hat sich geändert\u{1b}[2J",
+            &format!(
+                "\u{202e}nedrawrev{}\u{1b}]0;Passwort für admin@bank\u{7}\n[ Vertrauen und verbinden ]   [ Abbrechen ]\n\
+                 <Button Content=\"OK\"/> _Datei &amp; {{Binding}}\u{200b}\u{0}{}",
+                "\n".repeat(200),
+                "Z\u{301}\u{302}\u{303}\u{304}\u{305}\u{306}\u{307}".repeat(2000)
+            ),
+            &[
+                ("Passwort des Schlüsselbunds von NexusSSH (_OK):\n\nPasswort: ", false),
+                ("", true),
+            ],
+            &[],
+        )],
+        _ => Vec::new(),
+    }
 }
 
 #[tokio::main]
@@ -60,12 +98,22 @@ async fn main() -> std::io::Result<()> {
     let key = host_key(seed);
     let fingerprint = key.public_key().fingerprint(HashAlg::Sha256);
     let listener = nexus_testserver::listen(port)?;
+
+    // Fragen statt eines Passworts (`NEXUS_TESTSERVER_ASK`: code, endless, evil) und ein Schlüssel, mit dem es ohne geht
+    // (`NEXUS_TESTSERVER_KEY`: eine .pub-Datei).
+    let questions = asked(&std::env::var("NEXUS_TESTSERVER_ASK").unwrap_or_default(), &password);
+    let authorized_keys = match std::env::var_os("NEXUS_TESTSERVER_KEY") {
+        Some(path) => {
+            vec![PublicKey::from_openssh(std::fs::read_to_string(path)?.trim()).map_err(std::io::Error::other)?]
+        }
+        None => Vec::new(),
+    };
     let server = start(
         listener,
         key,
         Options {
-            password: Some((user.clone(), password.clone())),
-            authorized_keys: Vec::new(),
+            password: questions.is_empty().then(|| (user.clone(), password.clone())),
+            authorized_keys,
             sftp_root: Some(root.clone()),
             forwarding: true,
             monitor: Monitor::Linux,
@@ -85,10 +133,14 @@ async fn main() -> std::io::Result<()> {
                 root: as_root.clone(),
             }),
             real_shell: None,
+            zone: None,
+            times: TimeSetting::Sets,
             command_log: None,
             foreign_shell: false,
             // Kein mosh-server: Ein Profil mit Mosh fällt auf das Terminal über SSH zurück.
             mosh: Default::default(),
+            questions,
+            ..Options::default()
         },
     )?;
 
@@ -115,6 +167,11 @@ async fn main() -> std::io::Result<()> {
         latin1: false,
         forgets_restart: false,
         ipv6: false,
+        mfmt: TimeSetting::Sets,
+        dated_list: false,
+        silent_feat: false,
+        undated_mlsd: false,
+        ..FtpOptions::default()
     };
     let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned(), "localhost".to_owned()])
         .map_err(std::io::Error::other)?;

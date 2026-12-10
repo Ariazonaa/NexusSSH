@@ -71,6 +71,32 @@ public interface INexusBackend
     void ForgetUnlockedKeys();
 
     /// <summary>
+    /// Ob gespeicherte Passwörter das Programmende überstehen. Unter Windows immer (Credential Manager); wo der
+    /// Schlüsselbund fehlen, gesperrt sein oder ausfallen kann, sagt es der Kern – und meldet jede Änderung.
+    /// </summary>
+    bool SecretsPersistent => true;
+
+    /// <summary><see cref="SecretsPersistent"/> hat sich geändert. Von einem beliebigen Thread.</summary>
+    event Action? SecretsPersistentChanged
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>
+    /// Der Schlüsselbund des Systems wird gerade entsperrt (unter Linux der Dialog von GNOME Keyring oder KWallet).
+    /// Solange hält die App eigene Passwort-Rückfragen zurück, damit nicht zwei Dialoge zugleich erscheinen.
+    /// </summary>
+    bool SecretsUnlocking => false;
+
+    /// <summary><see cref="SecretsUnlocking"/> hat sich geändert. Von einem beliebigen Thread.</summary>
+    event Action? SecretsUnlockingChanged
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>
     /// Startet einen Tunnel des Profils über diese Verbindung oder hält ihn an. Wie es ausging, meldet
     /// <see cref="TunnelChanged"/>; ohne stehende Verbindung geschieht nichts.
     /// </summary>
@@ -156,7 +182,10 @@ public interface IProfileStore
     string ConvertKey(string path, string? passphrase, KeyFormat format, string name)
         => throw new BackendException("unsupported", "this backend has no key files");
 
-    /// <summary>Vergisst Passwort und Passphrase, die zu einem Profil gespeichert sind; das Profil bleibt.</summary>
+    /// <summary>
+    /// Vergisst Passwort und Passphrase, die zu einem Profil gespeichert sind; das Profil bleibt. Wirft
+    /// <see cref="BackendException"/> (<c>secret_not_removed</c>), wenn der Schlüsselbund es nicht hergab.
+    /// </summary>
     void ForgetSecrets(string id);
 
     event Action? Changed;
@@ -298,6 +327,24 @@ public abstract record ConnectionPrompt
     }
 
     /// <summary>
+    /// Endet, sobald die Verbindung, die hier fragt, gerade nichts mehr fragen kann: Sie steht, ist zu Ende oder ersetzt.
+    /// Eine Antwort beendet es nicht – auf den Host-Schlüssel folgt das Passwort, auf ein falsches das nächste. Wer dahinter
+    /// etwas sperrt, sperrt es bis dahin.
+    /// </summary>
+    public Task Settled { get; init; } = Task.CompletedTask;
+
+    /// <summary>
+    /// Fällt, wenn der Server die Frage hinfällig macht: Die Verbindung, für die sie galt, ist zu Ende. Auf irgendeinem Thread.
+    /// </summary>
+    public CancellationToken Withdrawn { get; init; }
+
+    /// <summary>
+    /// Die Sitzung, die fragt (<see cref="ViewModels.SessionViewModel.Id"/>): Steht ihr Terminal in einem eigenen Fenster, geht die
+    /// Frage dort auf. <c>null</c>, wenn das niemand sagt.
+    /// </summary>
+    public string? SessionId { get; init; }
+
+    /// <summary>
     /// Soll dem Host-Schlüssel vertraut werden? <see cref="Changed"/> heißt: Für den Server ist ein anderer
     /// Schlüssel hinterlegt – möglicher Angriff. Dann nennt <see cref="PreviousFingerprint"/> den bisherigen zum
     /// Vergleich, und <see cref="KnownHostsForeign"/> sagt, dass der alte Eintrag in <c>~/.ssh/known_hosts</c> des
@@ -313,9 +360,26 @@ public abstract record ConnectionPrompt
         int? KnownHostsLine,
         Action<bool> Answer,
         string? PreviousFingerprint = null,
-        bool KnownHostsForeign = false) : ConnectionPrompt;
+        bool KnownHostsForeign = false) : ConnectionPrompt
+    {
+        /// <summary>
+        /// Ohne <see cref="Changed"/>: die Arten von Schlüsseln, die für den Server hinterlegt sind, obwohl er jetzt eine andere
+        /// vorlegt. Ein ausgetauschter Server sähe genauso aus.
+        /// </summary>
+        public IReadOnlyList<string> OtherTypes { get; init; } = [];
 
-    /// <summary>Passwort, Passphrase oder Fragen des Servers. Antwort <c>null</c> = abgebrochen.</summary>
+        /// <summary>
+        /// Mit <see cref="Changed"/>: <see cref="KnownHostsFile"/> ließ sich nicht lesen, und das ist der Grund (die Meldung des
+        /// Systems). Dann ist nichts geprüft – es gibt keinen alten Eintrag, nur die Datei, die die Warnung nennt.
+        /// </summary>
+        public string? KnownHostsUnreadable { get; init; }
+    }
+
+    /// <summary>
+    /// Passwort, Passphrase oder Fragen des Servers. Antwort <c>null</c> = abgebrochen. Mit <see cref="CanSave"/> gehört
+    /// ein Kästchen „Speichern“ dazu; nennt <see cref="NotKept"/> einen Grund, ist es abgeschaltet und der Grund steht
+    /// daneben.
+    /// </summary>
     public sealed record Secret(
         SecretKind Kind,
         string User,
@@ -326,7 +390,8 @@ public abstract record ConnectionPrompt
         IReadOnlyList<SecretField> Fields,
         bool CanSave,
         int Attempt,
-        Action<SecretAnswer?> Answer) : ConnectionPrompt;
+        Action<SecretAnswer?> Answer,
+        string? NotKept = null) : ConnectionPrompt;
 }
 
 public enum SecretKind
@@ -365,10 +430,17 @@ public interface IUserPrompts
     Task<SecretAnswer?> AskSecretAsync(ConnectionPrompt.Secret prompt, CancellationToken cancellation);
 
     /// <summary>
-    /// Eine Frage, die nur „ja“ oder „nein“ kennt. Wer nicht fragen kann, antwortet mit „nein“ – nicht gefragt heißt
-    /// nie zugestimmt.
+    /// Eine Frage, die nur „ja“ oder „nein“ kennt und von selbst oder von außen aufgeht (Konflikt, Link): Die
+    /// Oberfläche pausiert die ersten Tasten, bis kurz Ruhe ist. Wer nicht fragen kann, antwortet mit „nein“ – nicht
+    /// gefragt heißt nie zugestimmt.
     /// </summary>
     Task<bool> ConfirmAsync(string title, string text, string confirm) => Task.FromResult(false);
+
+    /// <summary>
+    /// Wie <see cref="ConfirmAsync"/>, aber vom Benutzer selbst ausgelöst (Änderungen verwerfen, Update starten): Sie
+    /// nimmt schon die erste Taste an.
+    /// </summary>
+    Task<bool> ConfirmDirectAsync(string title, string text, string confirm) => ConfirmAsync(title, text, confirm);
 
     /// <summary>
     /// Fragt, ob ein Befehl eines KI-Programms laufen darf, und zeigt ihn vollständig samt der Zeit, die bleibt. Wer nicht
@@ -495,7 +567,8 @@ public interface IRemoteFileSystem
     /// </summary>
     /// <param name="exclude">Muster, die ausgelassen werden (<see cref="TransferExcludes"/>) – ein ausgelassener Ordner wird nicht gelesen.</param>
     /// <param name="excluded">Statt des Baums das liefern, was die Muster auslassen würden: jeweils der oberste Eintrag.</param>
-    Task<IReadOnlyList<RemoteTreeEntry>> TreeAsync(string path, IReadOnlyList<string>? exclude = null, bool excluded = false);
+    /// <param name="exactTimes">Auch sagen, wie genau sich die Zeiten vergleichen lassen (<see cref="RemoteTreeEntry.Grain"/> und die beiden danach).</param>
+    Task<IReadOnlyList<RemoteTreeEntry>> TreeAsync(string path, IReadOnlyList<string>? exclude = null, bool excluded = false, bool exactTimes = false);
 
     /// <summary>
     /// Sucht unter einem Verzeichnis nach Einträgen, deren Name den Text enthält (ohne Rücksicht auf Groß- und
@@ -580,7 +653,11 @@ public interface IRemoteFileSystem
     /// </summary>
     /// <param name="keep">Welche vorhandenen Dateien am Server bleiben, statt überschrieben zu werden.</param>
     /// <param name="exclude">Bei einem Ordner: Muster, die ausgelassen werden (<see cref="TransferExcludes"/>).</param>
-    string Upload(string localPath, string remoteDirectory, string? remoteName = null, TransferKeep keep = TransferKeep.None, IReadOnlyList<string>? exclude = null);
+    /// <param name="preserve">
+    /// Ob Zeit und Rechte der lokalen Datei mitgehen (<see cref="Settings.AppSettings.TransferPreserve"/>); ohne Angabe nach der
+    /// Einstellung. <c>false</c> für eine Arbeitskopie (Editor): Deren Rechte sind die dieses Rechners, nicht die der Datei am Server.
+    /// </param>
+    string Upload(string localPath, string remoteDirectory, string? remoteName = null, TransferKeep keep = TransferKeep.None, IReadOnlyList<string>? exclude = null, bool? preserve = null);
 
     /// <summary>Stellt einen Download in die Warteschlange: Datei oder Ordner des Servers in einen lokalen Ordner.</summary>
     /// <param name="limit">
@@ -766,6 +843,14 @@ public interface ITransferQueue
 
     /// <summary>Obergrenze für die Bandbreite aller Transfers zusammen, in Bytes je Sekunde; 0 = keine. Gilt sofort.</summary>
     void SetLimit(long bytesPerSecond);
+
+    /// <summary>
+    /// Ob Transfers, die danach beginnen, Änderungszeit und (zum Server hin) Rechte der Quelle mitnehmen. Ein neuer
+    /// Versuch bringt die Wahl seines ersten mit. Eine Warteschlange ohne diese Möglichkeit lässt es dabei.
+    /// </summary>
+    void SetPreserve(bool preserve)
+    {
+    }
 
     /// <summary>
     /// Woher und wohin ein Transfer der Liste geht – für das Transfer-Protokoll. <c>null</c>, wenn die

@@ -1,0 +1,28 @@
+<!--
+    Wie die Windows-App von Haus aus dunkel, und zwar schwarz: Nichts vom Desktop schimmert durch. Was es an Farben und
+    Stilen gibt, steht in Themes, je Sache eine Datei; die Bedienelemente kommen von Fluent.
+-->
+<Application
+    x:Class="NexusSSH.Linux.App"
+    Name="NexusSSH"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedThemeVariant="Dark">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="/Themes/Colors.axaml" />
+                <ResourceInclude Source="/Themes/Contrast.axaml" />
+                <ResourceInclude Source="/Themes/Cards.axaml" />
+                <ResourceInclude Source="/Themes/TitleBar.axaml" />
+                <ResourceInclude Source="/Themes/Tabs.axaml" />
+                <ResourceInclude Source="/Themes/Home.axaml" />
+                <ResourceInclude Source="/Themes/Manage.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+    <Application.Styles>
+        <FluentTheme />
+        <StyleInclude Source="/Themes/Popups.axaml" />
+    </Application.Styles>
+</Application>

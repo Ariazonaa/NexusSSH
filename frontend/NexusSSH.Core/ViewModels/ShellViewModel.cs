@@ -131,6 +131,15 @@ public enum UiRequest
     ShowLoadHistory,
     CopyFormatted,
     CopyOneLine,
+
+    /// <summary>Zum vorigen Befehl im Verlauf des aktiven Terminals (Shell-Integration, OSC 133).</summary>
+    PreviousCommand,
+
+    /// <summary>Zum nächsten Befehl im Verlauf des aktiven Terminals.</summary>
+    NextCommand,
+
+    /// <summary>Die Ausgabe des letzten fertigen Befehls in die Zwischenablage.</summary>
+    CopyLastOutput,
     FindMux,
     FocusNextPane,
     FocusPreviousPane,
@@ -170,10 +179,21 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     private readonly SessionRetry? _retry;
     private readonly Func<TimeSpan, Action, IDisposable>? _schedule;
     private readonly Version _currentVersion;
+    private readonly SystemKind _system;
+
+    /// <summary>
+    /// Ob der Betrachter ein PDF zeichnen kann: unter Windows immer (Windows.Data.Pdf), unter Linux, wenn Poppler da ist – das setzt die
+    /// Oberfläche beim Start. Sonst steht statt des PDF ein Hinweis, und geholt wird nichts.
+    /// </summary>
+    public bool CanShowPdf { get; set; }
     private IReadOnlyList<ServerProfile> _profiles = [];
 
     /// <param name="editorHost">Startet den Editor für „Datei bearbeiten“; ohne ihn gibt es die Funktion nicht (Tests).</param>
     /// <param name="editDirectory">Arbeitsordner für die zum Bearbeiten geholten Dateien.</param>
+    /// <param name="system">
+    /// Für welches System die Oberfläche ist: Was es dort nicht gibt (Sitzungen aus der Registry), fehlt unter den Befehlen. Ohne
+    /// Angabe das laufende.
+    /// </param>
     public ShellViewModel(
         INexusBackend backend,
         IUiDispatcher dispatcher,
@@ -183,8 +203,11 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         string? editDirectory = null,
         string? dropDirectory = null,
         IUpdateService? updates = null,
-        Func<TimeSpan, Action, IDisposable>? schedule = null)
+        Func<TimeSpan, Action, IDisposable>? schedule = null,
+        SystemKind? system = null)
     {
+        _system = system ?? HostSystem.Current;
+        CanShowPdf = _system == SystemKind.Windows;
         _backend = backend;
         _dispatcher = dispatcher;
         _prompts = prompts;
@@ -192,10 +215,16 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         _retry = schedule is null ? null : new SessionRetry(() => AutoReconnect, schedule);
         _schedule = schedule;
         _currentVersion = GetType().Assembly.GetName().Version ?? new Version(0, 0, 0);
+        TerminalFeeds = new TerminalFeeds(this);
         Settings = settings;
         CheckForUpdates = settings.CheckForUpdates;
         Transfers = new TransferCenterViewModel(backend.Transfers, dispatcher);
         backend.Transfers.SetLimit(settings.TransferLimitKib * 1024L);
+        if (settings.TransferPreserve)
+        {
+            backend.Transfers.SetPreserve(true);
+        }
+
         if (settings.X11Display != 0)
         {
             backend.SetX11Display(settings.X11Display);
@@ -318,6 +347,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         }
 
         backend.Profiles.Changed += () => dispatcher.Post(LoadProfiles);
+        backend.SecretsPersistentChanged += () => dispatcher.Post(OnSecretsPersistentChanged);
         backend.Warning += message => dispatcher.Post(() => Log(message, LogSeverity.Warning));
     }
 
@@ -677,6 +707,26 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         set => SetLook(Settings.TerminalLigatures != value, () => Settings.TerminalLigatures = value);
     }
 
+    /// <summary>
+    /// So viele Zeilen behält jedes Terminal zum Zurückblättern und Suchen (<see cref="Scrollback"/>). Gilt sofort, auch
+    /// für offene Terminals; weniger Zeilen werfen dort die ältesten weg.
+    /// </summary>
+    public int TerminalScrollback
+    {
+        get => Settings.TerminalScrollback;
+        set
+        {
+            var lines = Scrollback.Lines(value);
+            SetLook(Settings.TerminalScrollback != lines, () => Settings.TerminalScrollback = lines);
+            OnPropertyChanged(nameof(ScrollbackWarning));
+        }
+    }
+
+    /// <summary>Bei sehr vielen Zeilen: was ein volles Terminal an Speicher braucht; sonst leer.</summary>
+    public string ScrollbackWarning => TerminalScrollback > Scrollback.WarnAbove
+        ? L.Get("SettingScrollbackWarning", Scrollback.Megabytes(TerminalScrollback))
+        : string.Empty;
+
     /// <summary>Eingefügten Text bereinigen, bevor er das Terminal erreicht.</summary>
     public bool PasteClean
     {
@@ -824,6 +874,24 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             {
                 Settings.TransferLimitKib = limit;
                 _backend.Transfers.SetLimit(limit * 1024L);
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Übertragene Dateien behalten ihre Änderungszeit und zum Server hin ihre Rechte; der Abgleich vergleicht dann
+    /// „gleich alt“ statt „nicht älter“. Gilt für Transfers, die danach beginnen.
+    /// </summary>
+    public bool TransferPreserve
+    {
+        get => Settings.TransferPreserve;
+        set
+        {
+            if (value != Settings.TransferPreserve)
+            {
+                Settings.TransferPreserve = value;
+                _backend.Transfers.SetPreserve(value);
                 OnPropertyChanged();
             }
         }
@@ -1171,11 +1239,11 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Merkt sich, welche Version läuft, und öffnet die Hilfe mit dem, was neu ist, wenn hier vorher eine ältere
-    /// lief. Beim ersten Start bleibt sie zu. Liefert, ob sie geöffnet wurde.
+    /// lief. Beim ersten Start bleibt sie zu, ebenso, wo „Was ist neu“ auf diesem System nichts nennt. Liefert, ob sie geöffnet wurde.
     /// </summary>
     public bool NoteVersion(string current)
     {
-        var update = HelpContent.IsUpdate(Settings.LastSeenVersion, current);
+        var update = HelpContent.IsUpdate(Settings.LastSeenVersion, current) && HelpContent.WhatsNew().Count > 0;
         Settings.LastSeenVersion = current;
         if (update)
         {
@@ -1202,7 +1270,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     /// nach <see cref="HomeFilter"/>. Wird bei jeder Änderung neu gesetzt.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNoHomeMatches))]
+    [NotifyPropertyChangedFor(nameof(HasNoHomeMatches), nameof(HomeQuickTarget))]
     public partial IReadOnlyList<ProfileGroup> HomeGroups { get; private set; }
 
     /// <summary>Es gibt Profile, aber keines passt zum Filter.</summary>
@@ -1650,7 +1718,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         }
         catch (BackendException e)
         {
-            Log(L.Get("LogProfileNotDeleted", profile.Name, $"{e.Code}: {e.Message}"), LogSeverity.Error);
+            Log(L.Get("LogProfileNotDeleted", profile.Name, NotRemoved(e) ?? $"{e.Code}: {e.Message}"), LogSeverity.Error);
         }
     }
 
@@ -1663,12 +1731,28 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         HasSavedSecret = false,
     };
 
-    /// <summary>Vergisst Passwort und Passphrase, die zu dem Profil gespeichert sind.</summary>
-    public void ForgetSecrets(ServerProfile profile)
+    /// <summary>
+    /// Vergisst Passwort und Passphrase, die zu dem Profil gespeichert sind. Ging es nicht, steht genau das im Protokoll – und
+    /// nicht, dass sie vergessen wären. <c>false</c> in diesem Fall: Wer die Oberfläche dazu hat, sagt es dem Benutzer.
+    /// </summary>
+    public bool ForgetSecrets(ServerProfile profile)
     {
-        _backend.Profiles.ForgetSecrets(profile.Id);
-        Log(L.Get("LogSecretsForgotten", profile.Name));
+        try
+        {
+            _backend.Profiles.ForgetSecrets(profile.Id);
+            Log(L.Get("LogSecretsForgotten", profile.Name));
+            return true;
+        }
+        catch (BackendException e)
+        {
+            Log(NotRemoved(e) ?? $"{e.Code}: {e.Message}", LogSeverity.Warning);
+            return false;
+        }
     }
+
+    // Der Satz dazu, wie ihn auch der Kern meldet, wenn ihm das Löschen nebenher misslingt.
+    private static string? NotRemoved(BackendException e)
+        => e.Code == "secret_not_removed" ? $"{L.Get("WarnSecretNotRemoved")} ({Format.Visible(e.Message)})" : null;
 
     /// <summary>Die Server aus <c>~/.ssh/config</c> (Spec §8), noch ohne etwas anzulegen.</summary>
     public SshConfigListing ReadSshConfig() => _backend.Profiles.ReadSshConfig();
@@ -1788,8 +1872,19 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
             case EditOutcome.BadName:
                 Log(L.Get("LogEditBadName", entry.DisplayName), LogSeverity.Warning);
                 break;
+
+            case EditOutcome.NoEditor:
+                Log(L.Get("LogEditNoEditor", entry.DisplayName), LogSeverity.Warning);
+                break;
+
+            case EditOutcome.NoFolder:
+                LogWorkFolder(_editor.WorkFolder);
+                break;
         }
     }
+
+    // Der Arbeitsordner steht anderen offen und lässt sich nicht schließen: Es wird nichts hineingeholt.
+    private void LogWorkFolder(string folder) => Log(L.Get("LogWorkFolderOpen", Format.Visible(folder)), LogSeverity.Error);
 
     /// <summary>Vorschlag für den Namen der Datei, in die der Verlauf eines Terminals gespeichert wird.</summary>
     public static string TerminalFileName(SessionViewModel session, DateTimeOffset now)
@@ -2051,6 +2146,9 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
                 break;
             case DropNotice.NotLanded:
                 Log(L.Get("LogDropNotLanded"), LogSeverity.Warning);
+                break;
+            case DropNotice.NoFolder:
+                LogWorkFolder(detail ?? string.Empty);
                 break;
         }
     }

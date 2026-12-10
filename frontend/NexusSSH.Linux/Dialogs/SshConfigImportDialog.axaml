@@ -1,0 +1,99 @@
+<!--
+    Import aus ~/.ssh/config: ankreuzen, was als Profil übernommen wird. Die Datei wird nur gelesen, und was sie für einen Server
+    sagt und die App nicht übernimmt, steht an seiner Zeile. Alles aus der Datei steht gesäubert da.
+-->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.SshConfigImportDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:SshConfigImportViewModel"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <Grid
+        Width="500"
+        Margin="24"
+        RowDefinitions="*,Auto"
+        RowSpacing="12">
+        <ScrollViewer x:Name="Scroller">
+            <StackPanel Spacing="12">
+                <TextBlock x:Name="Intro" TextWrapping="Wrap" />
+                <ItemsControl
+                    x:Name="Candidates"
+                    IsVisible="{Binding HasCandidates}"
+                    ItemsSource="{Binding Candidates}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ImportCandidate">
+                            <CheckBox
+                                Margin="0,2"
+                                HorizontalAlignment="Stretch"
+                                AutomationProperties.Name="{Binding Host.Alias, Converter={x:Static views:TabLooks.Visible}}"
+                                IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="{Binding Host.Alias, Converter={x:Static views:TabLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding Summary, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <!--  Was in der Datei steht und die App nicht übernimmt (ProxyCommand, Ciphers …)  -->
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource ProblemTextBrush}"
+                                        IsVisible="{Binding Skipped, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                        Text="{Binding Skipped, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </CheckBox>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock
+                    FontSize="12"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    IsVisible="{Binding HasCandidates}"
+                    Text="{Binding Hint}"
+                    TextWrapping="Wrap" />
+                <!--  Nur bei ~/.ssh/config: Match-Blöcke, deren Bedingung die App nicht prüft, und die Verknüpfung mit der Datei  -->
+                <StackPanel IsVisible="{Binding CanLink}" Spacing="2">
+                    <TextBlock
+                        x:Name="UncheckedText"
+                        Margin="0,0,0,6"
+                        FontSize="12"
+                        Foreground="{DynamicResource ProblemTextBrush}"
+                        IsVisible="{Binding Unchecked, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        Text="{Binding Unchecked, Converter={x:Static views:TabLooks.Visible}}"
+                        TextWrapping="Wrap" />
+                    <CheckBox x:Name="LinkedBox" IsChecked="{Binding Linked, Mode=TwoWay}">
+                        <TextBlock Text="{loc:Loc Key=ImportLinked}" TextWrapping="Wrap" />
+                    </CheckBox>
+                    <TextBlock
+                        Margin="28,0,0,0"
+                        FontSize="12"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{loc:Loc Key=ImportLinkedHint}"
+                        TextWrapping="Wrap" />
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel
+            Grid.Row="1"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button
+                x:Name="ImportButton"
+                Content="{loc:Loc Key=ImportAction}"
+                IsDefault="True"
+                IsEnabled="{Binding CanImport}" />
+            <Button
+                x:Name="CancelButton"
+                Content="{loc:Loc Key=Cancel}"
+                IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</dialogs:AppDialog>

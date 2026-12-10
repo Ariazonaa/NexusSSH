@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using NexusSSH.Core.Backend;
@@ -34,6 +35,9 @@ internal sealed class FakePrompts : IUserPrompts
     public bool Confirm { get; set; }
 
     public List<string> Confirmed { get; } = [];
+
+    /// <summary>Jede Ja/Nein-Frage samt Angabe, ob sie die Pause der ersten Taste verlangt.</summary>
+    public List<(string Title, bool Paused)> Confirmations { get; } = [];
 
     /// <summary>Antwort auf die Frage nach einem Befehl; die Fragen selbst stehen in <see cref="Commands"/>.</summary>
     public bool AnswerCommand { get; set; }
@@ -80,6 +84,14 @@ internal sealed class FakePrompts : IUserPrompts
     public Task<bool> ConfirmAsync(string title, string text, string confirm)
     {
         Confirmed.Add(title);
+        Confirmations.Add((title, true));
+        return Task.FromResult(Confirm);
+    }
+
+    public Task<bool> ConfirmDirectAsync(string title, string text, string confirm)
+    {
+        Confirmed.Add(title);
+        Confirmations.Add((title, false));
         return Task.FromResult(Confirm);
     }
 
@@ -124,19 +136,23 @@ internal sealed class FakePrompts : IUserPrompts
 
 internal static class TestShell
 {
+    // Ein Datenordner, den es nicht gibt: Liest ein Test daraus (das Diagnosepaket), findet er nichts – und nie den echten des Benutzers.
+    private static readonly string NoDataRoot = Path.Combine(Path.GetTempPath(), "nexusssh-tests-no-data-folder");
+
     /// <summary>Shell über dem Mock-Backend ohne Timer; die Sprache ist fest Englisch.</summary>
-    public static ShellViewModel Create(out MockBackend backend, AppSettings? settings = null, FakePrompts? prompts = null)
+    /// <param name="system">Für welches System die Shell gebaut ist; ohne Angabe das laufende.</param>
+    public static ShellViewModel Create(out MockBackend backend, AppSettings? settings = null, FakePrompts? prompts = null, SystemKind? system = null)
     {
         L.Init(AppLanguage.English);
         backend = new MockBackend();
-        return new ShellViewModel(backend, new ImmediateDispatcher(), settings ?? new AppSettings(), prompts ?? new FakePrompts());
+        return new ShellViewModel(backend, new ImmediateDispatcher(), settings ?? new AppSettings(), prompts ?? new FakePrompts(), system: system) { DataRoot = NoDataRoot };
     }
 
     /// <summary>Shell über einem Backend, dessen Verbindungen der Test selbst führt.</summary>
-    public static ShellViewModel Create(ScriptedBackend backend, FakePrompts? prompts = null)
+    public static ShellViewModel Create(ScriptedBackend backend, FakePrompts? prompts = null, SystemKind? system = null)
     {
         L.Init(AppLanguage.English);
-        return new ShellViewModel(backend, new ImmediateDispatcher(), new AppSettings(), prompts ?? new FakePrompts());
+        return new ShellViewModel(backend, new ImmediateDispatcher(), new AppSettings(), prompts ?? new FakePrompts(), system: system) { DataRoot = NoDataRoot };
     }
 }
 
@@ -181,6 +197,17 @@ internal sealed class ScriptedBackend(params ServerProfile[] profiles) : INexusB
 
     /// <summary>Was die Shell an Tunneln schalten wollte: Verbindung, Kennung, an oder aus.</summary>
     public List<(IServerConnection Connection, string Tunnel, bool On)> TunnelRequests { get; } = [];
+
+    public bool SecretsPersistent { get; private set; } = true;
+
+    public event Action? SecretsPersistentChanged;
+
+    /// <summary>Spielt eine Meldung des Kerns über den Schlüsselbund ein.</summary>
+    public void Report(bool secretsPersistent)
+    {
+        SecretsPersistent = secretsPersistent;
+        SecretsPersistentChanged?.Invoke();
+    }
 
     public event Action<TunnelNotice>? TunnelChanged;
 
@@ -330,6 +357,17 @@ internal sealed class ScriptedConnection(ServerProfile profile, ScriptedConnecti
 
     public void Ask(ConnectionPrompt prompt) => PromptRequested?.Invoke(prompt);
 
+    public event Action? LinkChanged;
+
+    public bool IsLinkLost { get; private set; }
+
+    /// <summary>Die SSH-Verbindung unter dem Terminal riss oder kam wieder (Mosh).</summary>
+    public void SetLink(bool lost)
+    {
+        IsLinkLost = lost;
+        LinkChanged?.Invoke();
+    }
+
     public void ShowBanner(string text) => Banner?.Invoke(text);
 }
 
@@ -342,6 +380,8 @@ internal sealed class FakeEditorHost : IEditorHost
 
     /// <summary>Lässt den Start des Editors scheitern.</summary>
     public bool Fails { get; set; }
+
+    public bool HasEditor { get; set; } = true;
 
     public IReadOnlyCollection<string> Watched => _watched.Keys;
 
@@ -429,14 +469,45 @@ internal sealed class TempFolder : IDisposable
 /// Steht für den Rust-Kern: merkt sich jede Anfrage und antwortet mit dem, was der Test vorgibt. Ereignisse und
 /// Terminal-Ausgabe löst der Test selbst aus.
 /// </summary>
+/// <remarks>
+/// Threadsicher wie der echte Transport: Die App fragt auch vom Threadpool aus – die Shell schon im Konstruktor
+/// (<c>local.shells</c> über <c>Task.Run</c>), während der Test auf seinem Thread Anfragen stellt und
+/// <see cref="Sent"/> durchgeht. Mit einer ungeschützten Liste ging dabei unter Last eine Anfrage verloren oder
+/// das Durchgehen scheiterte („Collection was modified“) – rund jeder 400. Lauf (nachgestellt 2026-11-28 an
+/// <c>MoshTests.The_core_is_told_mosh_and_the_chosen_prediction</c>).
+/// </remarks>
 internal sealed class FakeTransport : ICoreTransport
 {
-    public List<JsonElement> Requests { get; } = [];
+    private readonly Lock _gate = new();
+    private readonly List<JsonElement> _requests = [];
+    private readonly List<(ulong Session, string Text)> _written = [];
 
-    public List<(ulong Session, string Text)> Written { get; } = [];
+    /// <summary>Alle Anfragen bis jetzt, in der Reihenfolge ihres Eintreffens (eine Kopie).</summary>
+    public IReadOnlyList<JsonElement> Requests
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _requests];
+            }
+        }
+    }
+
+    /// <summary>Was ins Terminal geschrieben wurde (eine Kopie).</summary>
+    public IReadOnlyList<(ulong Session, string Text)> Written
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _written];
+            }
+        }
+    }
 
     /// <summary>Antwort je Anfrageart; ohne Eintrag kommt <c>{"ok":true}</c>.</summary>
-    public Dictionary<string, string> Responses { get; } = new()
+    public ConcurrentDictionary<string, string> Responses { get; } = new()
     {
         ["profiles.list"] = """{"ok":true,"profiles":[]}""",
     };
@@ -450,13 +521,22 @@ internal sealed class FakeTransport : ICoreTransport
     public string Request(string json)
     {
         var request = JsonDocument.Parse(json).RootElement;
-        Requests.Add(request);
+        lock (_gate)
+        {
+            _requests.Add(request);
+        }
+
         return Responses.GetValueOrDefault(request.GetProperty("op").GetString()!, """{"ok":true}""");
     }
 
     public bool Write(ulong session, ReadOnlySpan<byte> data)
     {
-        Written.Add((session, System.Text.Encoding.UTF8.GetString(data)));
+        var text = System.Text.Encoding.UTF8.GetString(data);
+        lock (_gate)
+        {
+            _written.Add((session, text));
+        }
+
         return true;
     }
 
@@ -464,8 +544,20 @@ internal sealed class FakeTransport : ICoreTransport
 
     public void RaiseOutput(ulong session, string text) => Output?.Invoke(session, System.Text.Encoding.UTF8.GetBytes(text));
 
-    /// <summary>Die Anfragen einer Art, in der Reihenfolge ihres Eintreffens.</summary>
-    public IEnumerable<JsonElement> Sent(string op) => Requests.Where(request => request.GetProperty("op").GetString() == op);
+    /// <summary>
+    /// Die Anfragen einer Art, in der Reihenfolge ihres Eintreffens – so, wie sie stehen, wenn das Ergebnis
+    /// durchgegangen wird (nicht schon beim Aufruf).
+    /// </summary>
+    public IEnumerable<JsonElement> Sent(string op)
+    {
+        foreach (var request in Requests)
+        {
+            if (request.GetProperty("op").GetString() == op)
+            {
+                yield return request;
+            }
+        }
+    }
 
     public void Dispose() => Disposed = true;
 }

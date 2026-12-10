@@ -76,11 +76,18 @@ public static class RichCopy
     }
 
     /// <summary>
-    /// Ein HTML-Fragment so, wie es unter Windows in der Zwischenablage liegt („HTML Format“): UTF-8 mit einem
-    /// Kopf, der in Bytes nennt, wo das Dokument und das Fragment darin beginnen und enden.
+    /// Ein HTML-Fragment so, wie es in der Zwischenablage liegt. Unter Windows als „HTML Format“: UTF-8 mit einem
+    /// Kopf, der in Bytes nennt, wo das Dokument und das Fragment darin beginnen und enden. Unter Linux (Typ
+    /// <c>text/html</c>) ohne diesen Kopf: ein Dokument um das Fragment, das seine Zeichentabelle selbst nennt – am Typ
+    /// steht sie dort nicht.
     /// </summary>
-    public static byte[] ClipboardHtml(string fragment)
+    public static byte[] ClipboardHtml(string fragment, SystemKind? system = null)
     {
+        if ((system ?? HostSystem.Current) != SystemKind.Windows)
+        {
+            return Encoding.UTF8.GetBytes("<html><head><meta charset=\"utf-8\"></head><body>" + fragment + "</body></html>");
+        }
+
         const string Before = "<html><body><!--StartFragment-->";
         const string After = "<!--EndFragment--></body></html>";
 

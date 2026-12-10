@@ -56,7 +56,8 @@ public sealed partial class DialogService
             DefaultButton = ContentDialogButton.Primary,
         };
 
-        var result = await ShowAsync(dialog, CancellationToken.None);
+        // Geht nach dem Verbinden von selbst auf, die Vorgabe ist „Anhängen“: Wer schon tippt, hängte sich sonst mit Enter an.
+        var result = await ShowAsync(Paused(dialog), CancellationToken.None);
         if (result == ContentDialogResult.None)
         {
             return null;
@@ -65,7 +66,7 @@ public sealed partial class DialogService
         var chosen = result == ContentDialogResult.Primary ? list.SelectedItem as MuxSession : null;
         var wanted = (MuxStep)Math.Clamp(step.SelectedIndex, 0, 2);
 
-        // „Von selbst anhängen“ braucht eine Sitzung, an die angehängt wird – ohne Wahl bleibt es beim Anbieten.
-        return (chosen, wanted == MuxStep.Attach && chosen is null ? MuxStep.Offer : wanted, control.IsChecked == true && chosen is { Kind: "tmux" });
+        // Ob „von selbst anhängen“ ohne Wahl auf „Anbieten“ zurückfällt und der Steuermodus nur für tmux gilt, entscheidet Core (ChooseMux).
+        return (chosen, wanted, control.IsChecked == true);
     }
 }

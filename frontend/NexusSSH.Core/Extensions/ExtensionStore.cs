@@ -51,7 +51,7 @@ public sealed class ExtensionStore(string directory)
     /// <summary>Legt ein geprüftes Paket ab (ein vorhandenes mit derselben Kennung wird ersetzt).</summary>
     public void Install(ExtensionPackage package)
     {
-        System.IO.Directory.CreateDirectory(directory);
+        Services.DataFolder.Create(directory);
         WriteAtomic(PathOf(package.Id), ExtensionFormat.Write(package));
         _state.Disabled.Remove(package.Id);
         SaveState();
@@ -131,7 +131,7 @@ public sealed class ExtensionStore(string directory)
     {
         try
         {
-            System.IO.Directory.CreateDirectory(directory);
+            Services.DataFolder.Create(directory);
             WriteAtomic(Path.Combine(directory, "state.json"), JsonSerializer.Serialize(_state, ExtensionStateJsonContext.Default.State));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -140,12 +140,7 @@ public sealed class ExtensionStore(string directory)
         }
     }
 
-    private static void WriteAtomic(string path, string text)
-    {
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, text);
-        File.Move(temp, path, overwrite: true);
-    }
+    private static void WriteAtomic(string path, string text) => Services.DataFolder.Replace(path, text);
 
     internal sealed class State
     {

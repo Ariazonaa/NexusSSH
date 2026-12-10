@@ -116,13 +116,13 @@ public sealed partial class SftpBrowserViewModel
     /// <c>.tar.gz</c>, wenn er keine Endung eines Archivs trägt. <c>false</c>, wenn es scheitert (der Grund steht in
     /// <see cref="Error"/>), etwa weil das Konto keine Befehle ausführen darf.
     /// </summary>
-    public Task<bool> PackAsync(IReadOnlyList<RemoteEntry> entries, string archiveName)
+    public Task<bool> PackAsync(IReadOnlyList<RemoteEntry> entries, string archiveName, FilesPlace? at = null)
     {
         var name = ArchiveName(archiveName);
         var names = entries.Select(entry => entry.Name).ToList();
         return names.Count == 0
             ? Task.FromResult(false)
-            : ChangeAsync(files => files.PackAsync(CurrentPath, names, name), name);
+            : ChangeAsync(files => files.PackAsync(FolderOf(at), names, name), name);
     }
 
     /// <summary>Entpackt ein Archiv in das angezeigte Verzeichnis, ohne Vorhandenes zu überschreiben.</summary>
@@ -134,7 +134,8 @@ public sealed partial class SftpBrowserViewModel
     /// zu übertragen. <c>null</c>, wenn das scheitert; der Grund steht in <see cref="Error"/>.
     /// </summary>
     /// <param name="remoteFolder">Der Ordner am Server; ohne Angabe der angezeigte.</param>
-    public async Task<SyncPlan?> PlanSyncAsync(string localFolder, SyncDirection direction, bool byContent = false, IReadOnlyList<string>? exclude = null, string? remoteFolder = null)
+    /// <param name="exactTimes">Transfers behalten die Zeit: gleich ist nur gleich alt (<see cref="FolderSync.PlanAsync"/>).</param>
+    public async Task<SyncPlan?> PlanSyncAsync(string localFolder, SyncDirection direction, bool byContent = false, IReadOnlyList<string>? exclude = null, string? remoteFolder = null, bool exactTimes = false)
     {
         if (_files is not { } files)
         {
@@ -143,7 +144,7 @@ public sealed partial class SftpBrowserViewModel
 
         try
         {
-            return await FolderSync.PlanAsync(files, localFolder, remoteFolder ?? CurrentPath, direction, byContent, exclude);
+            return await FolderSync.PlanAsync(files, localFolder, remoteFolder ?? CurrentPath, direction, byContent, exclude, exactTimes);
         }
         catch (RemoteFileException e)
         {

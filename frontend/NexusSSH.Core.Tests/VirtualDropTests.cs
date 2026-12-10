@@ -123,6 +123,92 @@ public sealed class VirtualDropTests : IDisposable
         Assert.Equal(2, drop.Count);
     }
 
+    /// <summary>
+    /// Der Empfänger setzt die Zeit, die hier steht: die der Datei in UTC, wie ein Transfer sie setzt – und keine, wo der
+    /// Server keine nennt. 1970 ist keine.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_receiver_gets_the_true_time_or_none(bool timeless)
+    {
+        (_files.ListZone, _files.NamesNoTimes) = (TimeSpan.FromHours(2), timeless);
+        var listed = Assert.Single(await _files.ListAsync("/srv", TestContext.Current.CancellationToken), entry => entry.Name == "readme.txt");
+        var index = Assert.Single(await _files.ListAsync("/srv/www", TestContext.Current.CancellationToken), entry => entry.Name == "index.html");
+
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<VirtualEntry>>(
+            await Drop(Readme with { Modified = listed.Modified + TimeSpan.FromHours(2), TimeIsExact = false }, Www).EntriesAsync());
+
+        Assert.Equal(["readme.txt", "www/index.html"], entries.Where(entry => entry.Path is "readme.txt" or "www/index.html").Select(entry => entry.Path));
+        Assert.Equal(timeless ? DateTimeOffset.MinValue : listed.Modified, entries[0].Modified);
+        Assert.Equal(timeless ? DateTimeOffset.MinValue : index.Modified, entries.Single(entry => entry.Path == "www/index.html").Modified);
+        Assert.Equal((false, 3L), (entries[0].IsDirectory, entries[0].Size));
+        Assert.Equal(2, _files.Trees);
+    }
+
+    /// <summary>Eine Zeit, deren Zone niemand kennt, ist keine.</summary>
+    [Fact]
+    public async Task A_time_of_an_unknown_zone_is_none()
+    {
+        _files.HidesZone = true;
+
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<VirtualEntry>>(await Drop(Readme with { TimeIsExact = false }, Www).EntriesAsync());
+
+        Assert.All(entries, entry => Assert.Equal(DateTimeOffset.MinValue, entry.Modified));
+    }
+
+    /// <summary>Eine Datei, nach deren Zeit sich nicht mehr fragen lässt, verdirbt nicht das ganze Ablegen: Sie hat dann eben keine.</summary>
+    [Fact]
+    public async Task A_file_that_is_gone_by_then_has_no_time_and_spoils_nothing()
+    {
+        var gone = new DropItem("/srv/gone.txt", "gone.txt", IsDirectory: false, 5, Then, TimeIsExact: false);
+
+        var listed = Assert.Single(await _files.ListAsync("/srv", TestContext.Current.CancellationToken), entry => entry.Name == "readme.txt");
+
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<VirtualEntry>>(
+            await Drop(gone, Readme with { TimeIsExact = false }, Www).EntriesAsync());
+
+        Assert.Equal(("gone.txt", 5L, DateTimeOffset.MinValue), (entries[0].Path, entries[0].Size, entries[0].Modified));
+        Assert.Equal(("readme.txt", listed.Modified), (entries[1].Path, entries[1].Modified));
+        Assert.Contains(entries, entry => entry.Path == "www/index.html");
+        Assert.Empty(_notices);
+    }
+
+    /// <summary>Liegt es nicht an der Datei, fragt nach den übrigen niemand mehr: Jede Frage liefe in dieselbe Frist.</summary>
+    [Fact]
+    public async Task When_the_server_cannot_be_asked_the_others_have_no_time_either()
+    {
+        _files.FailNextTree = "connection";
+
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<VirtualEntry>>(
+            await Drop(Readme with { TimeIsExact = false }, Readme with { TimeIsExact = false }).EntriesAsync());
+
+        Assert.Equal([DateTimeOffset.MinValue, DateTimeOffset.MinValue], entries.Select(entry => entry.Modified));
+        Assert.Equal(1, _files.Trees);
+    }
+
+    /// <summary>Von sehr vielen einzelnen Dateien haben die ersten eine Zeit, die übrigen keine – nie die der Liste.</summary>
+    [Fact]
+    public async Task Not_every_one_of_many_files_is_asked_about()
+    {
+        var items = Enumerable.Range(0, VirtualDrop.MaxTimesAsked + 5).Select(_ => Readme with { TimeIsExact = false }).ToArray();
+
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<VirtualEntry>>(await Drop(items).EntriesAsync());
+
+        Assert.Equal((items.Length, VirtualDrop.MaxTimesAsked), (entries.Count, _files.Trees));
+        Assert.Equal(5, entries.Count(entry => entry.Modified == DateTimeOffset.MinValue));
+        Assert.DoesNotContain(entries, entry => entry.Modified == Then);
+    }
+
+    /// <summary>Nennt die Liste die Zeit genau, kostet eine einzelne Datei keine Frage.</summary>
+    [Fact]
+    public async Task A_file_whose_time_is_exact_is_not_asked_about()
+    {
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<VirtualEntry>>(await Drop(Readme).EntriesAsync());
+
+        Assert.Equal((Then, 0), (Assert.Single(entries).Modified, _files.Trees));
+    }
+
     [Fact]
     public async Task Reading_a_file_starts_one_download_for_what_was_selected_and_waits_for_the_file()
     {

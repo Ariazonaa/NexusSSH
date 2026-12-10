@@ -42,6 +42,7 @@ public static class ProbeWording
                 ProbeReport.Trusted => Done + L.Get("ProbeKeyTrusted", algorithm, fingerprint),
                 ProbeReport.Certified => Done + L.Get("ProbeKeyCertified", algorithm, fingerprint),
                 ProbeReport.Changed => Failed + L.Get("ProbeKeyChanged", algorithm, fingerprint),
+                ProbeReport.Unreadable => Failed + L.Get("ProbeKeyUnreadable", algorithm, fingerprint),
                 _ => Note + L.Get("ProbeKeyUnknown", algorithm, fingerprint),
             });
         }

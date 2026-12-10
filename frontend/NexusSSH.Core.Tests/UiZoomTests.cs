@@ -41,7 +41,8 @@ public sealed class UiZoomTests
     [Fact]
     public void The_commands_make_the_interface_larger_smaller_and_normal_again()
     {
-        var shell = TestShell.Create(out _);
+        // Nur unter Windows: Unter Linux gilt die Skalierung des Systems, die Befehle fehlen dort.
+        var shell = TestShell.Create(out _, system: SystemKind.Windows);
         void Run(string id) => shell.Commands.Single(command => command.Id == id).Run();
 
         Run("view.zoomIn");

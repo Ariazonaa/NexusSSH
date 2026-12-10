@@ -24,7 +24,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version};
+use russh_sftp::protocol::{
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode, Version,
+};
 use sha2::{Digest, Sha256};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream};
 use suppaftp::types::FileType;
@@ -39,7 +41,9 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use crate::core::Shared;
 use crate::profiles::Profile;
 use crate::protocol::{CloseReason, Event, SecretField, SecretKind, SessionState};
+use crate::secrets::Kind;
 use crate::session::Command;
+use crate::times::Times;
 
 type Ftp = AsyncRustlsFtpStream;
 type Transfer = suppaftp::tokio::TransferStream<AsyncRustlsStream>;
@@ -87,7 +91,10 @@ impl TlsTrust {
         let mut known = self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         known.insert(server.to_owned(), fingerprint.to_owned());
         match &self.file {
-            Some(file) => std::fs::write(file, serde_json::to_string_pretty(&*known).unwrap_or_default()),
+            // Wie die Profile: ganz oder gar nicht, und nur für den Benutzer.
+            Some(file) => {
+                crate::profiles::write_atomically(file, &serde_json::to_string_pretty(&*known).unwrap_or_default())
+            }
             None => Ok(()),
         }
     }
@@ -159,6 +166,9 @@ impl ServerCertVerifier for Verifier {
 }
 
 fn connector(pinned: Option<String>, seen: Arc<Mutex<Option<String>>>) -> Result<tokio_rustls::TlsConnector, String> {
+    // ring statt aws-lc-rs (baut unter Windows ohne NASM/CMake, siehe Cargo.toml). rustls markiert ring als veraltet, weil es
+    // keine Post-Quantum-Verfahren kann; der Umstieg ist ein eigener Schritt (TODO).
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let system = rustls_platform_verifier::Verifier::new(Arc::clone(&provider)).ok();
     let verifier = Verifier {
@@ -208,51 +218,30 @@ const IMPLICIT_LIMIT: Duration = Duration::from_secs(20);
 /// mit `AUTH TLS` gesichert, bei implizitem TLS vom ersten Byte an. Ohne `secure` bleibt sie unverschlüsselt –
 /// das entscheidet der Aufrufer nach dem Profil, nie der Server.
 async fn control(profile: &Profile, secure: Option<tokio_rustls::TlsConnector>) -> Result<Ftp, FtpError> {
-    let dial = || async {
-        crate::dial::tcp(profile)
-            .await
-            .map_err(|failed| FtpError::ConnectionError(std::io::Error::other(failed.message)))
-    };
+    // Verbunden wird auf allen Wegen gleich (Adressart und Frist aus dem Profil); TLS kommt danach auf genau diese
+    // Verbindung. Auch bei implizitem TLS nie eine Verbindung nur zum Anklopfen öffnen und wieder schließen:
+    // FileZilla Server lässt nach einer Verbindung, die ohne Handschlag endet, jede weitere zehn Sekunden warten
+    // (gemessen 2026-10-14).
+    let stream = crate::dial::tcp(profile)
+        .await
+        .map_err(|failed| FtpError::ConnectionError(std::io::Error::other(failed.message)))?;
     // Über IPv6 kennt FTP nur die erweiterten Befehle für Datenverbindungen (RFC 2428): `PASV` nennt eine
     // IPv4-Adresse, und IIS lehnt es dort ab (gefunden 2026-10-15) – jede Liste scheiterte.
-    let mut over_ipv6 = false;
+    let over_ipv6 = stream.peer_addr().is_ok_and(|peer| peer.is_ipv6());
     let mut ftp = match secure {
         Some(secure) if profile.ftp_implicit() => {
-            // Die Bibliothek baut diese Verbindung selbst auf – an die Adressen, die auch der gewöhnliche Weg
-            // nähme (Adressart aus dem Profil), der Reihe nach. Nicht erst auf dem gewöhnlichen Weg verbinden und
-            // wieder schließen, um die Adresse zu erfahren: FileZilla Server lässt nach einer Verbindung, die
-            // ohne Handschlag endet, jede weitere zehn Sekunden warten (gemessen 2026-10-14).
-            let addresses = crate::dial::resolve(profile)
-                .await
-                .map_err(|failed| FtpError::ConnectionError(std::io::Error::other(failed.message)))?;
-            let mut reached = None;
-            let mut failed = FtpError::ConnectionError(std::io::Error::other("no address to connect to"));
-            for address in addresses {
-                let attempt = tokio::time::timeout(
-                    IMPLICIT_LIMIT,
-                    Ftp::connect_secure_implicit(address, AsyncRustlsConnector::from(secure.clone()), &profile.host),
-                )
-                .await;
-                match attempt {
-                    Ok(Ok(ftp)) => {
-                        over_ipv6 = address.is_ipv6();
-                        reached = Some(ftp);
-                        break;
-                    }
-                    // Das Zertifikat passt nicht: Das läge an einer anderen Adresse nicht anders.
-                    Ok(Err(error @ FtpError::SecureError(_))) => return Err(error),
-                    Ok(Err(error)) => failed = error,
-                    Err(_) => {
-                        failed = FtpError::ConnectionError(std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            "the server did not answer over TLS",
-                        ));
-                    }
-                }
-            }
-            let Some(mut ftp) = reached else {
-                return Err(failed);
-            };
+            // Den Handschlag macht die Bibliothek auf der stehenden Verbindung (seit suppaftp 13.1.0, unser PR #211).
+            let mut ftp = tokio::time::timeout(
+                IMPLICIT_LIMIT,
+                Ftp::connect_secure_implicit_with_stream(stream, AsyncRustlsConnector::from(secure), &profile.host),
+            )
+            .await
+            .map_err(|_| {
+                FtpError::ConnectionError(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the server did not answer over TLS",
+                ))
+            })??;
 
             // Auch die Datenverbindungen verschlüsselt – bei `AUTH TLS` verlangt das die Bibliothek selbst.
             ftp.custom_command("PBSZ 0", &[suppaftp::Status::CommandOk]).await?;
@@ -260,18 +249,12 @@ async fn control(profile: &Profile, secure: Option<tokio_rustls::TlsConnector>) 
             ftp
         }
         Some(secure) => {
-            let stream = dial().await?;
-            over_ipv6 = stream.peer_addr().is_ok_and(|peer| peer.is_ipv6());
             Ftp::connect_with_stream(stream)
                 .await?
                 .into_secure(AsyncRustlsConnector::from(secure), &profile.host)
                 .await?
         }
-        None => {
-            let stream = dial().await?;
-            over_ipv6 = stream.peer_addr().is_ok_and(|peer| peer.is_ipv6());
-            Ftp::connect_with_stream(stream).await?
-        }
+        None => Ftp::connect_with_stream(stream).await?,
     };
     // Vor allem anderen, auch vor der Anmeldung: Was ab hier über die Steuerverbindung geht, ist so kodiert.
     if let Some(names) = Names::of(profile) {
@@ -429,7 +412,8 @@ async fn connect(
                 let changed = pinned.is_some();
                 let (host, port, print) = (profile.host.clone(), profile.port, shown.clone());
                 let answer = shared
-                    .ask(session, |prompt| Event::HostKeyPrompt {
+                    // Diese Verbindung ist schon zu Ende: Mit dem Zertifikat, das niemand kannte, kam sie nicht zustande.
+                    .ask(session, std::future::pending(), |prompt| Event::HostKeyPrompt {
                         session,
                         prompt,
                         host,
@@ -441,6 +425,8 @@ async fn connect(
                         known_hosts_line: None,
                         previous_fingerprint: pinned.clone(),
                         known_hosts_foreign: None,
+                        known_hosts_unreadable: None,
+                        other_types: Vec::new(),
                     })
                     .await;
                 if !answer.is_some_and(|answer| answer.accept) {
@@ -481,6 +467,19 @@ async fn connect(
     Ok((ftp, dialer))
 }
 
+/// Wird fertig, sobald der Server die Steuerverbindung schließt. Gelesen wird nichts: Was er vorher noch schickt (`421`),
+/// gehört der Bibliothek.
+async fn closed(ftp: &Ftp) {
+    let socket = ftp.get_ref().await;
+    while socket
+        .ready(tokio::io::Interest::READABLE)
+        .await
+        .is_ok_and(|ready| !ready.is_read_closed())
+    {
+        tokio::time::sleep(crate::session::STILL_THERE).await;
+    }
+}
+
 /// Meldet an und liefert das Passwort, das galt – für weitere Verbindungen derselben Sitzung.
 async fn login(
     shared: &Arc<Shared>,
@@ -500,19 +499,34 @@ async fn login(
             .map_err(failed(CloseReason::AuthFailed));
     }
 
-    if let Some(saved) = crate::secrets::saved_password(&*shared.secrets, profile) {
-        match ftp.login(profile.user.as_str(), saved.as_str()).await {
-            Ok(()) => return Ok(saved),
+    if let Some(saved) = shared
+        .saved_password_waiting(profile, closed(ftp))
+        .await
+        .map_err(|()| {
+            (
+                CloseReason::ConnectionLost,
+                "the server closed the connection during sign-in".to_owned(),
+            )
+        })?
+    {
+        match ftp.login(profile.user.as_str(), saved.secret.as_str()).await {
+            Ok(()) => return Ok(saved.secret),
             // Das gespeicherte Passwort stimmt nicht mehr: entfernen und fragen.
-            Err(error) if refused(&error) => crate::secrets::forget_password(&*shared.secrets, &profile.id),
+            Err(error) if refused(&error) => shared.reject_secret(Kind::Password, &profile.id, saved.id),
             Err(error) => return Err((CloseReason::ConnectionLost, error.to_string())),
         }
     }
 
     for attempt in 1..=MAX_PASSWORD_ATTEMPTS {
         let (user, host) = (profile.user.clone(), profile.host.clone());
+        shared.prepare_secret_prompt(closed(ftp)).await.map_err(|()| {
+            (
+                CloseReason::ConnectionLost,
+                "the server closed the connection during sign-in".to_owned(),
+            )
+        })?;
         let answer = shared
-            .ask(session, |prompt| Event::SecretPrompt {
+            .ask(session, closed(ftp), |prompt| Event::SecretPrompt {
                 session,
                 prompt,
                 kind: SecretKind::Password,
@@ -528,9 +542,15 @@ async fn login(
                 can_save: true,
                 attempt,
             })
-            .await;
-        let Some((password, save)) = answer.and_then(|answer| Some((answer.values?.into_iter().next()?, answer.save)))
-        else {
+            .await
+            .ok_or_else(|| {
+                (
+                    CloseReason::ConnectionLost,
+                    "the server closed the connection during sign-in".to_owned(),
+                )
+            })?;
+        let save = answer.save;
+        let Some(password) = answer.values.and_then(|values| values.into_iter().next()) else {
             return Err((CloseReason::AuthFailed, "cancelled".to_owned()));
         };
 
@@ -579,17 +599,29 @@ pub(crate) async fn drive(
     // Ob der Server die genaue Liste kennt, sagt er selbst (`FEAT`; `MLST` steht dort für beide Befehle). Es
     // auszuprobieren geht nicht überall gut: vsftpd nimmt nach einem abgelehnten Befehl die Datenverbindung nicht
     // an, und über TLS wartete die Bibliothek dann auf einen Handschlag, der nie kommt.
-    let plain_list = ftp.feat().await.map_or(true, |features| {
-        !features
-            .keys()
-            .any(|name| name.eq_ignore_ascii_case("MLSD") || name.eq_ignore_ascii_case("MLST"))
-    });
+    // Ob er die Zeit einer Datei setzen kann (`MFMT`), steht ebenfalls dort.
+    let features = ftp.feat().await.unwrap_or_default();
+    let offers = |wanted: &str| features.keys().any(|name| name.eq_ignore_ascii_case(wanted));
+    let plain_list = !offers("MLSD") && !offers("MLST");
+    let sets_times = offers("MFMT");
 
     let (lost, mut is_lost) = watch::channel(false);
     let (client, server) = tokio::io::duplex(PIPE);
+    let (client, meter) = crate::metered::counted_with(client, Arc::new(Times::zoned()));
+    let times = Arc::clone(meter.times());
+    if !sets_times {
+        times.mark_absent();
+    }
+
+    if plain_list {
+        times.mark_rough();
+    }
+
+    times.mark_askable(offers("MDTM"));
+
     tokio::spawn(russh_sftp::server::run(
         server,
-        FtpFiles::new(ftp, dialer, home.clone(), lost, plain_list, {
+        FtpFiles::new(ftp, dialer, home.clone(), lost, plain_list, times, {
             let (shared, name) = (Arc::clone(shared), profile.name.clone());
             Box::new(move |code, text| {
                 shared.emit(Event::Warning {
@@ -599,7 +631,6 @@ pub(crate) async fn drive(
             })
         }),
     ));
-    let (client, meter) = crate::metered::counted(client);
     let sftp = SftpSession::new(client)
         .await
         .map(Arc::new)
@@ -693,10 +724,12 @@ struct FtpFiles {
     idle: Vec<Ftp>,
     home: String,
     lost: watch::Sender<bool>,
-    handles: HashMap<String, Open>,
+    handles: HashMap<SftpHandle, Open>,
     next_handle: u64,
     /// Der Server kennt `MLSD` nicht.
     plain_list: bool,
+    /// Was über die Zeiten der Dateien bekannt ist: `LIST` nennt sie ohne Sekunden.
+    times: Arc<Times>,
     /// Ob die gewöhnliche Liste mit `-a` auch versteckte Dateien nennt; `None` = noch nicht bekannt.
     dash_a: Option<bool>,
     /// Ob der Server eine Stelle (`REST`) bis zur Übertragung behält; `None` = noch nicht bekannt.
@@ -828,6 +861,31 @@ pub(crate) fn parse_listing(lines: &[String], machine: bool) -> Vec<Listed> {
         .collect()
 }
 
+/// Die Zeit aus der Antwort auf `MDTM` (`213 JJJJMMTTHHMMSS`, in UTC, mancher nennt dahinter Bruchteile). Die Antwort kommt
+/// vom Server: Was keine Zeit sein kann, ist keine.
+pub(crate) fn time_in(answer: &str) -> Option<u32> {
+    let text = answer.trim();
+    let text = text.strip_prefix("213").unwrap_or(text).trim_start();
+    let digits = text.split('.').next()?;
+    if digits.len() != 14 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    let part = |from: usize, to: usize| digits[from..to].parse::<u64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(4, 6)?, part(6, 8)?);
+    let (hour, minute, second) = (part(8, 10)?, part(10, 12)?, part(12, 14)?);
+    let plain = (1970..=2105).contains(&year)
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && hour < 24
+        && minute < 60
+        && second <= 60;
+    let days = crate::shellfs::days_from_civil;
+    plain
+        .then(|| days(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+        .and_then(|seconds| u32::try_from(seconds).ok())
+}
+
 /// Der Eintrag `name` in einer Liste: seine Angaben und, wenn er ein Link ist, dessen Ziel.
 fn find_entry(entries: &[Listed], name: &str) -> Result<(FileAttributes, Option<String>), StatusCode> {
     entries
@@ -844,6 +902,7 @@ impl FtpFiles {
         home: String,
         lost: watch::Sender<bool>,
         plain_list: bool,
+        times: Arc<Times>,
         notice: Notice,
     ) -> Self {
         Self {
@@ -855,6 +914,7 @@ impl FtpFiles {
             handles: HashMap::new(),
             next_handle: 0,
             plain_list,
+            times,
             dash_a: None,
             restarts: None,
             notice,
@@ -865,9 +925,9 @@ impl FtpFiles {
         }
     }
 
-    fn remember(&mut self, open: Open) -> String {
+    fn remember(&mut self, open: Open) -> SftpHandle {
         self.next_handle += 1;
-        let handle = self.next_handle.to_string();
+        let handle = SftpHandle::from(self.next_handle.to_string());
         self.handles.insert(handle.clone(), open);
         handle
     }
@@ -1223,14 +1283,14 @@ impl FtpFiles {
         Ok(())
     }
 
-    fn take_active(&mut self, handle: &str) -> Option<Active> {
+    fn take_active(&mut self, handle: &SftpHandle) -> Option<Active> {
         match self.handles.get_mut(handle) {
             Some(Open::File { active, .. }) => active.take().map(|boxed| *boxed),
             _ => None,
         }
     }
 
-    fn put_active(&mut self, handle: &str, value: Active) {
+    fn put_active(&mut self, handle: &SftpHandle, value: Active) {
         if let Some(Open::File { active, .. }) = self.handles.get_mut(handle) {
             *active = Some(Box::new(value));
         }
@@ -1302,6 +1362,7 @@ impl FtpFiles {
                 Ok(lines) => return Ok(parse_listing(&lines, true)),
                 Err(FtpError::UnexpectedResponse(response)) if (500..=504).contains(&response.status.code()) => {
                     self.plain_list = true;
+                    self.times.mark_rough();
                 }
                 Err(error) => return Err(error),
             }
@@ -1379,7 +1440,53 @@ impl FtpFiles {
         find_entry(&self.listing(&parent).await?, &name)
     }
 
-    fn path_of(&self, handle: &str) -> Result<String, StatusCode> {
+    /// Wann eine Datei zuletzt geändert wurde, auf die Sekunde (`MDTM`). `None`: Der Server sagt es nicht. Ein Fehler: Die
+    /// Frage kam nicht an, oder es kam keine Antwort.
+    async fn time_of(&mut self, path: &str) -> Result<Option<u32>, StatusCode> {
+        let (true, Ok(safe)) = (self.times.offers_answers(), safe(path)) else {
+            return Ok(None);
+        };
+
+        let command = format!("MDTM {safe}");
+        for _ in 0..2 {
+            // Mit einer Frist, wie die Liste: Ein Server, der verstummt, hielte sonst alles an.
+            let late = |_| FtpError::ConnectionError(std::io::Error::new(std::io::ErrorKind::TimedOut, LIST_LATE));
+            let asking = self.ftp.custom_command(&command, &[suppaftp::Status::File]);
+            let answer = tokio::time::timeout(BEGIN_LIMIT, asking).await;
+            match answer.unwrap_or_else(|elapsed| Err(late(elapsed))) {
+                Ok(response) => {
+                    let time = time_in(&String::from_utf8_lossy(&response.body));
+                    if time.is_some() {
+                        self.times.mark_answered();
+                    }
+
+                    return Ok(time);
+                }
+                Err(FtpError::UnexpectedResponse(response)) => {
+                    // Nur so sagt ein Server, dass er den Befehl nicht kennt – und wer ihn schon beantwortet hat, kennt ihn.
+                    // Alles andere (550, 501) gilt dieser einen Datei.
+                    if matches!(response.status.code(), 500 | 502) && !self.times.answered() {
+                        self.times.mark_askable(false);
+                    }
+
+                    return Ok(None);
+                }
+                // Viele trennen die erste Verbindung, während auf einer anderen eine große Datei läuft: Steht eine neue,
+                // noch ein Versuch – auch, wenn nur keine Antwort kam.
+                Err(error) => {
+                    if self.main_failed(&error).await == StatusCode::ConnectionLost {
+                        return Err(StatusCode::ConnectionLost);
+                    }
+                }
+            }
+        }
+
+        // Die Verbindung steht, nur diese Frage bleibt ohne Antwort.
+        self.times.mark_unheard();
+        Err(StatusCode::Failure)
+    }
+
+    fn path_of(&self, handle: &SftpHandle) -> Result<String, StatusCode> {
         match self.handles.get(handle) {
             Some(Open::File { path, .. }) => Ok(path.clone()),
             _ => Err(StatusCode::Failure),
@@ -1438,7 +1545,7 @@ impl russh_sftp::server::Handler for FtpFiles {
         })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
         match self.handles.get_mut(&handle) {
             // In Stücken, wie ein echter Server: Ein ganzes Verzeichnis in einem einzigen Paket sprengt bei sehr
             // vielen Einträgen die Größe, die die Gegenseite für ein Paket annimmt.
@@ -1485,7 +1592,7 @@ impl russh_sftp::server::Handler for FtpFiles {
         })
     }
 
-    async fn read(&mut self, id: u32, handle: String, offset: u64, length: u32) -> Result<Data, Self::Error> {
+    async fn read(&mut self, id: u32, handle: SftpHandle, offset: u64, length: u32) -> Result<Data, Self::Error> {
         let path = self.path_of(&handle)?;
         if let Some(Open::File { end: Some(end), .. }) = self.handles.get(&handle)
             && offset >= *end
@@ -1536,7 +1643,7 @@ impl russh_sftp::server::Handler for FtpFiles {
         Ok(Data { id, data })
     }
 
-    async fn write(&mut self, id: u32, handle: String, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
         let path = self.path_of(&handle)?;
         let mut active = match self.take_active(&handle) {
             Some(active) if active.writing && active.position == offset => active,
@@ -1550,6 +1657,7 @@ impl russh_sftp::server::Handler for FtpFiles {
             }
         };
 
+        self.times.wrote(&path);
         if active.stream.write_all(&data).await.is_err() {
             return Err(StatusCode::ConnectionLost);
         }
@@ -1565,14 +1673,16 @@ impl russh_sftp::server::Handler for FtpFiles {
         Ok(ok(id))
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         match self.handles.remove(&handle) {
             Some(Open::File {
                 active: Some(active), ..
             }) => {
                 // Ein Download, der nicht zu Ende gelesen wurde, fällt weg; alles Geschriebene wird abgeschlossen.
-                self.finish(*active, false).await?;
+                // Auch wenn es scheitert: Wie groß die Datei jetzt ist, weiß die gemerkte Liste nicht.
+                let finished = self.finish(*active, false).await;
                 self.changed();
+                finished?;
             }
             // Zum Überschreiben geöffnet und nichts geschrieben: Die Datei soll trotzdem leer dastehen.
             Some(Open::File {
@@ -1581,6 +1691,7 @@ impl russh_sftp::server::Handler for FtpFiles {
                 active: None,
                 ..
             }) => {
+                self.times.wrote(&path);
                 let empty = self.begin(&path, 0, true).await?;
                 self.finish(empty, true).await?;
                 self.changed();
@@ -1605,12 +1716,19 @@ impl russh_sftp::server::Handler for FtpFiles {
         })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    /// Anders als `stat` fragt das den Server jetzt, auf die Sekunde: mit einer neuen Liste, wo sie die Zeit genau nennt,
+    /// sonst nach dieser einen Datei ([`crate::times::exact`]) – und nennt keine, wenn er sie nicht weiß.
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         let path = self.path_of(&handle)?;
-        Ok(Attrs {
-            id,
-            attrs: self.attributes(&path).await?,
-        })
+        let mut attrs = self.attributes(&path).await?;
+        if self.times.tells(attrs.mtime.map(u64::from)) {
+            self.listings.remove(&parent_and_name(&path).0);
+            attrs = self.attributes(&path).await?;
+        } else {
+            attrs.mtime = self.time_of(&path).await?;
+        }
+
+        Ok(Attrs { id, attrs })
     }
 
     /// Wohin ein Link zeigt, weiß nur die Liste des Verzeichnisses: `LIST` nennt es hinter dem Namen. Wo sie es nicht
@@ -1630,7 +1748,7 @@ impl russh_sftp::server::Handler for FtpFiles {
     }
 
     async fn setstat(&mut self, id: u32, path: String, attributes: FileAttributes) -> Result<Status, Self::Error> {
-        // Rechte gehen bei vielen Servern über `SITE CHMOD`; Zeiten und Besitzer kennt FTP nicht – die bleiben.
+        // Rechte gehen bei vielen Servern über `SITE CHMOD`; Besitzer kennt FTP nicht – die bleiben.
         if let Some(mode) = attributes.permissions {
             safe(&path)?;
             if let Err(error) = self.ftp.site(format!("CHMOD {:o} {path}", mode & 0o7777)).await {
@@ -1640,10 +1758,41 @@ impl russh_sftp::server::Handler for FtpFiles {
             self.changed();
         }
 
+        // Die Änderungszeit über `MFMT` (ProFTPD und Pure-FTPd; vsftpd und IIS kennen es nicht) – für
+        // Transfers, die sie erhalten. Setzt der Server sie nicht, sagt das die Antwort; am Transfer scheitert nichts.
+        if let Some(mtime) = attributes.mtime {
+            safe(&path)?;
+            let (year, month, day, hour, minute, second) = crate::shellfs::utc_parts(u64::from(mtime));
+            let command = format!("MFMT {year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02} {path}");
+            if let Err(error) = self.ftp.custom_command(command, &[suppaftp::Status::File]).await {
+                // Ob es die Datei noch gibt, soll eine neue Liste sagen, keine gemerkte.
+                self.changed();
+                // Nur eine endgültige Ablehnung sagt etwas über die Zeit ([`crate::transfers`] liest das so).
+                return Err(match &error {
+                    FtpError::UnexpectedResponse(response) => match response.status.code() {
+                        500..=599 => StatusCode::OpUnsupported,
+                        _ => StatusCode::ConnectionLost,
+                    },
+                    _ => {
+                        let _ = self.main_failed(&error).await;
+                        StatusCode::ConnectionLost
+                    }
+                });
+            }
+
+            self.changed();
+            self.times.set_or_gone(&path);
+        }
+
         Ok(ok(id))
     }
 
-    async fn fsetstat(&mut self, id: u32, _handle: String, _attributes: FileAttributes) -> Result<Status, Self::Error> {
+    async fn fsetstat(
+        &mut self,
+        id: u32,
+        _handle: SftpHandle,
+        _attributes: FileAttributes,
+    ) -> Result<Status, Self::Error> {
         Ok(ok(id))
     }
 
@@ -1674,6 +1823,7 @@ impl russh_sftp::server::Handler for FtpFiles {
         }
 
         self.gone(&filename);
+        self.times.set_or_gone(&filename);
         Ok(ok(id))
     }
 
@@ -1690,6 +1840,8 @@ impl russh_sftp::server::Handler for FtpFiles {
             return Err(self.main_failed(&error).await);
         }
 
+        self.times.renamed(&old_path, &new_path);
+
         self.changed();
         Ok(ok(id))
     }
@@ -1698,6 +1850,33 @@ impl russh_sftp::server::Handler for FtpFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Welchem Zertifikat der Benutzer traut, steht im Datenordner – unter einer umask wie 002 nur für ihn, auch wenn die Datei
+    /// vorher offener war.
+    #[cfg(unix)]
+    #[test]
+    fn the_trusted_certificates_are_for_the_user_alone_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _umask = crate::folder::Umask::set(0o002);
+        let directory = std::env::temp_dir().join(format!("nexus-tls-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir(&directory).unwrap();
+        let file = directory.join("tls_trust.json");
+        let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777;
+        let trust = TlsTrust::load(file.clone());
+        trust.trust("ftp.example.org:21", "SHA256:a").unwrap();
+        assert_eq!(mode(), 0o600);
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+        trust.trust("ftp.example.org:21", "SHA256:b").unwrap();
+        assert_eq!(mode(), 0o600);
+        assert_eq!(
+            TlsTrust::load(file).get("ftp.example.org:21").as_deref(),
+            Some("SHA256:b")
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn every_byte_of_a_file_name_encoding_comes_back_as_the_same_byte() {
@@ -1725,6 +1904,28 @@ mod tests {
         // In Windows-1252 ist 0x80 das Euro-Zeichen – das Steuerzeichen U+0080 hat dort keinen Platz.
         assert!(Names::Windows1252.encode("\u{80}").is_err());
         assert_eq!(Names::Windows1252.encode("\u{81}").unwrap(), [0x81]);
+    }
+
+    #[test]
+    fn the_answer_to_mdtm_is_a_time_or_none() {
+        assert_eq!(time_in("213 20231114221320"), Some(1_700_000_000));
+        assert_eq!(time_in("213 20231114221320.123\r\n"), Some(1_700_000_000));
+        assert_eq!(time_in("20231114221320"), Some(1_700_000_000));
+        for none in [
+            "",
+            "213",
+            "213 2023111422132",
+            "213 191231114221320",
+            "213 20231314221320",
+            "213 20231100221320",
+            "213 20231114241320",
+            "213 18991114221320",
+            "213 21061114221320",
+            "213 2023111422132é",
+            "213 20231114221320 x",
+        ] {
+            assert_eq!(time_in(none), None, "{none}");
+        }
     }
 
     #[test]
@@ -1820,6 +2021,10 @@ mod tests {
         // Was kein Link ist, nennt kein Ziel – ein Link aus `MLSD`, das keines kennt, ebenso.
         assert_eq!(find_entry(&listing, "alt").unwrap().1, None);
         assert_eq!(find_entry(&listing, "ordner").unwrap().1, None);
+        // Nennt `MLSD` keine Zeit, macht die Bibliothek daraus 1970 – kein „unbekannt“.
+        let undated = parse_listing(&["type=file;size=3; alt.txt".to_owned()], true);
+        assert_eq!((undated[0].1.mtime, undated[0].1.size), (Some(0), Some(3)));
+
         let machine = parse_listing(&["type=link;size=3;modify=20261009101500; neu".to_owned()], true);
         assert_eq!(machine.len(), 1);
         assert_eq!(find_entry(&machine, "neu").unwrap().1, None);

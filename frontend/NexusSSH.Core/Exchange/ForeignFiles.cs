@@ -3,6 +3,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using NexusSSH.Core.Models;
+using NexusSSH.Core.Services;
 
 namespace NexusSSH.Core.Exchange;
 
@@ -27,6 +28,16 @@ public static class ForeignFiles
 
     /// <summary>Größer ist keine dieser Dateien; was darüber liegt, wird nicht gelesen.</summary>
     public const int MaxLength = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// Die Sitzungen aus einer Datei auf diesem Rechner, die der Benutzer gewählt hat (<see cref="Read"/>); <c>null</c>, wenn sie
+    /// sich nicht lesen lässt oder größer ist als <see cref="MaxLength"/> – <paramref name="error"/> sagt dann, warum.
+    /// </summary>
+    public static IReadOnlyList<ForeignSession>? ReadFile(string path, string fallbackUser, out string? error)
+    {
+        // Nur eine gewöhnliche Datei, und nie mehr als die Grenze: Was größer ist, kommt gar nicht erst in den Speicher.
+        return ChosenFile.Read(path, MaxLength, out error) is { } bytes ? Read(path, bytes, fallbackUser) : null;
+    }
 
     /// <summary>
     /// Die Sitzungen aus dem Inhalt einer Datei. Leer, wenn die Datei keines der Formate ist oder nichts

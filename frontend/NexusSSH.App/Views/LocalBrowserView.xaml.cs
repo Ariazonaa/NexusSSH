@@ -247,6 +247,26 @@ public sealed partial class LocalBrowserView : UserControl
     private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
         => UploadButton.IsEnabled = Selected.Exists(entry => !entry.IsDrive);
 
+    // Das Menü geht für die Sitzung auf, deren Dateien daneben stehen: Endet sie, solange es offen ist, gingen die Dateien
+    // zur nächsten (wie in SftpBrowserView).
+    private MenuTarget? _menuFor;
+
+    private void OnMenuUploadClicked(object sender, RoutedEventArgs e)
+    {
+        if (_menuFor?.IsTooLate() != true)
+        {
+            OnUploadClicked(sender, e);
+        }
+    }
+
+    private void OnMenuSyncClicked(object sender, RoutedEventArgs e)
+    {
+        if (_menuFor?.IsTooLate() != true)
+        {
+            OnSyncClicked(sender, e);
+        }
+    }
+
     private void OnUploadClicked(object sender, RoutedEventArgs e) => _ = UploadAsync(Selected);
 
     // Erst fragen, ob am Server etwas überschrieben würde – der Kern überschreibt.
@@ -258,8 +278,9 @@ public sealed partial class LocalBrowserView : UserControl
             return;
         }
 
+        var place = session.Files.Place;
         var rule = ExistingRule.Overwrite;
-        var existing = session.Files.ExistingNames(wanted.Select(entry => entry.Name));
+        var existing = session.Files.ExistingNames(wanted.Select(entry => entry.Name), place);
         if (existing.Count > 0)
         {
             if (await App.Dialogs.AskExistingAsync(L.Get("OverwriteRemoteText", string.Join(", ", existing)), App.Shell.Settings) is not { } chosen)
@@ -271,21 +292,23 @@ public sealed partial class LocalBrowserView : UserControl
         }
 
         // Ordner: Was nach den Ausschlüssen nicht mitginge, wird vorher gezeigt – und gefragt, was trotzdem mit soll.
-        if (await App.Dialogs.AskExcludesAsync(Shell.ExcludeRules, rules => ShellViewModel.FindExcludedLocallyAsync(rules, wanted.Select(entry => entry.FullPath))) is not { } exclude)
+        if (!await FolderDownload.IsStillAsync(place)
+            || await App.Dialogs.AskExcludesAsync(Shell.ExcludeRules, rules => ShellViewModel.FindExcludedLocallyAsync(rules, wanted.Select(entry => entry.FullPath))) is not { } exclude
+            || !await FolderDownload.IsStillAsync(place))
         {
             return;
         }
 
-        Shell.UploadFromLocal(wanted, rule, exclude);
+        Shell.UploadFromLocal(place, wanted, rule, exclude);
     }
 
-    private void OnDownloadHereClicked(object sender, RoutedEventArgs e) => _ = DownloadHereAsync(RemoteSelection?.Invoke() ?? []);
+    private void OnDownloadHereClicked(object sender, RoutedEventArgs e) => _ = DownloadHereAsync(RemoteSelection?.Invoke() ?? [], Shell.ActiveSession?.Files.Place);
 
     // Was vom Server hierher soll: in den angezeigten Ordner, nach der Frage, ob hier etwas überschrieben würde.
-    private async Task DownloadHereAsync(IReadOnlyList<RemoteEntry> entries)
+    private async Task DownloadHereAsync(IReadOnlyList<RemoteEntry> entries, FilesPlace? place)
     {
         var wanted = entries.Where(entry => entry.IsTransferable).ToList();
-        if (Shell.ActiveSession is not { Files.IsAvailable: true } session || wanted.Count == 0)
+        if (place is null || wanted.Count == 0)
         {
             return;
         }
@@ -296,7 +319,9 @@ public sealed partial class LocalBrowserView : UserControl
             return;
         }
 
-        _ = await FolderDownload.AskAndStartAsync(session, wanted, Local.CurrentPath, (rule, exclude) => Shell.DownloadToLocal(wanted, rule, exclude));
+        // Gefragt wird nach diesem Ordner, also kommt es auch dorthin – gleich, was die Spalte danach zeigt.
+        var folder = Local.CurrentPath;
+        _ = await FolderDownload.AskAndStartAsync(place, wanted, folder, (rule, exclude) => Shell.DownloadToLocal(place, folder, wanted, rule, exclude));
     }
 
     // --- Ziehen ---
@@ -359,7 +384,8 @@ public sealed partial class LocalBrowserView : UserControl
 
             // Erst nach dem Loslassen: Die Rückfrage „überschreiben?“ darf das Ziehen nicht aufhalten.
             List<RemoteEntry> wanted = [.. entries];
-            DispatcherQueue.TryEnqueue(() => _ = DownloadHereAsync(wanted));
+            var place = SftpBrowserView.DraggedFrom;
+            DispatcherQueue.TryEnqueue(() => _ = DownloadHereAsync(wanted, place));
         }
     }
 
@@ -369,7 +395,7 @@ public sealed partial class LocalBrowserView : UserControl
     {
         if (IsOver(screen))
         {
-            _ = DownloadHereAsync(entries);
+            _ = DownloadHereAsync(entries, SftpBrowserView.DraggedFrom);
         }
     }
 
@@ -405,6 +431,7 @@ public sealed partial class LocalBrowserView : UserControl
 
     private void OnContextMenuOpening(object? sender, object e)
     {
+        _menuFor = new MenuTarget(Shell);
         var entries = Selected.FindAll(entry => !entry.IsDrive);
         UploadMenuItem.IsEnabled = DeleteMenuItem.IsEnabled = entries.Count > 0;
         CopyPathMenuItem.IsEnabled = entries.Count > 0;
@@ -466,7 +493,7 @@ public sealed partial class LocalBrowserView : UserControl
         }
 
         var title = entries is [var single] ? L.Get("DeleteEntryTitle", single.DisplayName) : L.Get("DeleteEntriesTitle", entries.Count);
-        if (!await App.Dialogs.ConfirmAsync(title, L.Get(forever ? "LocalDeleteForeverText" : "LocalDeleteText"), L.Get("Delete")))
+        if (!await App.Dialogs.ConfirmDirectAsync(title, L.Get(forever ? "LocalDeleteForeverText" : "LocalDeleteText"), L.Get("Delete")))
         {
             return;
         }

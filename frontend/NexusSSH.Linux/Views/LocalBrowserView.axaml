@@ -1,0 +1,181 @@
+<!--  Die linke Spalte von „Zwei Spalten“: ein Ordner dieses Rechners. Hochladen geht in den Ordner, den der Server rechts zeigt.  -->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.LocalBrowserView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:NexusSSH.Core"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:LocalBrowserViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.copy-name">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto">
+        <StackPanel
+            Margin="6,4"
+            Orientation="Horizontal"
+            Spacing="2">
+            <Button
+                x:Name="UpButton"
+                AutomationProperties.Name="{loc:Loc Key=Up}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=Up}">
+                <Path Data="M7,13 V2 M2,7 L7,2 L12,7" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+            </Button>
+            <Button
+                x:Name="RefreshButton"
+                AutomationProperties.Name="{loc:Loc Key=Refresh}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=Refresh}">
+                <Path Data="M12,7 A5,5 0 1 1 10.5,3.5 M10.5,0.5 V3.5 H13.5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+            </Button>
+            <Button
+                x:Name="UploadButton"
+                AutomationProperties.Name="{loc:Loc Key=LocalUpload}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=LocalUpload}">
+                <Path Data="M1,7 H12 M8,3 L12,7 L8,11 M14,1 V13" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+            </Button>
+            <Button
+                x:Name="DownloadButton"
+                AutomationProperties.Name="{loc:Loc Key=LocalDownload}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=LocalDownload}">
+                <Path Data="M13,7 H2 M6,3 L2,7 L6,11 M0,1 V13" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+            </Button>
+            <Button
+                x:Name="NewFolderButton"
+                AutomationProperties.Name="{loc:Loc Key=NewFolder}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=NewFolder}">
+                <Path Data="M1,3 H6 L7.5,4.5 H15 V13 H1 Z M8,6.5 V11 M5.75,8.75 H10.25" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+            </Button>
+            <Button
+                x:Name="MoreButton"
+                AutomationProperties.Name="{loc:Loc Key=MoreActions}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=MoreActions}">
+                <Path Data="M1,7 H2.5 M6.25,7 H7.75 M11.5,7 H13" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2" />
+            </Button>
+        </StackPanel>
+
+        <ScrollViewer
+            Grid.Row="1"
+            Margin="6,0"
+            HorizontalScrollBarVisibility="Auto"
+            VerticalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="LocalCrumbs" ItemsSource="{Binding Segments}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="core:PathSegment">
+                        <Button
+                            Padding="4,1"
+                            AutomationProperties.Name="{Binding Name, Converter={x:Static views:FileLooks.Visible}}"
+                            Background="Transparent"
+                            Content="{Binding Name, Converter={x:Static views:FileLooks.Visible}}"
+                            Tag="{Binding FullPath}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <TextBox
+            x:Name="PathBox"
+            Grid.Row="2"
+            Margin="6,2"
+            AutomationProperties.Name="{loc:Loc Key=LocalPath}" />
+
+        <!--  Warum sich der Ordner nicht lesen ließ (Rechte, ein Laufwerk, das nicht mehr antwortet)  -->
+        <Border
+            Grid.Row="3"
+            Margin="6,4"
+            Padding="8,4"
+            Background="{DynamicResource ProblemBackgroundBrush}"
+            CornerRadius="4"
+            IsVisible="{Binding HasError}">
+            <TextBlock
+                x:Name="ErrorText"
+                AutomationProperties.LiveSetting="Polite"
+                Foreground="{DynamicResource ProblemTextBrush}"
+                Text="{Binding Error, Converter={x:Static views:FileLooks.Visible}}"
+                TextWrapping="Wrap" />
+        </Border>
+
+        <DockPanel Grid.Row="4">
+            <Grid
+                x:Name="Headers"
+                Margin="6,0"
+                DockPanel.Dock="Top" />
+            <ListBox
+                x:Name="EntryList"
+                AutomationProperties.Name="{loc:Loc Key=LocalFiles}"
+                Background="Transparent"
+                Focusable="True"
+                ItemsSource="{Binding Entries}"
+                SelectionMode="Multiple">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LocalEntry">
+                        <views:FileRow ColumnDefinitions="18,*,0,0,0,0,0,0">
+                            <Path
+                                Width="14"
+                                Height="14"
+                                VerticalAlignment="Center"
+                                Data="{Binding Converter={x:Static views:FileLooks.LocalIcon}}"
+                                Stretch="Uniform"
+                                Stroke="{DynamicResource TextFillColorSecondaryBrush}"
+                                StrokeThickness="1" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="{Binding DisplayName}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Grid.Column="2"
+                                Margin="8,0,0,0"
+                                HorizontalAlignment="Right"
+                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                Text="{Binding SizeText}" />
+                            <TextBlock
+                                Grid.Column="3"
+                                Margin="8,0,0,0"
+                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                Text="{Binding ModifiedText}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Grid.Column="7"
+                                Margin="8,0,0,0"
+                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                Text="{Binding TypeText}"
+                                TextTrimming="CharacterEllipsis" />
+                        </views:FileRow>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <!--  Unten: laufende lokale Kopien (je eine Zeile mit eigenem Abbrechen) und wie viel im Ordner ist  -->
+        <Border
+            Grid.Row="5"
+            Padding="10,6"
+            Background="{DynamicResource CardBackgroundBrush}">
+            <StackPanel>
+                <Border
+                    x:Name="CopyBar"
+                    Margin="0,0,0,4"
+                    IsVisible="{Binding IsCopying}">
+                    <StackPanel x:Name="CopyList" Spacing="4" />
+                </Border>
+                <TextBlock
+                    VerticalAlignment="Center"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    Text="{Binding CountText}" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

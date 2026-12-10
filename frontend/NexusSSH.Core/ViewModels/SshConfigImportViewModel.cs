@@ -23,6 +23,10 @@ public sealed partial class ImportCandidate(SshConfigHost host, ForeignSession? 
         foreign is { Group.Length: > 0 } ? foreign.Group : null,
         host.Jump is null ? null : L.Get("ImportVia", host.Jump),
         host.KeyPath is null ? null : Path.GetFileName(host.KeyPath),
+
+        // Was die Datei an Weiterleitung mitbringt, steht da, bevor es übernommen wird. X11 und ProxyCommand übernimmt die App
+        // nicht; sie stehen unter Skipped.
+        host.ForwardAgent ? L.Get("ImportForwardAgent") : null,
         host.Tunnels > 0 ? L.Get("ImportTunnels", host.Tunnels) : null,
         host.Exists ? L.Get("ImportExists") : null,
     }.Where(part => part is not null));

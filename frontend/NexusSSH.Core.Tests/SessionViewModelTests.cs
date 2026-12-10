@@ -483,7 +483,8 @@ public sealed class SessionViewModelTests
         _prompts.TrustHostKey = false;
         _backend.Last.Ask(prompt);
         Assert.False(answered);
-        Assert.Equal([prompt, prompt], _prompts.Asked);
+        Assert.Equal([prompt, prompt], _prompts.Asked.Select(asked => asked with { Settled = prompt.Settled, SessionId = null }));
+        Assert.All(_prompts.Asked, asked => Assert.Equal(session.Id, asked.SessionId));
     }
 
     [Fact]

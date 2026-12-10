@@ -3,6 +3,8 @@
     <Project Path="frontend/NexusSSH.App/NexusSSH.App.csproj" />
     <Project Path="frontend/NexusSSH.Core/NexusSSH.Core.csproj" />
     <Project Path="frontend/NexusSSH.Core.Tests/NexusSSH.Core.Tests.csproj" />
+    <Project Path="frontend/NexusSSH.Linux/NexusSSH.Linux.csproj" />
+    <Project Path="frontend/NexusSSH.Linux.Tests/NexusSSH.Linux.Tests.csproj" />
     <Project Path="frontend/NexusSSH.Mcp/NexusSSH.Mcp.csproj" />
   </Folder>
 </Solution>

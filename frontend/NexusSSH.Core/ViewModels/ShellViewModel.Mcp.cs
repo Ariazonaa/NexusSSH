@@ -25,7 +25,7 @@ public sealed partial class ShellViewModel
     private static readonly TimeSpan McpMeasureLimit = TimeSpan.FromSeconds(20);
 
     private bool _mcpAsking;
-    private string? _mcpPipe;
+    private Func<Func<McpCall, CancellationToken, Task<McpResult>>, CancellationToken, Task>? _mcpListen;
     private CancellationTokenSource? _mcpStop;
     private Task _mcpListening = Task.CompletedTask;
 
@@ -69,22 +69,28 @@ public sealed partial class ShellViewModel
     }
 
     /// <summary>Ab jetzt lauscht die App an dieser Pipe, solange <see cref="McpEnabled"/> gilt. Ohne diesen Aufruf nie.</summary>
-    public void WatchMcp(string pipe)
+    public void WatchMcp(string pipe) => WatchMcp((call, stop) => McpPipe.ListenAsync(pipe, call, stop));
+
+    /// <summary>
+    /// Wie <see cref="WatchMcp(string)"/> mit einem anderen Weg zur App (unter Linux <see cref="McpSocket"/>): <paramref name="listen"/>
+    /// nimmt Aufrufe an, bis das Zeichen fällt, und gibt sie an das Werkzeug.
+    /// </summary>
+    public void WatchMcp(Func<Func<McpCall, CancellationToken, Task<McpResult>>, CancellationToken, Task> listen)
     {
-        _mcpPipe = pipe;
+        _mcpListen = listen;
         ApplyMcp();
     }
 
     /// <summary>Beendet das Lauschen; laufende Aufrufe gelten als abgebrochen.</summary>
     public void StopMcp()
     {
-        _mcpPipe = null;
+        _mcpListen = null;
         ApplyMcp();
     }
 
     private void ApplyMcp()
     {
-        if (McpEnabled && _mcpPipe is { } pipe)
+        if (McpEnabled && _mcpListen is { } listen)
         {
             if (_mcpStop is null)
             {
@@ -96,7 +102,7 @@ public sealed partial class ShellViewModel
                     async () =>
                     {
                         await previous;
-                        await McpPipe.ListenAsync(pipe, CallMcpOnUiAsync, stop.Token);
+                        await listen(CallMcpOnUiAsync, stop.Token);
                     },
                     CancellationToken.None);
             }

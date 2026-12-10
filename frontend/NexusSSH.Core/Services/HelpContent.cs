@@ -23,6 +23,23 @@ public sealed record HelpShortcut(string Title, string Keys)
 /// </summary>
 public static class HelpContent
 {
+    /// <summary>
+    /// Was bash und zsh brauchen, damit sie ihre Befehle markieren (OSC 133: A vor der Eingabeaufforderung, C vor der
+    /// Ausgabe, D mit dem Rückgabewert danach) – in jeder Sprache gleich, deshalb nicht in <see cref="L"/>. Geprüft
+    /// mit bash 5.2 und zsh 5.9 (2026-11-28); fish ab 4.0 tut es von selbst.
+    /// </summary>
+    public const string ShellIntegrationLines =
+        """
+        bash (~/.bashrc):
+        PROMPT_COMMAND='printf "\033]133;D;%s\007\033]133;A\007" "$?"'"${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+        PS0=$'\033]133;C\007'
+
+        zsh (~/.zshrc):
+        autoload -Uz add-zsh-hook
+        _nx_precmd() { print -n "\e]133;D;$?\a\e]133;A\a" }; precmd_functions=(_nx_precmd $precmd_functions)
+        _nx_preexec() { print -n "\e]133;C\a" }; add-zsh-hook preexec _nx_preexec
+        """;
+
     /// <summary>Die Handgriffe, in der Reihenfolge, in der man sie braucht.</summary>
     public static IReadOnlyList<HelpTopic> Topics(IReadOnlyList<ShellCommand> commands)
     {
@@ -36,6 +53,7 @@ public static class HelpContent
             new(L.Get("HelpSplitTitle"), L.Get("HelpSplitText", Keys("terminal.splitRight"), Keys("terminal.splitDown"))),
             new(L.Get("HelpCopyTitle"), L.Get("HelpCopyText")),
             new(L.Get("HelpFindTitle"), L.Get("HelpFindText", Keys("terminal.find"))),
+            new(L.Get("HelpShellIntegrationTitle"), L.Get("HelpShellIntegrationText", Keys("terminal.previousCommand"), Keys("terminal.nextCommand")) + "\n\n" + ShellIntegrationLines),
             new(L.Get("HelpFilesTitle"), L.Get("HelpFilesText")),
             new(L.Get("SftpFollowShell"), L.Get("SftpFollowHelpText")),
             new(L.Get("HelpTransfersTitle"), L.Get("HelpTransfersText")),
@@ -72,12 +90,11 @@ public static class HelpContent
         return page.Append("</table>\n</body>\n</html>\n").ToString();
     }
 
-    /// <summary>Was die laufende Version neu kann – kurz, das Wichtigste zuerst.</summary>
+    /// <summary>
+    /// Was die laufende Version neu kann – kurz, das Wichtigste zuerst; ohne das, was es auf diesem System nicht gibt.
+    /// </summary>
     public static IReadOnlyList<string> WhatsNew()
-        => BindableList.Of<string>(
-        [
-            L.Get("NewsExplorerDrop"),
-        ]);
+        => BindableList.Of<string>(L.Platform == SystemKind.Windows ? [L.Get("NewsExplorerDrop")] : []);
 
     /// <summary>
     /// Ob nach dem Start gezeigt wird, was neu ist: nur, wenn eine ältere Version dieser App hier schon gelaufen

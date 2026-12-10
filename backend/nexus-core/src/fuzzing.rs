@@ -5,10 +5,12 @@
 //! werden sie von `tests/fuzz.rs` (läuft bei jedem `cargo test` mit) und von den Zielen unter `backend/fuzz`
 //! (`cargo fuzz`, nur unter Linux). Die App ruft nichts davon auf.
 
-use crate::{authkeys, exec, ftp, keyfiles, metered, monitor, plugins, shellfs, sshconfig, telnet, tunnels, x11};
+use crate::{
+    authkeys, exec, ftp, hostkeys, keyfiles, metered, monitor, plugins, shellfs, sshconfig, telnet, tunnels, x11,
+};
 
 /// Die Namen aller Eingänge, wie [`run`] sie kennt.
-pub const TARGETS: [&str; 13] = [
+pub const TARGETS: [&str; 16] = [
     "sshconfig",
     "telnet",
     "monitor",
@@ -21,7 +23,10 @@ pub const TARGETS: [&str; 13] = [
     "sftp_stream",
     "mosh_bootstrap",
     "authorized_keys",
+    "known_hosts",
     "plugin",
+    "keyring_entry",
+    "keyring_file",
 ];
 
 /// Reicht `data` an den Eingang mit diesem Namen; ein unbekannter Name tut nichts.
@@ -39,7 +44,13 @@ pub fn run(target: &str, data: &[u8]) {
         "sftp_stream" => sftp_stream(data),
         "mosh_bootstrap" => mosh_bootstrap(data),
         "authorized_keys" => authorized_keys(data),
+        "known_hosts" => known_hosts(data),
         "plugin" => plugin(data),
+        // Den Schlüsselbund gibt es nur unter Linux.
+        #[cfg(target_os = "linux")]
+        "keyring_entry" => crate::secrets::exercise(true, data),
+        #[cfg(target_os = "linux")]
+        "keyring_file" => crate::secrets::exercise(false, data),
         _ => {}
     }
 }
@@ -164,6 +175,7 @@ pub fn x11_setup(data: &[u8]) {
     let _ = x11::setup(data, b"0123456789abcdef");
     // Und die Xauthority-Datei des Benutzers, aus der das Geheimnis des lokalen X-Servers kommt.
     let _ = x11::cookie_in(data, 0);
+    let _ = x11::local_cookie_in(data, 0, b"pc");
 }
 
 /// Was ein Programm dem SOCKS-Proxy eines dynamischen Tunnels schickt: beide Nachrichten, ganz und an jeder
@@ -204,6 +216,12 @@ pub fn key_file(data: &[u8]) {
 /// jede gefundene wieder entfernen.
 pub fn authorized_keys(data: &[u8]) {
     authkeys::exercise(data);
+}
+
+/// Eine `known_hosts` (die des Benutzers kann von woanders stammen): Einträge für einige Server finden, auch gehashte, dazu
+/// Zertifizierungsstellen und Widerrufe mit ihren Mustern.
+pub fn known_hosts(data: &[u8]) {
+    hostkeys::exercise(&String::from_utf8_lossy(data));
 }
 
 /// Ein Plugin (WebAssembly mit Beschreibung): lesen und prüfen, ohne es auszuführen.

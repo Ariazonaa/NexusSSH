@@ -231,19 +231,15 @@ public static class DataExchange
     /// <summary>Liest eine Export-Datei von der Platte. Wirft <see cref="ExchangeException"/>.</summary>
     public static ExportFile Read(string path)
     {
-        try
+        // Nur eine gewöhnliche Datei (keine FIFO, kein Gerät), und nie mehr als die Grenze.
+        if (ChosenFile.Read(path, MaxFileSize, out var error) is not { } bytes)
         {
-            if (new FileInfo(path).Length > MaxFileSize)
-            {
-                throw new ExchangeException(ExchangeError.TooLarge);
-            }
+            throw error == ChosenFile.TooLarge ? new ExchangeException(ExchangeError.TooLarge) : new ExchangeException(ExchangeError.Unreadable, error);
+        }
 
-            return Parse(File.ReadAllText(path));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new ExchangeException(ExchangeError.Unreadable, e.Message);
-        }
+        // Wie File.ReadAllText: Eine Markierung am Anfang sagt die Kodierung.
+        using var reader = new StreamReader(new MemoryStream(bytes));
+        return Parse(reader.ReadToEnd());
     }
 
     /// <summary>

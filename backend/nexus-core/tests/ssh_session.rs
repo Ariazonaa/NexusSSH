@@ -160,6 +160,7 @@ fn a_changed_host_key_is_flagged_and_replaced_only_on_consent() {
     );
     assert_ne!(prompt["previous_fingerprint"], prompt["fingerprint"]);
     assert_eq!(prompt["known_hosts_foreign"], false);
+    assert!(prompt.get("known_hosts_unreadable").is_none(), "{prompt}");
     fixture.answer(&prompt, json!({}));
     assert_eq!(fixture.recorder.state("closed")["reason"], "host_key_rejected");
     assert!(matches!(
@@ -179,6 +180,70 @@ fn a_changed_host_key_is_flagged_and_replaced_only_on_consent() {
             .check("127.0.0.1", fixture.port, host_key(1).public_key()),
         nexus_core::hostkeys::Verdict::Trusted
     );
+}
+
+#[test]
+fn a_known_hosts_file_that_cannot_be_read_raises_the_alarm() {
+    // Die eigene `known_hosts` ist ein Ordner: Ob dort ein anderer Schlüssel steht, weiß niemand – gefragt wird mit
+    // der Warnung eines geänderten Schlüssels, nie wie bei einem ersten Kontakt.
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    std::fs::create_dir_all(fixture.directory.join("data").join("known_hosts")).unwrap();
+
+    fixture.open(1, &profile);
+    let prompt = fixture.recorder.event("prompt.host_key");
+    assert_eq!(prompt["changed"], true);
+    // Kein alter Eintrag, den die App nennen könnte – aber die Datei und der Grund, damit die Warnung sagt, warum.
+    assert!(prompt.get("known_hosts_line").is_none(), "{prompt}");
+    assert!(prompt.get("previous_fingerprint").is_none(), "{prompt}");
+    let file = std::path::Path::new(prompt["known_hosts_file"].as_str().unwrap());
+    assert_eq!(file, fixture.directory.join("data").join("known_hosts"));
+    assert!(
+        prompt["known_hosts_unreadable"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
+        "{prompt}"
+    );
+    fixture.answer(&prompt, json!({}));
+    assert_eq!(fixture.recorder.state("closed")["reason"], "host_key_rejected");
+}
+
+#[test]
+fn consent_despite_an_unreadable_user_file_is_kept_but_the_next_connection_warns_again() {
+    // `~/.ssh/known_hosts` gehört root (nach `sudo ssh`) – hier ein Ordner. Zustimmen trägt den Schlüssel in die eigene Datei ein;
+    // geprüft ist damit aber nichts: In der Datei des Benutzers könnte er widerrufen sein. Die nächste Verbindung warnt wieder.
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    let theirs = fixture.directory.join("ssh").join("known_hosts");
+    std::fs::create_dir_all(&theirs).unwrap();
+
+    fixture.open(1, &profile);
+    let prompt = fixture.recorder.event("prompt.host_key");
+    assert_eq!(prompt["changed"], true);
+    assert_eq!(
+        std::path::Path::new(prompt["known_hosts_file"].as_str().unwrap()),
+        theirs
+    );
+    assert!(prompt["known_hosts_unreadable"].is_string(), "{prompt}");
+    fixture.answer(&prompt, json!({ "accept": true }));
+    fixture.recorder.state("authenticating");
+    assert_eq!(
+        fixture
+            .own_known_hosts()
+            .check("127.0.0.1", fixture.port, host_key(1).public_key()),
+        nexus_core::hostkeys::Verdict::Trusted
+    );
+
+    fixture.open(2, &profile);
+    let prompt = fixture.recorder.event("prompt.host_key");
+    assert_eq!(prompt["changed"], true);
+    assert_eq!(
+        std::path::Path::new(prompt["known_hosts_file"].as_str().unwrap()),
+        theirs
+    );
+    assert!(prompt["known_hosts_unreadable"].is_string(), "{prompt}");
+    fixture.answer(&prompt, json!({}));
+    assert_eq!(fixture.recorder.state("closed")["reason"], "host_key_rejected");
 }
 
 #[test]
@@ -584,4 +649,128 @@ fn the_test_server_sends_a_notice_when_asked() {
     // Ohne Wartezeit oder Text ist es kein Befehl dieser Art.
     assert!(fixture.core.write(1, b"notify Build\r"));
     assert!(fixture.recorder.output(1, "\r\n$ ").contains("command not found"));
+}
+
+/// Die Shell des Testservers markiert ihre Befehle auf Wunsch wie eine eingerichtete bash (OSC 133) – daran prüft die
+/// App ihre Shell-Integration. Eine leere Zeile hat kein `C` und nennt den Wert des Befehls davor noch einmal.
+#[test]
+fn the_test_shell_marks_its_commands_like_bash_when_asked() {
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    fixture
+        .own_known_hosts()
+        .trust("127.0.0.1", fixture.port, host_key(1).public_key())
+        .unwrap();
+    fixture.secrets.set(&password_key(&profile), "demo", "geheim").unwrap();
+    fixture.open(1, &profile);
+    fixture.recorder.state("authenticating");
+    fixture.recorder.state("connected");
+    fixture.recorder.output(1, "$ ");
+
+    // Ohne `marks` keine Marken.
+    assert!(fixture.core.write(1, b"echo plain\r"));
+    assert!(!fixture.recorder.output(1, "plain\r\n$ ").contains("\u{1b}]133;"));
+
+    assert!(fixture.core.write(1, b"marks\r"));
+    let on = fixture.recorder.output(1, "$ \u{1b}]133;B\u{7}");
+    assert!(
+        on.contains("\u{1b}]133;C\u{7}marks on\r\n\u{1b}]133;D;0\u{7}\u{1b}]133;A\u{7}$ "),
+        "{on:?}"
+    );
+
+    assert!(fixture.core.write(1, b"false\r"));
+    let failed = fixture.recorder.output(1, "$ \u{1b}]133;B\u{7}");
+    assert!(failed.contains("\u{1b}]133;C\u{7}\u{1b}]133;D;1\u{7}"), "{failed:?}");
+
+    assert!(fixture.core.write(1, b"\r"));
+    let empty = fixture.recorder.output(1, "$ \u{1b}]133;B\u{7}");
+    assert!(!empty.contains("\u{1b}]133;C"), "{empty:?}");
+    assert!(empty.contains("\u{1b}]133;D;1\u{7}"), "{empty:?}");
+
+    assert!(fixture.core.write(1, b"nope\r"));
+    assert!(
+        fixture
+            .recorder
+            .output(1, "$ \u{1b}]133;B\u{7}")
+            .contains("nope: command not found\r\n\u{1b}]133;D;127\u{7}")
+    );
+}
+
+const KNOWN_RSA: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDXRPiQ9QnspNk5KLrUsbaalP+0oMYtl/fSq25IqYjiaIrCFn8qyMktlp7w6VnIZljSiX7PpuMU7Ky7BUpxHZGfJBIJzZxsqF5JsRY9SUOpr9623CVifrAbSe01tvKUU00EclRDRe/Wu1U+e5xEY3m2pM+DHH8wB2JaLHJGHBCI1mZ4RATJE9AvrcaAPws37/TcG87Sy//05CsRzGC2vZGzQi3a8xVzYNAeqtiwucGzP9u5+I/xlGBZ3LRVKlzEl59pCR6tlyteED2CKnJqMIQWWWbfWqjlh3wa6HyadJD36zXwGlshP/ELc01eRabRHkfZmjy5aeOGmz5jG3IzxgMX";
+
+#[test]
+fn a_key_of_another_kind_than_the_known_one_is_named_when_asking() {
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    let known = russh::keys::PublicKey::from_openssh(KNOWN_RSA).unwrap();
+    fixture
+        .own_known_hosts()
+        .trust("127.0.0.1", fixture.port, &known)
+        .unwrap();
+
+    fixture.open(1, &profile);
+    let prompt = fixture.recorder.event("prompt.host_key");
+    assert_eq!(prompt["changed"], false);
+    assert_eq!(prompt["other_types"], json!(["ssh-rsa"]));
+    fixture.answer(&prompt, json!({ "accept": true }));
+    fixture.recorder.event("prompt.secret");
+
+    // Danach ist er unter dem neuen bekannt, und niemand fragt mehr.
+    fixture.open(2, &profile);
+    fixture.recorder.event("prompt.secret");
+    assert_eq!(fixture.recorder.all("prompt.host_key").len(), 1);
+}
+
+fn asks(rounds: Vec<nexus_testserver::Questions>) -> Options {
+    Options {
+        questions: rounds,
+        ..Options::default()
+    }
+}
+
+#[test]
+fn a_server_may_ask_in_several_rounds() {
+    let round = |text: &str, echo: bool, answer: &str| nexus_testserver::Questions {
+        instructions: "Hinweis".into(),
+        prompts: vec![(text.into(), echo)],
+        answers: vec![answer.into()],
+        ..Default::default()
+    };
+    let fixture = Fixture::new(asks(vec![
+        round("Passwort: ", false, "geheim"),
+        round("Code: ", true, "123"),
+    ]));
+    fixture.open(1, &fixture.profile(json!({})));
+    let prompt = fixture.recorder.event("prompt.host_key");
+    fixture.answer(&prompt, json!({ "accept": true }));
+
+    let first = fixture.recorder.event("prompt.secret");
+    assert_eq!(first["kind"], "keyboard_interactive");
+    assert_eq!(first["fields"], json!([{ "text": "Passwort: ", "echo": false }]));
+    assert_eq!(first["instructions"], "Hinweis");
+    assert_eq!(first["can_save"], false);
+    fixture.answer(&first, json!({ "values": ["geheim"] }));
+    let second = fixture.recorder.event("prompt.secret");
+    assert_eq!(second["fields"], json!([{ "text": "Code: ", "echo": true }]));
+    fixture.answer(&second, json!({ "values": ["123"] }));
+    fixture.recorder.output(1, "$ ");
+}
+
+#[test]
+fn a_server_that_never_stops_asking_is_left() {
+    let again = nexus_testserver::Questions {
+        prompts: vec![("Passwort: ".into(), false)],
+        ..Default::default()
+    };
+    let fixture = Fixture::new(asks(vec![again; 50]));
+    fixture.open(1, &fixture.profile(json!({})));
+    let prompt = fixture.recorder.event("prompt.host_key");
+    fixture.answer(&prompt, json!({ "accept": true }));
+    for _ in 0..10 {
+        let prompt = fixture.recorder.event("prompt.secret");
+        fixture.answer(&prompt, json!({ "values": ["geheim"] }));
+    }
+
+    assert_eq!(fixture.recorder.state("closed")["reason"], "auth_failed");
+    assert_eq!(fixture.recorder.all("prompt.secret").len(), 10);
 }

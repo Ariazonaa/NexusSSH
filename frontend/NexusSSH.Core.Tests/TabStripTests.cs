@@ -7,6 +7,7 @@ namespace NexusSSH.Core.Tests;
 /// Tabs mit der Maus umsortieren: Die Reiterleiste nimmt einen Reiter aus ihrer Liste und setzt ihn woanders ein;
 /// für die Sitzungen ist das ein Verschieben, nie ein Schließen.
 /// </summary>
+[Collection(LanguageCollection.Name)]
 public sealed class TabStripTests
 {
     private static ShellViewModel WithThree(out SessionViewModel first, out SessionViewModel second, out SessionViewModel third)

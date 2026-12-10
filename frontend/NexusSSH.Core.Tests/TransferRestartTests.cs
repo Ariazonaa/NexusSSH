@@ -97,6 +97,37 @@ public sealed class TransferRestartTests : IDisposable
         Assert.Equal(250, Resume());
     }
 
+    /// <summary>Der Kern merkt sich auch von Server zu Server, was schon dort ist – unter der Richtung, die er nennt.</summary>
+    [Fact]
+    public void A_restored_transfer_between_servers_is_named_to_the_core_as_one()
+    {
+        var files = Connect();
+        var id = files.SendTo("/srv/backup.tar", Connect(), "/ziel", "kopie.tar");
+        Report(id!, "failed", 250, "connection: connection lost");
+
+        Restart();
+
+        Assert.Equal(["relay /ziel /srv/backup.tar kopie.tar"], Retained());
+
+        // Samt beiden Servern: Derselbe Pfad an einem anderen ist ein anderer Transfer.
+        var job = _transport.Sent("transfer.retain").Last().GetProperty("jobs")[0];
+        Assert.Equal(("p1", "p1"), (job.GetProperty("profile").GetString(), job.GetProperty("target").GetString()));
+    }
+
+    [Fact]
+    public void A_restored_transfer_is_named_to_the_core_with_its_server()
+    {
+        var files = Connect();
+        var id = files.Download("/srv/backup.tar", _folder.Path);
+        Report(id, "failed", 250, "connection: connection lost");
+
+        Restart();
+
+        var job = _transport.Sent("transfer.retain").Last().GetProperty("jobs")[0];
+        Assert.Equal(_backend.GetProfiles()[0].Id, job.GetProperty("profile").GetString());
+        Assert.False(job.TryGetProperty("target", out _));
+    }
+
     [Fact]
     public void A_restored_upload_continues_only_while_the_file_is_unchanged()
     {

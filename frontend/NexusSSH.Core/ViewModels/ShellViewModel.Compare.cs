@@ -50,8 +50,8 @@ public sealed partial class ShellViewModel
             && Compare(first, second);
 
     /// <summary>Vergleicht eine lokale Datei (links) mit einer des Servers (rechts).</summary>
-    public async Task<bool> CompareWithLocalAsync(SessionViewModel session, RemoteEntry entry, string localFile)
-        => await FetchForCompareAsync(session, entry, session.Files.PathOf(entry)) is { } fetched && Compare(localFile, fetched);
+    public async Task<bool> CompareWithLocalAsync(FilesPlace place, RemoteEntry entry, string localFile)
+        => IsStill(place) && SessionOf(place) is { } session && await FetchForCompareAsync(session, entry, place.PathOf(entry)) is { } fetched && Compare(localFile, fetched);
 
     private async Task<string?> FetchForCompareAsync(SessionViewModel session, RemoteEntry entry, string path)
     {
@@ -66,7 +66,7 @@ public sealed partial class ShellViewModel
             return null;
         }
 
-        var (local, failure) = await RemotePreview.FetchAsync(_backend.Transfers, files, path, _drops.NewFolder());
+        var (local, failure) = await RemotePreview.FetchAsync(_backend.Transfers, files, path, _drops);
         if (local is null)
         {
             Log(L.Get("LogEditFailed", entry.DisplayName, session.Profile.Name, FailureText.OfTransfer(failure)), LogSeverity.Error);
@@ -89,11 +89,12 @@ public sealed partial class ShellViewModel
 
         // Bilder und PDF brauchen eine Kopie auf diesem Rechner – im Arbeitsordner, der mit der App verschwindet.
         Func<string, Task<(string? LocalPath, string? Failure)>>? fetch = _drops is { } drops
-            ? path => RemotePreview.FetchAsync(_backend.Transfers, files, path, drops.NewFolder())
+            ? path => RemotePreview.FetchAsync(_backend.Transfers, files, path, drops)
             : null;
         IsSettingsOpen = false;
         IsHelpOpen = false;
-        Viewer = new FileViewerViewModel(files, _prompts, session.Profile.Name, session.Files.PathOf(entry), fetch);
+        // Ein PDF zeichnet die Oberfläche nur, wenn sie es kann (CanShowPdf); sonst steht statt seiner ein Hinweis.
+        Viewer = new FileViewerViewModel(files, _prompts, session.Profile.Name, session.Files.PathOf(entry), fetch, showsPdf: CanShowPdf);
         _ = Viewer.LoadAsync();
     }
 
@@ -101,7 +102,7 @@ public sealed partial class ShellViewModel
     public async Task<bool> CloseViewerAsync()
     {
         if (Viewer is { IsDirty: true } viewer
-            && !await _prompts.ConfirmAsync(L.Get("ViewerDiscardTitle", viewer.Name), L.Get("ViewerDiscardText"), L.Get("ViewerDiscard")))
+            && !await _prompts.ConfirmDirectAsync(L.Get("ViewerDiscardTitle", viewer.Name), L.Get("ViewerDiscardText"), L.Get("ViewerDiscard")))
         {
             return false;
         }
@@ -114,7 +115,7 @@ public sealed partial class ShellViewModel
     public async Task<bool> LeaveEditorAsync()
     {
         if (Viewer is not { } viewer
-            || (viewer.IsDirty && !await _prompts.ConfirmAsync(L.Get("ViewerDiscardTitle", viewer.Name), L.Get("ViewerDiscardText"), L.Get("ViewerDiscard"))))
+            || (viewer.IsDirty && !await _prompts.ConfirmDirectAsync(L.Get("ViewerDiscardTitle", viewer.Name), L.Get("ViewerDiscardText"), L.Get("ViewerDiscard"))))
         {
             return false;
         }

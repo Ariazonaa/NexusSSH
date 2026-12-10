@@ -3,6 +3,7 @@ using NexusSSH.Core.ViewModels;
 
 namespace NexusSSH.Core.Tests;
 
+[Collection(LanguageCollection.Name)]
 public sealed class SftpBrowserViewModelTests
 {
     private static async Task<SftpBrowserViewModel> CreateAsync()
@@ -27,6 +28,19 @@ public sealed class SftpBrowserViewModelTests
         Assert.Equal(["/", "var", "www"], browser.Segments.Select(segment => segment.Name));
         Assert.False(browser.CanGoBack);
         Assert.True(browser.CanGoUp);
+    }
+
+    /// <summary>Was ein anderes Programm bekommt, sagt dazu, ob die Zeit aus der Liste die der Datei ist.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(60, false)]
+    public async Task What_is_dragged_says_whether_its_time_is_exact(int grain, bool exact)
+    {
+        var files = new MockRemoteFileSystem("/var/www") { TimeGrain = TimeSpan.FromSeconds(grain) }.File("/var/www/a.txt", 100, hoursAgo: 1);
+        var browser = new SftpBrowserViewModel(files);
+        await browser.LoadAsync();
+
+        Assert.Equal(exact, Assert.Single(browser.DropItems(browser.Entries)).TimeIsExact);
     }
 
     [Fact]

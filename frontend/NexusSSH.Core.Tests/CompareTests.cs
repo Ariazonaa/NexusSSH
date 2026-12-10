@@ -103,7 +103,7 @@ public sealed class CompareTests : IDisposable
         var file = session.Files.Entries.First(entry => !entry.IsDirectory);
         var local = Path.Combine(_temp.Path, "mine.conf");
 
-        Assert.True(await FinishAsync(_shell.CompareWithLocalAsync(session, file, local)));
+        Assert.True(await FinishAsync(_shell.CompareWithLocalAsync(session.Files.Place, file, local)));
 
         var (left, right) = Assert.Single(_host.Compared);
         Assert.Equal(local, left);
@@ -120,7 +120,7 @@ public sealed class CompareTests : IDisposable
         var session = await SessionAsync();
         var file = session.Files.Entries.First(entry => !entry.IsDirectory);
 
-        Assert.False(await FinishAsync(_shell.CompareWithLocalAsync(session, file, Path.Combine(_temp.Path, "mine.conf"))));
+        Assert.False(await FinishAsync(_shell.CompareWithLocalAsync(session.Files.Place, file, Path.Combine(_temp.Path, "mine.conf"))));
 
         Assert.Contains(_shell.Problems, entry => entry.Text.StartsWith(expected, StringComparison.Ordinal));
     }
@@ -133,8 +133,8 @@ public sealed class CompareTests : IDisposable
         var huge = new RemoteEntry("big.iso", false, RemoteEditor.MaxSize + 1, DateTimeOffset.MinValue);
         var before = _backend.Transfers.Items.Count;
 
-        Assert.False(await _shell.CompareWithLocalAsync(session, folder, "x"));
-        Assert.False(await _shell.CompareWithLocalAsync(session, huge, "x"));
+        Assert.False(await _shell.CompareWithLocalAsync(session.Files.Place, folder, "x"));
+        Assert.False(await _shell.CompareWithLocalAsync(session.Files.Place, huge, "x"));
 
         Assert.Empty(_host.Compared);
         Assert.Equal(before, _backend.Transfers.Items.Count);

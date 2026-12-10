@@ -261,6 +261,137 @@ fn paused_output_stops_and_continues_where_it_left_off() {
     assert_eq!(response["error"], "unknown_session");
 }
 
+/// Lässt die Sitzung 1 fluten und hält sie an; zurück kommt man, wenn alles steht.
+fn flooded_and_paused(fixture: &Fixture) {
+    assert!(fixture.core.write(1, b"flood 200000\r"));
+    fixture.recorder.output(1, "flood 00000001");
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": true }));
+    settle(fixture, 1);
+}
+
+#[test]
+fn a_paused_session_goes_on_even_if_input_and_sizes_have_queued_up_meanwhile() {
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    first_session(&fixture, &profile);
+    flooded_and_paused(&fixture);
+
+    // Strg+C bleibt gedrückt, und jemand zieht am Fenster: Nichts davon wird die Verbindung los, solange sie auf den
+    // Leser der Shell wartet – und der auf „weiter“.
+    for step in 0..50 {
+        assert!(fixture.core.write(1, b"x"));
+        fixture.ok(json!({ "op": "session.resize", "session": 1, "cols": 100 + step, "rows": 30 }));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": false }));
+
+    let rest = fixture.recorder.output(1, "flood done");
+    assert!(rest.contains("flood 00200000"), "nichts ist verloren gegangen");
+
+    // Die Eingaben gingen der Reihe nach hinaus, keine fehlt, und die letzte Größe gilt.
+    assert!(fixture.core.write(1, b"\rsize\r"));
+    let typed = fixture.recorder.output(1, "149x30");
+    assert!(typed.contains(&"x".repeat(50)), "{typed:?}");
+}
+
+#[test]
+fn the_last_word_about_pausing_counts_whoever_says_it() {
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    first_session(&fixture, &profile);
+    flooded_and_paused(&fixture);
+
+    for paused in [false, true, true, false, true] {
+        fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": paused }));
+    }
+    let settled = settle(&fixture, 1);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(fixture.recorder.output_len(1), settled);
+    assert!(!fixture.recorder.output_contains(1, "flood done"));
+
+    for paused in [true, false] {
+        fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": paused }));
+    }
+    fixture.recorder.output(1, "flood done");
+}
+
+#[test]
+fn a_paused_session_can_be_closed_and_gives_the_connection_back() {
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    first_session(&fixture, &profile);
+    open_shared(&fixture, 2, &profile, 1);
+    fixture.recorder.output(2, "$ ");
+    flooded_and_paused(&fixture);
+    for _ in 0..50 {
+        assert!(fixture.core.write(1, b"x"));
+    }
+
+    fixture.ok(json!({ "op": "session.close", "session": 1 }));
+    fixture.recorder.find("erste Sitzung zu", |event| {
+        event["state"] == "closed" && event["session"] == 1
+    });
+
+    assert!(fixture.core.write(2, b"echo noch da\r"));
+    assert!(fixture.recorder.output(2, "\r\n$ ").contains("\r\nnoch da\r\n"));
+}
+
+#[test]
+fn a_paused_session_does_not_stall_a_shared_session_or_sftp() {
+    let fixture = Fixture::with(|directory| Options {
+        sftp_root: Some(directory.join("remote")),
+        ..with_password()
+    });
+    let remote = fixture.directory.join("remote");
+    std::fs::create_dir_all(&remote).unwrap();
+    std::fs::write(remote.join("probe.txt"), "ok").unwrap();
+
+    let profile = fixture.profile(json!({}));
+    first_session(&fixture, &profile);
+    open_shared(&fixture, 2, &profile, 1);
+    fixture.recorder.output(2, "$ ");
+    assert_eq!(connection_of(&fixture, 1), connection_of(&fixture, 2));
+
+    // Sitzung 1 anhalten und mehr als russhs Kanalpuffer (100 Blöcke ≈ 1,6 MiB), aber weniger als den
+    // Puffer des Kerns (4 MiB) fluten lassen: Der Kern liest weiter, die gemeinsame Verbindung läuft.
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": true }));
+    assert!(fixture.core.write(1, b"flood 40000\r"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fixture.recorder.output_len(1), 0, "angehalten fließt nichts hinaus");
+
+    // Geteilter Tab und SFTP auf derselben Verbindung antworten weiter.
+    assert!(fixture.core.write(2, b"echo lebt\r"));
+    assert!(fixture.recorder.output(2, "\r\n$ ").contains("\r\nlebt\r\n"));
+    fixture.ok(json!({ "op": "sftp.list", "session": 2, "request": 1, "path": "/" }));
+    let listed = fixture.recorder.find("sftp.result", |event| {
+        event["event"] == "sftp.result" && event["request"] == 1
+    });
+    assert_eq!(listed["ok"], true, "{listed}");
+    assert_eq!(fixture.recorder.output_len(1), 0);
+
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": false }));
+    let rest = fixture.recorder.output(1, "flood done");
+    assert!(rest.contains("flood 00040000"), "nichts ist verloren gegangen");
+}
+
+#[test]
+fn a_session_paused_before_its_shell_stands_starts_paused() {
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    first_session(&fixture, &profile);
+
+    open_shared(&fixture, 2, &profile, 1);
+    fixture.ok(json!({ "op": "session.flow", "session": 2, "paused": true }));
+    fixture.recorder.find("zweite Sitzung", |event| {
+        event["state"] == "connected" && event["session"] == 2
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fixture.recorder.output_len(2), 0);
+
+    fixture.ok(json!({ "op": "session.flow", "session": 2, "paused": false }));
+    fixture.recorder.output(2, "$ ");
+}
+
 /// Startet einen Download von `/big.bin` und wartet, bis die ersten Daten geflossen sind.
 fn start_download(fixture: &Fixture, session: u64, transfer: u64, local: &std::path::Path) {
     fixture.ok(json!({

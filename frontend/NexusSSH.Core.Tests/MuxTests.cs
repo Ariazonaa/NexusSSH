@@ -66,6 +66,22 @@ public sealed class MuxTests
         Assert.Empty(shell.Settings.MuxSteps);
     }
 
+    // „Von selbst anhängen“ braucht eine Sitzung, an die angehängt wird: ohne Wahl („Nicht anhängen“) bleibt es beim Anbieten – in beiden
+    // Oberflächen, die Regel steht in Core. Der Steuermodus gilt nur für tmux.
+    [Fact]
+    public void Attaching_by_itself_without_a_chosen_session_keeps_offering_and_control_mode_is_only_for_tmux()
+    {
+        var shell = TestShell.Create(out var backend);
+        var session = shell.OpenSession(backend.Profiles.GetProfiles()[0]);
+
+        shell.ChooseMux(session, null, MuxStep.Attach);
+        Assert.Equal(MuxSteps.Offer, shell.Settings.MuxSteps[session.Profile.Id]);
+
+        shell.ChooseMux(session, new MuxSession("screen", "work", null, false, "screen -x work"), MuxStep.Attach, control: true);
+        Assert.Equal("attach:screen:work", shell.Settings.MuxSteps[session.Profile.Id]);
+        Assert.False(shell.MuxControlOf(session.Profile));
+    }
+
     [Fact]
     public async Task After_connecting_nothing_happens_by_itself_unless_a_step_is_remembered_for_the_server()
     {

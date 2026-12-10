@@ -152,9 +152,16 @@ public sealed class MockTerminalSession(ServerProfile profile, ServerStats stats
                 Line(output, "Demo commands: help, ls, pwd, whoami, uname -a, uptime, docker ps, clear");
                 break;
             case "ls":
-                foreach (var entry in files.List(Home))
+                try
                 {
-                    Line(output, entry.IsDirectory ? $"\e[1;34m{entry.Name}\e[0m" : entry.Name);
+                    foreach (var entry in files.List(Home))
+                    {
+                        Line(output, entry.IsDirectory ? $"\e[1;34m{entry.Name}\e[0m" : entry.Name);
+                    }
+                }
+                catch (RemoteFileException missing)
+                {
+                    Line(output, $"ls: {missing.Message}");
                 }
 
                 break;

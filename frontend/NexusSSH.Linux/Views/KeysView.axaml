@@ -1,0 +1,116 @@
+<!--
+    Schlüssel – eine Hälfte von „Schlüssel & Identitäten“ auf der Startseite: die eigenen Schlüsseldateien ansehen (Art, Fingerabdruck,
+    Kommentar), den öffentlichen Teil kopieren, die Passphrase ändern und zwischen den Formaten von OpenSSH und PuTTY umwandeln. Gelesen
+    wird ohne Passphrase; Namen und Kommentare kommen aus den Dateien und stehen nur gesäubert da.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.KeysView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:models="using:NexusSSH.Core.Models"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <DockPanel>
+        <Grid
+            MaxWidth="820"
+            Margin="0,0,0,8"
+            HorizontalAlignment="Stretch"
+            ColumnDefinitions="*,Auto"
+            ColumnSpacing="12"
+            DockPanel.Dock="Top">
+            <TextBlock
+                AutomationProperties.HeadingLevel="1"
+                Text="{loc:Loc Key=KeysTitle}"
+                Theme="{StaticResource PageTitleStyle}" />
+            <!--  Die Dateien ändern sich auch außerhalb der App (ssh-keygen, PuTTYgen)  -->
+            <Button
+                x:Name="RefreshKeysButton"
+                Grid.Column="1"
+                Content="{loc:Loc Key=KeyRefresh}" />
+        </Grid>
+        <TextBlock
+            Margin="0,0,0,12"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=KeysHint}"
+            Theme="{StaticResource PageHintStyle}" />
+        <TextBlock
+            x:Name="NoKeysText"
+            DockPanel.Dock="Top"
+            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+            Text="{loc:Loc Key=NoKeys}" />
+        <ScrollViewer>
+            <ItemsControl
+                x:Name="KeysList"
+                MaxWidth="820"
+                HorizontalAlignment="Left"
+                AutomationProperties.Name="{loc:Loc Key=KeysTitle}"
+                ItemsSource="{Binding KeyFiles}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:KeyFile">
+                        <Border MinWidth="560" Theme="{StaticResource RowStyle}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding Converter={x:Static views:ManageLooks.KeySummary}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <SelectableTextBlock
+                                        FontFamily="{StaticResource MonoFont}"
+                                        FontSize="11"
+                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                        IsVisible="{Binding Fingerprint, Converter={x:Static views:ManageLooks.HasText}}"
+                                        Text="{Binding Fingerprint, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <!--  Aus der Datei .pub daneben, nicht aus dem Schlüssel selbst: Das soll niemand für geprüft halten  -->
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource ProblemTextBrush}"
+                                        IsVisible="{Binding IsUnchecked}"
+                                        Text="{loc:Loc Key=KeyUnchecked}"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        IsVisible="{Binding Converter={x:Static views:ManageLooks.HasKeyNote}}"
+                                        Text="{Binding Converter={x:Static views:ManageLooks.KeyNote}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                        Text="{Binding Path, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <StackPanel
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Orientation="Horizontal"
+                                    Spacing="6">
+                                    <Button
+                                        x:Name="KeyCopy"
+                                        AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.KeyCopyName}}"
+                                        Content="{loc:Loc Key=KeyCopyPublic}"
+                                        IsVisible="{Binding PublicKey, Converter={x:Static views:ManageLooks.HasText}}"
+                                        Tag="{Binding}" />
+                                    <Button
+                                        x:Name="KeyPassphrase"
+                                        AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.KeyPassphraseName}}"
+                                        Content="{loc:Loc Key=KeyChangePassphrase}"
+                                        Tag="{Binding}" />
+                                    <Button
+                                        x:Name="KeyConvert"
+                                        AutomationProperties.Name="{Binding Converter={x:Static views:ManageLooks.KeyConvertName}}"
+                                        Content="{Binding Format, Converter={x:Static views:ManageLooks.KeyConvertText}}"
+                                        Tag="{Binding}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

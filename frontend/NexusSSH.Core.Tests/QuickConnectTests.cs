@@ -82,6 +82,41 @@ public sealed class QuickConnectTests
         Assert.DoesNotContain(backend.AllProfiles, profile => profile.Id == id);
     }
 
+    // Auf der Startseite: Passt kein Server zum Filter und ist er ein Ziel, verbindet ein Knopf (oder Enter) dorthin.
+    [Fact]
+    public void The_filter_of_the_home_page_offers_a_quick_connection_only_when_no_server_fits()
+    {
+        var shell = TestShell.Create(out var backend);
+        var changed = new List<string?>();
+        shell.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        shell.HomeFilter = "deploy@build.example:2222";
+        Assert.Equal(new QuickTarget("deploy", "build.example", 2222), shell.HomeQuickTarget);
+        Assert.Contains(nameof(ShellViewModel.HomeQuickTarget), changed);
+
+        // Ein Wort, das passt, oder etwas, das kein Ziel ist: kein Angebot – und dann verbindet auch nichts.
+        var known = shell.Profiles.First(profile => profile.IsSsh);
+        foreach (var filter in (string[])[known.Name, "nothing fits this", string.Empty])
+        {
+            shell.HomeFilter = filter;
+            Assert.Null(shell.HomeQuickTarget);
+            Assert.Null(shell.ConnectHomeQuick());
+        }
+
+        // Ein Ziel, zu dem ein Server passt: Dann gilt der Server, nicht das Ziel.
+        shell.SaveProfile(new ServerProfile(string.Empty, "me@saved.example", "saved.example", 22, "me", string.Empty, []));
+        shell.HomeFilter = "me@saved.example";
+        Assert.Null(shell.HomeQuickTarget);
+        Assert.Null(shell.ConnectHomeQuick());
+
+        Assert.Empty(shell.Sessions);
+        shell.HomeFilter = "deploy@build.example:2222";
+        var session = shell.ConnectHomeQuick()!;
+        Assert.Equal(("build.example", 2222, "deploy", true), (session.Profile.Host, session.Profile.Port, session.Profile.User, session.IsQuick));
+        Assert.Same(session, Assert.Single(shell.Sessions));
+        Assert.DoesNotContain(backend.GetProfiles(), profile => profile.Host == "build.example");
+    }
+
     [Fact]
     public void Keeping_turns_the_connection_into_an_ordinary_server()
     {

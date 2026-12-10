@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::profiles::Profile;
 use crate::sshconfig::ConfigHost;
+use crate::times::{Age, SLACK};
 
 /// Anfrage der App.
 #[derive(Debug, Deserialize)]
@@ -220,6 +221,10 @@ pub enum Request {
         /// Statt des Baums das zurückgeben, was die Muster auslassen würden – jeweils der oberste Eintrag.
         #[serde(default)]
         excluded: bool,
+        /// Für einen Vergleich mit erhaltenen Zeiten: Jede Datei nennt dazu, wie genau ihre Zeit ist
+        /// ([`TreeEntry::grain`]) und ob Zeiten ankommen ([`TreeEntry::unkept`], [`TreeEntry::unkept_here`]).
+        #[serde(default)]
+        exact_times: bool,
     },
     /// Unter einem Verzeichnis nach Einträgen suchen, deren Name einen Text enthält. Das Ergebnis kommt als
     /// `sftp.result` mit `tree` (dort ohne lokalen Namen) – höchstens `sftp::FIND_HITS` Treffer.
@@ -635,6 +640,12 @@ pub enum Request {
         /// stehen, was die Regel nennt ([`Keep`]) – für jede Datei einzeln, auch tief in einem Ordner.
         #[serde(default)]
         keep: Option<Keep>,
+        /// Übertragene Dateien behalten ihre Änderungszeit, und zum Server hin (Upload von einem Rechner mit
+        /// Unix-Rechten, von Server zu Server) ihre Rechte – auf Wunsch des Benutzers. Was das Ziel nicht annimmt,
+        /// bleibt, wie es ist; daran scheitert kein Transfer. Mit erhaltener Zeit vergleicht [`Keep::Same`] genau, wo
+        /// sie ankommt und genau zurückkommt (`times`).
+        #[serde(default)]
+        preserve: bool,
     },
     /// Wohin ein Download schriebe: Die Antwort nennt in `path` die lokale Datei bzw. den Ordner, der entstünde –
     /// für die Frage „überschreiben?“ und für alle, die die Datei danach brauchen. Den Namen bildet der Kern
@@ -822,6 +833,14 @@ pub struct Response {
     /// `profiles.list`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profiles: Option<Vec<ProfileInfo>>,
+    /// `profiles.list`: ob gespeicherte Geheimnisse das Programmende überstehen (`secrets.persistent`). Fehlt, wo
+    /// sie das immer tun (Windows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secrets_persistent: Option<bool>,
+    /// `profiles.list`: ob der Schlüsselbund gerade entsperrt wird (`secrets.unlock`). Fehlt, wenn nicht (und unter
+    /// Windows immer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secrets_unlocking: Option<bool>,
     /// `profiles.save`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<Profile>,
@@ -907,6 +926,12 @@ pub struct TransferJob {
     /// Upload: Name im Zielverzeichnis, wenn er nicht der lokale sein soll.
     #[serde(default)]
     pub name: Option<String>,
+    /// Das Profil des Servers – von Server zu Server das der Quelle.
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// Von Server zu Server: das Profil des Ziels.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 /// Welche Dateien ein Transfer am Ziel stehen lässt, statt sie zu überschreiben. Verglichen werden Größe und
@@ -914,31 +939,51 @@ pub struct TransferJob {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Keep {
-    /// Was gleich groß ist und am Ziel nicht älter als die Quelle – es wurde schon einmal übertragen.
+    /// Was gleich groß ist und am Ziel nicht älter als die Quelle – es wurde schon einmal übertragen. Behalten die
+    /// Transfers die Zeit (`preserve`) und kommt sie nachweislich an, heißt es „gleich alt“: Dann ist eine später
+    /// geänderte Datei nicht dieselbe.
     Same,
     /// Was am Ziel nicht älter ist als die Quelle: Übertragen wird nur Neueres.
     Newer,
 }
 
 impl Keep {
-    /// So viele Sekunden dürfen die Uhren auseinanderliegen (manche Dateisysteme merken sich nur gerade Sekunden).
-    const SLACK: u64 = 2;
+    /// Mit welcher Zeit verglichen wird, wo die Liste `listed` nennt und in UTC `utc` daraus wird. Weiß der Server es nicht,
+    /// ist „nur Neueres“ mit der Zeit der Liste besser bedient als mit keiner – die überschriebe auch, was neuer ist;
+    /// „gleich groß“ überträgt dann.
+    pub(crate) fn judged(self, utc: Option<u64>, listed: Option<u64>) -> Option<u64> {
+        match self {
+            Self::Newer => utc.or(listed),
+            Self::Same => utc,
+        }
+    }
 
-    /// Ob die Datei am Ziel bleibt, wie sie ist. Zeiten in Sekunden seit 1970.
+    /// Ob die Datei am Ziel bleibt, wie sie ist. Zeiten in Sekunden seit 1970. `age` sagt, was „gleich groß“ von der
+    /// Zeit verlangt ([`crate::times`]): Ohne erhaltene Zeit ist das Ziel nach einem Transfer jünger als die Quelle;
+    /// „nicht älter“ ist dann das Beste, was der Vergleich weiß. „Nur Neueres“ heißt immer „nicht älter“; nennt die Liste
+    /// eine erhaltene Zeit nur grob, zählt die der Quelle auch dort nur so genau – bei gleicher Größe: Ist sie eine andere,
+    /// hat sich etwas geändert, und die Liste kann nicht sagen, wann.
     pub(crate) fn leaves(
         self,
         size: u64,
         modified: Option<u64>,
         there: Option<u64>,
         there_modified: Option<u64>,
+        age: Age,
     ) -> bool {
         let (Some(source), Some(target)) = (modified, there_modified) else {
             return false;
         };
-        let not_newer = source <= target.saturating_add(Self::SLACK);
-        match self {
-            Self::Newer => not_newer,
-            Self::Same => not_newer && there == Some(size),
+        let not_older = |grain: u64| match grain {
+            0 => source <= target.saturating_add(SLACK),
+            // Wie die Liste des Ziels die Zeit der Quelle nennen würde.
+            grain => source.saturating_sub(SLACK) / grain * grain <= target,
+        };
+        match (self, age) {
+            (Self::Newer, Age::NotOlder(grain)) if there == Some(size) => not_older(grain),
+            (Self::Newer, _) => not_older(0),
+            (Self::Same, Age::Same) => there == Some(size) && source.abs_diff(target) <= SLACK,
+            (Self::Same, Age::NotOlder(grain)) => there == Some(size) && not_older(grain),
         }
     }
 }
@@ -1038,6 +1083,10 @@ pub struct Entry {
     /// Ziel ohne Zugriff ist nicht gemeint; `kind` ist bei beidem `other`. Wo `target` fehlt, bleibt es offen.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dangling: bool,
+    /// Nur bei einer Datei: So viele Sekunden lässt `modified` weg (60 oder 86400), weil die Liste des Servers keine nennt.
+    /// Fehlt, wenn die Zeit genau ist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grain: Option<u64>,
 }
 
 /// Ein Eintrag aus `sftp.tree`: etwas, das ein Download anlegt.
@@ -1055,6 +1104,21 @@ pub struct TreeEntry {
     /// Letzte Änderung, Sekunden seit 1970, falls der Server sie nennt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modified: Option<u64>,
+    /// Nur mit `exact_times`: So viele Sekunden lässt die Zeit oben weg (60 oder 86400), weil die Liste des Servers
+    /// keine Sekunden nennt. Fehlt, wenn sie genau ist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grain: Option<u64>,
+    /// Nur mit `exact_times`: Der Server nimmt keine Zeiten an – ein Upload trägt dort die der Übertragung.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unkept: bool,
+    /// Nur mit `exact_times`: Ein Download trägt die Zeit der Übertragung – auf diesem Rechner kam eine nicht an, oder der
+    /// Server nennt keine (1970).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unkept_here: bool,
+    /// Nur mit `exact_times`: `modified` steht in einer Zeitzone, die sich nicht herausfinden lässt (FTP mit `LIST` ohne
+    /// `MDTM`). Wer die Zeit setzt, ohne sie mit sich selbst zu vergleichen, setzte eine falsche.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub zone_unknown: bool,
 }
 
 /// Zustand einer Sitzung.
@@ -1168,6 +1232,18 @@ pub struct MonitorDisk {
     pub inodes_total: Option<u64>,
 }
 
+/// Zustand beim Entsperren des Schlüsselbunds (`secrets.unlock`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnlockState {
+    /// Der Desktop fragt den Benutzer gerade nach dem Entsperren des Schlüsselbunds.
+    Unlocking,
+    /// Der Schlüsselbund wurde entsperrt.
+    Unlocked,
+    /// Das Entsperren wurde abgelehnt, abgebrochen oder lief in seine Frist.
+    Declined,
+}
+
 /// Ereignis des Kerns.
 // Die Messung (`MonitorStats`) ist weit größer als die übrigen. Ein Ereignis entsteht, wird zu JSON und fällt
 // wieder – in einer Liste liegt keines, die Größe kostet also nichts.
@@ -1186,6 +1262,21 @@ pub enum Event {
     /// Die Profilliste hat sich geändert, ohne dass die App es angestoßen hat.
     #[serde(rename = "profiles.changed")]
     ProfilesChanged,
+    /// Ob gespeicherte Geheimnisse das Programmende überstehen: am Anfang und bei jeder Änderung. Kommt nur, wo der
+    /// Schlüsselbund fehlen, gesperrt sein oder ausfallen kann (Linux).
+    #[serde(rename = "secrets.persistent")]
+    SecretsPersistent {
+        /// `false`: Was gespeichert wird, gilt höchstens bis zum Programmende.
+        persistent: bool,
+    },
+    /// Der Schlüsselbund des Desktops wird gerade entsperrt – oder das Entsperren ist beendet (`unlocked` oder
+    /// `declined`). Solange `unlocking` gilt, fragt die App nicht nach dem Passwort. Kommt nur, wo der
+    /// Schlüsselbund gesperrt sein kann (Linux).
+    #[serde(rename = "secrets.unlock")]
+    SecretsUnlock {
+        /// `unlocking`, `unlocked` oder `declined`.
+        state: UnlockState,
+    },
     /// Eine Sitzung hat ihren Zustand gewechselt.
     #[serde(rename = "session.state")]
     SessionState {
@@ -1420,7 +1511,7 @@ pub enum Event {
         /// Fingerabdruck des Host-Schlüssels.
         #[serde(skip_serializing_if = "Option::is_none")]
         fingerprint: Option<String>,
-        /// `trusted`, `unknown` oder `changed`.
+        /// `trusted`, `certified`, `unknown`, `changed` oder `unreadable` (eine `known_hosts` ließ sich nicht lesen).
         #[serde(skip_serializing_if = "Option::is_none")]
         key_state: Option<&'static str>,
         /// Angebotene Anmeldeverfahren (`publickey`, `password`, `keyboard-interactive` …).
@@ -1586,6 +1677,22 @@ pub enum Event {
         /// die App ändert sie nie, der Eintrag bleibt also stehen.
         #[serde(skip_serializing_if = "Option::is_none")]
         known_hosts_foreign: Option<bool>,
+        /// Bei `changed`: `known_hosts_file` ließ sich nicht lesen, und das ist der Grund (die Meldung des Systems,
+        /// z. B. „Permission denied (os error 13)“). Dann ist nichts geprüft – kein alter Eintrag, keine Zeile.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        known_hosts_unreadable: Option<String>,
+        /// Ohne `changed`: die Arten von Schlüsseln, die für den Server hinterlegt sind, obwohl er jetzt eine andere
+        /// vorlegt. So sähe auch ein ausgetauschter Server aus, der die bekannte Art nicht anbietet.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        other_types: Vec<String>,
+    },
+    /// Diese Rückfrage ist hinfällig: Die Verbindung, für die sie galt, ist zu Ende. Eine Antwort darauf käme zu spät.
+    #[serde(rename = "prompt.withdrawn")]
+    PromptWithdrawn {
+        /// Nummer der Sitzung.
+        session: u64,
+        /// Nummer der Rückfrage.
+        prompt: u64,
     },
     /// Der Benutzer soll ein Geheimnis eingeben.
     #[serde(rename = "prompt.secret")]
@@ -1773,6 +1880,59 @@ mod tests {
     }
 
     #[test]
+    fn the_app_is_told_whether_secrets_outlive_the_program() {
+        assert_eq!(
+            serde_json::to_string(&Event::SecretsPersistent { persistent: false }).unwrap(),
+            r#"{"event":"secrets.persistent","persistent":false}"#
+        );
+        let listed = Response {
+            ok: true,
+            profiles: Some(Vec::new()),
+            secrets_persistent: Some(true),
+            ..Response::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&listed).unwrap(),
+            r#"{"ok":true,"profiles":[],"secrets_persistent":true}"#
+        );
+    }
+
+    #[test]
+    fn the_app_is_told_when_the_keyring_is_being_unlocked_and_how_it_ended() {
+        assert_eq!(
+            serde_json::to_string(&Event::SecretsUnlock {
+                state: UnlockState::Unlocking,
+            })
+            .unwrap(),
+            r#"{"event":"secrets.unlock","state":"unlocking"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Event::SecretsUnlock {
+                state: UnlockState::Unlocked,
+            })
+            .unwrap(),
+            r#"{"event":"secrets.unlock","state":"unlocked"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Event::SecretsUnlock {
+                state: UnlockState::Declined,
+            })
+            .unwrap(),
+            r#"{"event":"secrets.unlock","state":"declined"}"#
+        );
+        let listed = Response {
+            ok: true,
+            profiles: Some(Vec::new()),
+            secrets_unlocking: Some(true),
+            ..Response::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&listed).unwrap(),
+            r#"{"ok":true,"profiles":[],"secrets_unlocking":true}"#
+        );
+    }
+
+    #[test]
     fn the_shells_of_this_computer_go_to_the_app_without_a_path() {
         assert!(matches!(
             serde_json::from_str::<Request>(r#"{"op":"local.shells"}"#).unwrap(),
@@ -1790,5 +1950,53 @@ mod tests {
             serde_json::to_string(&response).unwrap(),
             r#"{"ok":true,"shells":[{"id":"wsl:Ubuntu","name":"WSL: Ubuntu"}]}"#
         );
+    }
+
+    /// „Gleiche überspringen“: ohne erhaltene Zeit gleich groß und nicht älter, mit ihr gleich groß und gleich alt
+    /// (zwei Sekunden Spiel). „Nur Neuere“ bleibt in beiden Fällen „nicht älter“; ohne Zeit wird immer übertragen.
+    #[test]
+    fn the_same_rule_compares_exactly_when_times_are_kept() {
+        const THEN: u64 = 1_700_000_000;
+        let loose = Age::NotOlder(0);
+        let same = |there: u64, there_modified: u64, age: Age| {
+            Keep::Same.leaves(10, Some(THEN), Some(there), Some(there_modified), age)
+        };
+
+        assert!(same(10, THEN + 500, loose));
+        assert!(!same(10, THEN + 500, Age::Same));
+        assert!(same(10, THEN + 2, Age::Same));
+        assert!(same(10, THEN - 2, Age::Same));
+        assert!(!same(10, THEN - 3, Age::Same));
+        assert!(!same(11, THEN, Age::Same));
+        assert!(!same(10, THEN - 500, loose));
+
+        // Eine Liste auf die Minute nennt den Anfang der Minute, in der die erhaltene Zeit liegt – eine aus der nächsten
+        // ist neuer (bis auf die zwei Sekunden Spiel).
+        const MINUTE: u64 = THEN / 60 * 60;
+        let kept = |past: u64, size: u64| {
+            Keep::Same.leaves(10, Some(MINUTE + past), Some(size), Some(MINUTE), Age::NotOlder(60))
+        };
+        assert!(kept(0, 10) && kept(59, 10) && kept(61, 10));
+        assert!(!kept(62, 10) && !kept(120, 10) && !kept(30, 11));
+        assert!(same(10, THEN + 500, Age::NotOlder(60)));
+
+        // „Nur Neueres“ lässt dieselbe Minute nur bei gleicher Größe stehen.
+        let newer = |past: u64, size: u64| {
+            Keep::Newer.leaves(10, Some(MINUTE + past), Some(size), Some(MINUTE), Age::NotOlder(60))
+        };
+        assert!(newer(0, 10) && newer(59, 10) && newer(61, 10) && newer(0, 11));
+        assert!(!newer(62, 10) && !newer(59, 11));
+
+        for age in [loose, Age::Same, Age::NotOlder(60)] {
+            assert!(Keep::Newer.leaves(10, Some(THEN), Some(99), Some(THEN + 500), age));
+            assert!(!Keep::Newer.leaves(10, Some(THEN), Some(10), Some(THEN - 500), age));
+            assert!(!Keep::Same.leaves(10, None, Some(10), Some(THEN), age));
+        }
+
+        let request: Request = serde_json::from_str(
+            r#"{"op":"transfer.start","session":1,"transfer":2,"direction":"upload","local":"a","remote":"/"}"#,
+        )
+        .unwrap();
+        assert!(matches!(request, Request::TransferStart { preserve: false, .. }));
     }
 }

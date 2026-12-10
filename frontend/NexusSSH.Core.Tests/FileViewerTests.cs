@@ -1,6 +1,7 @@
 using System.Text;
 using NexusSSH.Core.Localization;
 using NexusSSH.Core.Mock;
+using NexusSSH.Core.Models;
 using NexusSSH.Core.Services;
 using NexusSSH.Core.ViewModels;
 
@@ -79,6 +80,16 @@ public sealed class FileViewerTests
         Assert.Equal(SyntaxToken.Comment, viewer.Lines[0].Spans[0].Token);
         Assert.False(viewer.CanGoBack || viewer.CanGoOn);
         Assert.True(viewer.CanEdit);
+    }
+
+    // Der Name des Servers kann aus einer fremden Datei stammen (Import, ~/.ssh/config): Im Titel steht er nur gesäubert.
+    [Fact]
+    public void The_title_names_the_server_only_cleaned()
+    {
+        var viewer = new FileViewerViewModel(_files, _prompts, "web\u001b[31m‮01\nx", "/etc/app.conf");
+
+        Assert.DoesNotContain(viewer.Title, character => char.IsControl(character) || character == '‮');
+        Assert.Contains("web", viewer.Title, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -177,6 +188,40 @@ public sealed class FileViewerTests
         Assert.Equal(2, _prompts.Confirmed.Count);
     }
 
+    /// <summary>Nennt die Liste die Zeit nur grob oder gar nicht, entscheidet der Inhalt.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Where_the_listing_cannot_tell_the_content_does(bool timeless)
+    {
+        (_files.TimeGrain, _files.NamesNoTimes) = (timeless ? TimeSpan.Zero : TimeSpan.FromMinutes(1), timeless);
+        _files.Content("/etc/app.conf", "one\n", hoursAgo: 0);
+        var viewer = await OpenAsync("/etc/app.conf");
+        await viewer.EditAsync();
+
+        // Zweimal gespeichert, dazwischen hat es niemand geändert.
+        viewer.EditText = "two\n";
+        Assert.True(await viewer.SaveAsync());
+        viewer.EditText = "six\n";
+        Assert.True(await viewer.SaveAsync());
+        Assert.Empty(_prompts.Confirmed);
+
+        // Gleich groß, dieselbe Zeit, ein anderer Inhalt.
+        _files.Content("/etc/app.conf", "ten\n", hoursAgo: 0);
+        viewer.EditText = "our\n";
+        Assert.False(await viewer.SaveAsync());
+        Assert.Single(_prompts.Confirmed);
+        Assert.Equal("ten\n", Encoding.UTF8.GetString(_files.ContentOf("/etc/app.conf")));
+
+        // Was sich nicht lesen lässt, gilt nicht als unverändert: Es wird gefragt, und wer will, speichert.
+        _files.RefusesReads = true;
+        Assert.False(await viewer.SaveAsync());
+        Assert.Equal(2, _prompts.Confirmed.Count);
+        _prompts.Confirm = true;
+        Assert.True(await viewer.SaveAsync());
+        Assert.Equal("our\n", Encoding.UTF8.GetString(_files.ContentOf("/etc/app.conf")));
+    }
+
     [Fact]
     public async Task What_cannot_be_written_back_unchanged_is_not_edited_here()
     {
@@ -227,6 +272,97 @@ public sealed class FileViewerTests
         Assert.Equal(@"C:\work\copy", image.LocalPath);
         Assert.Equal(["/etc/logo.png", "/etc/manual.pdf"], fetched);
         Assert.False(image.CanEdit || image.CanToggleHex);
+    }
+
+    // Unter Linux zeichnet der Betrachter kein PDF: Er holt es gar nicht erst und sagt, wie es sich öffnen lässt.
+    [Fact]
+    public async Task Where_no_pdf_is_drawn_a_pdf_is_not_fetched_and_a_note_says_so()
+    {
+        _files.File("/etc/manual.pdf", 2000, hoursAgo: 1);
+        var fetched = new List<string>();
+        Task<(string?, string?)> Fetch(string path)
+        {
+            fetched.Add(path);
+            return Task.FromResult<(string?, string?)>(("/tmp/copy", null));
+        }
+
+        var pdf = new FileViewerViewModel(_files, _prompts, "web01", "/etc/manual.pdf", Fetch, showsPdf: false);
+        await pdf.LoadAsync();
+
+        Assert.Equal(ViewerMode.Problem, pdf.Mode);
+        Assert.Equal(L.Get("ViewerPdfNotHere"), pdf.Status);
+        Assert.Empty(fetched);
+        Assert.False(pdf.CanEdit || pdf.CanToggleHex);
+    }
+
+    [Theory]
+    [InlineData(SystemKind.Linux, true)]
+    [InlineData(SystemKind.Windows, false)]
+    public async Task The_shell_shows_a_pdf_only_where_it_can_draw_one(SystemKind system, bool note)
+    {
+        var backend = new MockBackend();
+        using var folder = new TempFolder();
+        using var shell = new ShellViewModel(backend, new ImmediateDispatcher(), new Settings.AppSettings(), new FakePrompts(), dropDirectory: folder.Path, system: system);
+        var session = shell.OpenSession(backend.GetProfiles().Single(profile => profile.Id == "web01"));
+        session.Start();
+        await session.Files.LoadAsync();
+        var entry = new RemoteEntry("manual.pdf", false, 2000, DateTimeOffset.Now);
+        ((MockRemoteFileSystem)session.Files.FileSystem!).File(session.Files.PathOf(entry), 2000, hoursAgo: 1);
+
+        // Unter Windows wird die Kopie geholt (ob das gelingt, ist hier gleich): Ein Hinweis steht nur, wo kein PDF gezeichnet wird.
+        shell.OpenViewer(session, entry);
+
+        Assert.Equal(note, shell.Viewer!.Status == L.Get("ViewerPdfNotHere"));
+    }
+
+    // Unter Linux zeichnet die Oberfläche ein PDF, wenn Poppler da ist – das sagt sie dem Shell beim Start.
+    [Fact]
+    public async Task Linux_shows_a_pdf_when_the_interface_can_draw_one()
+    {
+        var backend = new MockBackend();
+        using var folder = new TempFolder();
+        using var shell = new ShellViewModel(backend, new ImmediateDispatcher(), new Settings.AppSettings(), new FakePrompts(), dropDirectory: folder.Path, system: SystemKind.Linux);
+        Assert.False(shell.CanShowPdf);
+        shell.CanShowPdf = true;
+        var session = shell.OpenSession(backend.GetProfiles().Single(profile => profile.Id == "web01"));
+        session.Start();
+        await session.Files.LoadAsync();
+        var entry = new RemoteEntry("manual.pdf", false, 2000, DateTimeOffset.Now);
+        ((MockRemoteFileSystem)session.Files.FileSystem!).File(session.Files.PathOf(entry), 2000, hoursAgo: 1);
+
+        shell.OpenViewer(session, entry);
+
+        Assert.NotEqual(L.Get("ViewerPdfNotHere"), shell.Viewer!.Status);
+    }
+
+    // Ein Bild kündigt im Kopf seine Größe an: Über den Grenzen wird es in keiner Oberfläche dekodiert.
+    [Theory]
+    [InlineData(1, 1, true)]
+    [InlineData(ViewerImageLimits.MaxSide, 4096, true)]
+    [InlineData(4096, ViewerImageLimits.MaxSide, true)]
+    [InlineData(ViewerImageLimits.MaxSide, 4097, false)]
+    [InlineData(ViewerImageLimits.MaxSide + 1, 1, false)]
+    [InlineData(1, ViewerImageLimits.MaxSide + 1, false)]
+    [InlineData(9000, 9000, false)]
+    [InlineData(40000, 40000, false)]
+    [InlineData(uint.MaxValue, 1, false)]
+    [InlineData(0, 100, false)]
+    [InlineData(100, 0, false)]
+    [InlineData(-1, 100, false)]
+    [InlineData(100, -1, false)]
+    public void Image_dimensions_are_checked_against_shared_limits(long width, long height, bool fits)
+        => Assert.Equal(fits, ViewerImageLimits.Fits(width, height));
+
+    [Fact]
+    public void Image_limits_name_the_problem_when_dimensions_do_not_fit()
+    {
+        Assert.Null(ViewerImageLimits.Problem(1, 1));
+        Assert.Null(ViewerImageLimits.Problem(ViewerImageLimits.MaxSide, 4096));
+        Assert.Equal(L.Get("ViewerImageTooLarge", 40000, 40000), ViewerImageLimits.Problem(40000, 40000));
+        Assert.Equal(L.Get("ViewerImageTooLarge", 9000, 9000), ViewerImageLimits.Problem(9000, 9000));
+        Assert.Equal(L.Get("ViewerImageTooLarge", ViewerImageLimits.MaxSide + 1, 1), ViewerImageLimits.Problem(ViewerImageLimits.MaxSide + 1, 1));
+        Assert.Equal(L.Get("PreviewNotText"), ViewerImageLimits.Problem(0, 100));
+        Assert.Equal(L.Get("PreviewNotText"), ViewerImageLimits.Problem(100, -1));
     }
 
     [Fact]

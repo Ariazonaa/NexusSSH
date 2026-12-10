@@ -1,7 +1,8 @@
 <Project>
 
   <!--
-    Baut den Rust-Kern (backend/nexus-core) vor der App und legt nexus_core.dll neben die EXE.
+    Baut den Rust-Kern (backend/nexus-core) vor der App und legt ihn neben die ausführbare Datei (nexus_core.dll unter
+    Windows, libnexus_core.so unter Linux). Gemeinsam für die Windows- und die Linux-Oberfläche.
     Gebaut wird nur der Kern, nicht der Testserver – der kann gerade laufen und wäre dann gesperrt.
     cargo entscheidet selbst, ob etwas neu zu bauen ist; das Zielverzeichnis liegt wie bin/obj außerhalb des Repos.
     NexusCargoExe überschreibt den Pfad zu cargo, falls es nicht im PATH liegt.
@@ -9,20 +10,26 @@
     Für Windows auf ARM (RuntimeIdentifier win-arm64) baut cargo für aarch64-pc-windows-msvc; die DLL liegt dann in
     einem Unterordner mit dem Namen des Ziels. Das braucht `rustup target add aarch64-pc-windows-msvc`, die
     ARM64-Werkzeuge von MSVC und clang (die Krypto-Bibliothek ring baut für dieses Ziel nur damit).
+    Für Linux baut cargo bei linux-x64 für x86_64-unknown-linux-gnu und bei linux-arm64 für aarch64-unknown-linux-gnu
+    (über NexusCargoTarget überschreibbar).
   -->
   <PropertyGroup>
     <NexusCargoExe Condition="'$(NexusCargoExe)' == ''">cargo</NexusCargoExe>
-    <NexusBackendDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', 'backend'))</NexusBackendDir>
-    <NexusCargoTargetDir Condition="'$(NexusArtifactsRoot)' != ''">$(NexusArtifactsRoot)\cargo</NexusCargoTargetDir>
+    <NexusBackendDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'backend'))</NexusBackendDir>
+    <NexusCargoTargetDir Condition="'$(NexusArtifactsRoot)' != ''">$(NexusArtifactsRoot)/cargo</NexusCargoTargetDir>
     <NexusCargoTargetDir Condition="'$(NexusCargoTargetDir)' == ''">$(NexusBackendDir)target</NexusCargoTargetDir>
     <NexusCargoProfileDir Condition="'$(Configuration)' == 'Release'">release</NexusCargoProfileDir>
     <NexusCargoProfileDir Condition="'$(NexusCargoProfileDir)' == ''">debug</NexusCargoProfileDir>
     <NexusCargoProfileArg Condition="'$(Configuration)' == 'Release'">--release</NexusCargoProfileArg>
-    <NexusCargoTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">aarch64-pc-windows-msvc</NexusCargoTarget>
+    <NexusCargoTarget Condition="'$(NexusCargoTarget)' == '' and '$(RuntimeIdentifier)' == 'win-arm64'">aarch64-pc-windows-msvc</NexusCargoTarget>
+    <NexusCargoTarget Condition="'$(NexusCargoTarget)' == '' and '$(RuntimeIdentifier)' == 'linux-x64'">x86_64-unknown-linux-gnu</NexusCargoTarget>
+    <NexusCargoTarget Condition="'$(NexusCargoTarget)' == '' and '$(RuntimeIdentifier)' == 'linux-arm64'">aarch64-unknown-linux-gnu</NexusCargoTarget>
     <NexusCargoTargetArg Condition="'$(NexusCargoTarget)' != ''">--target $(NexusCargoTarget)</NexusCargoTargetArg>
-    <NexusCargoOutDir Condition="'$(NexusCargoTarget)' != ''">$(NexusCargoTargetDir)\$(NexusCargoTarget)\$(NexusCargoProfileDir)</NexusCargoOutDir>
-    <NexusCargoOutDir Condition="'$(NexusCargoOutDir)' == ''">$(NexusCargoTargetDir)\$(NexusCargoProfileDir)</NexusCargoOutDir>
-    <NexusCoreDll>$(NexusCargoOutDir)\nexus_core.dll</NexusCoreDll>
+    <NexusCargoOutDir Condition="'$(NexusCargoTarget)' != ''">$(NexusCargoTargetDir)/$(NexusCargoTarget)/$(NexusCargoProfileDir)</NexusCargoOutDir>
+    <NexusCargoOutDir Condition="'$(NexusCargoOutDir)' == ''">$(NexusCargoTargetDir)/$(NexusCargoProfileDir)</NexusCargoOutDir>
+    <NexusCoreFileName>nexus_core.dll</NexusCoreFileName>
+    <NexusCoreFileName Condition="$(RuntimeIdentifier.StartsWith('linux')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">libnexus_core.so</NexusCoreFileName>
+    <NexusCoreDll>$(NexusCargoOutDir)/$(NexusCoreFileName)</NexusCoreDll>
   </PropertyGroup>
 
   <Target Name="BuildRustCore" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true'">
@@ -34,14 +41,14 @@
     </Exec>
     <Error
       Condition="'$(NexusCargoExitCode)' != '0' And '$(NexusCargoTarget)' != ''"
-      Text="Der Rust-Kern ließ sich für $(NexusCargoTarget) nicht bauen (cargo, Exit-Code $(NexusCargoExitCode)). Dafür braucht es: rustup target add $(NexusCargoTarget), die ARM64-Werkzeuge von MSVC und clang (LLVM)." />
+      Text="Der Rust-Kern ließ sich für $(NexusCargoTarget) nicht bauen (cargo, Exit-Code $(NexusCargoExitCode)). Dafür braucht es: rustup target add $(NexusCargoTarget); für Windows auf ARM zusätzlich die ARM64-Werkzeuge von MSVC und clang (LLVM), für Linux-ARM64-Cross-Builds gcc-aarch64-linux-gnu (CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER / CC_aarch64_unknown_linux_gnu)." />
     <Error
       Condition="'$(NexusCargoExitCode)' != '0'"
       Text="Der Rust-Kern ließ sich nicht bauen (cargo, Exit-Code $(NexusCargoExitCode)). Ist Rust installiert und cargo im PATH? Sonst die Property NexusCargoExe auf cargo.exe setzen." />
     <Error Condition="!Exists('$(NexusCoreDll)')" Text="cargo lief durch, aber $(NexusCoreDll) fehlt." />
 
     <ItemGroup>
-      <None Include="$(NexusCoreDll)" Link="nexus_core.dll" Visible="false" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <None Include="$(NexusCoreDll)" Link="$(NexusCoreFileName)" Visible="false" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 

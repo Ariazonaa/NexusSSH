@@ -96,6 +96,76 @@ public sealed class DetachedTerminalTests
         Assert.Empty(shell.Sessions);
     }
 
+    // Im eigenen Fenster gilt, was dort zu sehen ist; was eine Fläche des Hauptfensters braucht, geschähe, wo der Benutzer nicht ist.
+    [Theory]
+    [InlineData("terminal.clear", true)]
+    [InlineData("terminal.save", true)]
+    [InlineData("terminal.log", true)]
+    [InlineData("terminal.zoomIn", true)]
+    [InlineData("terminal.copyLastOutput", true)]
+    [InlineData("terminal.previousCommand", true)]
+    [InlineData("session.reattach", true)]
+    [InlineData("session.reconnect", true)]
+    [InlineData("session.disconnect", true)]
+    [InlineData("session.close", true)]
+    [InlineData("view.palette", false)]
+    [InlineData("terminal.find", false)]
+    [InlineData("session.rename", false)]
+    [InlineData("session.next", false)]
+    [InlineData("terminal.splitRight", false)]
+    [InlineData("view.sftp", false)]
+    [InlineData("view.settings", false)]
+    [InlineData("view.terminalOnly", false)]
+    [InlineData("view.nextPane", false)]
+    [InlineData("no.such.command", false)]
+    public void In_a_window_of_its_own_a_shortcut_counts_only_for_what_happens_there(string command, bool runs)
+        => Assert.Equal(runs, ShellViewModel.RunsInOwnWindow(command));
+
+    [Fact]
+    public void What_runs_in_a_window_of_its_own_are_commands_of_the_app()
+    {
+        var (shell, _, _) = Open(1);
+        var known = shell.Commands.Select(command => command.Id).ToHashSet();
+
+        Assert.NotEmpty(ShellViewModel.OwnWindowCommands);
+        Assert.All(ShellViewModel.OwnWindowCommands, id => Assert.Contains(id, known));
+    }
+
+    // Im eigenen Fenster läuft nur, was dort sichtbar wirkt – und es gilt der Sitzung dieses Fensters, nicht dem gerade
+    // aktiven Tab des Hauptfensters. Alles andere wird verworfen und ändert nichts im Hauptfenster.
+    [Fact]
+    public void Running_in_an_own_window_switches_to_its_session_only_for_allowed_commands()
+    {
+        var (shell, tabs, _) = Open(2);
+        var own = tabs[0];
+        var other = tabs[1];
+        Assert.True(shell.Detach(own));
+        shell.ActiveSession = other;
+        var requests = new List<UiRequest>();
+        shell.UiRequested += requests.Add;
+        var size = shell.TerminalFontSize;
+
+        Assert.False(shell.RunInOwnWindow(own, "view.palette"));
+        Assert.False(shell.RunInOwnWindow(own, "terminal.find"));
+        Assert.False(shell.RunInOwnWindow(own, "session.next"));
+        Assert.False(shell.RunInOwnWindow(own, "view.terminalOnly"));
+        Assert.Same(other, shell.ActiveSession);
+        Assert.Empty(requests);
+        Assert.False(shell.Search.IsOpen);
+        Assert.False(shell.IsTerminalOnly);
+
+        Assert.True(shell.RunInOwnWindow(own, "terminal.zoomIn"));
+        Assert.True(shell.RunInOwnWindow(own, "terminal.clear"));
+        Assert.Same(own, shell.ActiveSession);
+        Assert.Equal(size + 1, shell.TerminalFontSize);
+        Assert.Equal([UiRequest.ClearTerminal], requests);
+
+        // Eine geschlossene Sitzung führt nichts mehr aus.
+        shell.CloseSession(own);
+        Assert.False(shell.RunInOwnWindow(own, "terminal.zoomIn"));
+        Assert.Equal(size + 1, shell.TerminalFontSize);
+    }
+
     [Fact]
     public void Detached_tabs_and_where_their_windows_stood_come_back_after_a_restart()
     {
@@ -237,17 +307,18 @@ public sealed class DetachedTerminalTests
     [Fact]
     public void The_page_names_the_content_of_a_terminal_only_up_to_a_limit()
     {
-        Assert.Equal("""{"type":"snapshot","id":"s1"}""", TerminalMessages.Snapshot("s1"));
+        Assert.Equal("""{"type":"snapshot","id":"s1","number":7}""", TerminalMessages.Snapshot("s1", 7));
 
         // Der Inhalt kommt unverändert an – samt Steuerzeichen, er geht nur wieder in ein Terminal.
-        var parsed = Assert.IsType<WebMessage.Snapshot>(TerminalMessages.Parse("""{"type":"snapshot","id":"s1","data":"a\u001b[31mb\r\n\u001b[?1049h"}"""));
-        Assert.Equal(("s1", "a\u001b[31mb\r\n\u001b[?1049h"), (parsed.Id, parsed.Data));
-        Assert.IsType<WebMessage.Snapshot>(TerminalMessages.Parse("""{"type":"snapshot","id":"s1","data":""}"""));
+        var parsed = Assert.IsType<WebMessage.Snapshot>(TerminalMessages.Parse("""{"type":"snapshot","id":"s1","number":7,"data":"a\u001b[31mb\r\n\u001b[?1049h"}"""));
+        Assert.Equal(("s1", 7, "a\u001b[31mb\r\n\u001b[?1049h"), (parsed.Id, parsed.Number, parsed.Data));
+        Assert.IsType<WebMessage.Snapshot>(TerminalMessages.Parse("""{"type":"snapshot","id":"s1","number":7,"data":""}"""));
 
-        Assert.Null(TerminalMessages.Parse("""{"type":"snapshot","id":"","data":"x"}"""));
-        Assert.Null(TerminalMessages.Parse("""{"type":"snapshot","id":"s1"}"""));
+        Assert.Null(TerminalMessages.Parse("""{"type":"snapshot","id":"","number":7,"data":"x"}"""));
+        Assert.Null(TerminalMessages.Parse("""{"type":"snapshot","id":"s1","number":7}"""));
+        Assert.Null(TerminalMessages.Parse("""{"type":"snapshot","id":"s1","data":"x"}"""));
         var tooLong = new string('x', TerminalMessages.MaxSnapshotLength + 1);
-        Assert.Null(TerminalMessages.Parse($$"""{"type":"snapshot","id":"s1","data":"{{tooLong}}"}"""));
+        Assert.Null(TerminalMessages.Parse($$"""{"type":"snapshot","id":"s1","number":7,"data":"{{tooLong}}"}"""));
     }
 
     private sealed class FakeTerminal : ITerminalSession

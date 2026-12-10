@@ -1,7 +1,8 @@
 namespace NexusSSH.Core;
 
 /// <summary>
-/// Wo NexusSSH seine Daten ablegt: <c>%LOCALAPPDATA%\NexusSSH</c>. Die Umgebungsvariable
+/// Wo NexusSSH seine Daten ablegt: <c>%LOCALAPPDATA%\NexusSSH</c>, unter Linux <c>~/.local/share/NexusSSH</c>
+/// (<c>$XDG_DATA_HOME</c>). Die Umgebungsvariable
 /// <c>NEXUSSSH_DATA_DIR</c> legt einen anderen Ordner fest – für Tests an der laufenden App, die die echten
 /// Profile nicht anfassen sollen.
 /// </summary>
@@ -17,13 +18,23 @@ public static class AppDataLocation
 
     public static string Root { get; } = Resolve(
         Environment.GetEnvironmentVariable(OverrideVariable),
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, FolderOption(HostSystem.Current)));
 
-    /// <summary>Der Datenordner: ausdrücklich genannt, sonst unter dem Benutzerprofil.</summary>
-    public static string Resolve(string? custom, string localApplicationData)
-        => custom is { Length: > 0 }
-            ? Path.GetFullPath(custom)
-            : Path.Combine(localApplicationData, "NexusSSH");
+    /// <summary>
+    /// Wie der Ordner des Systems erfragt wird. Unter Linux ohne nachzusehen, ob es ihn gibt: <c>~/.local/share</c>
+    /// fehlt in einem frischen Konto, und .NET nennte dann einen leeren Pfad – der Datenordner läge im aktuellen Ordner.
+    /// </summary>
+    public static Environment.SpecialFolderOption FolderOption(SystemKind system)
+        => system == SystemKind.Windows ? Environment.SpecialFolderOption.None : Environment.SpecialFolderOption.DoNotVerify;
+
+    /// <summary>
+    /// Der Datenordner: ausdrücklich genannt, sonst unter dem Benutzerprofil. Immer ein absoluter Pfad – unter Linux kann
+    /// <c>HOME</c> relativ sein, und der Ordner wanderte sonst mit dem aktuellen.
+    /// </summary>
+    public static string Resolve(string? custom, string localApplicationData, SystemKind? system = null)
+        => custom is { Length: > 0 } ? Path.GetFullPath(custom)
+            : (system ?? HostSystem.Current) == SystemKind.Windows ? Path.Combine(localApplicationData, "NexusSSH")
+            : Path.GetFullPath(Path.Combine(localApplicationData, "NexusSSH"));
 
     /// <summary>Der Ordner aus <see cref="SshDirectoryVariable"/>; <c>null</c>, wenn der des Benutzers gilt.</summary>
     public static string? SshDirectory { get; } = Environment.GetEnvironmentVariable(SshDirectoryVariable) is { Length: > 0 } custom
@@ -45,7 +56,22 @@ public static class AppDataLocation
 
     /// <summary>
     /// Unter diesem Ordner liegen die Dateien, die zum Bearbeiten vom Server geholt wurden – im Temp-Ordner, weil
-    /// sie nur für die Dauer der Sitzung da sind.
+    /// sie nur für die Dauer der Sitzung da sind. Unter Linux im Cache des Benutzers (<c>~/.cache/NexusSSH/work</c>): Der
+    /// Temp-Ordner gehört dort allen Benutzern, und wer den Ordner darin zuerst anlegt, könnte lesen und ändern, was
+    /// geholt wird. Der Cache kommt in keine Sicherung, anders als der Datenordner.
     /// </summary>
-    public static string EditRoot => Path.Combine(Path.GetTempPath(), "NexusSSH");
+    public static string EditRoot => WorkRoot(
+        HostSystem.Current,
+        Path.GetTempPath(),
+        Environment.GetEnvironmentVariable("XDG_CACHE_HOME"),
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, FolderOption(HostSystem.Current)));
+
+    /// <summary>
+    /// Wo <see cref="EditRoot"/> auf einem System liegt. Ein leeres oder relatives <c>XDG_CACHE_HOME</c> gilt nicht (so
+    /// verlangt es die XDG Base Directory Specification); der Pfad ist immer absolut, auch wenn <c>HOME</c> es nicht ist.
+    /// </summary>
+    public static string WorkRoot(SystemKind system, string temp, string? cacheHome, string home)
+        => system == SystemKind.Windows
+            ? Path.Combine(temp, "NexusSSH")
+            : Path.GetFullPath(Path.Combine(cacheHome is ['/', ..] ? cacheHome : Path.Combine(home, ".cache"), "NexusSSH", "work"));
 }

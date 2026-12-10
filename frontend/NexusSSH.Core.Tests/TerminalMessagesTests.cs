@@ -6,6 +6,30 @@ namespace NexusSSH.Core.Tests;
 
 public sealed class TerminalMessagesTests
 {
+    [Theory]
+    [InlineData("\"Error\"", "Error")]
+    [InlineData("\"RangeError\"", "RangeError")]
+    [InlineData("\"QuotaExceededError\"", "QuotaExceededError")]
+    [InlineData("\"\"", "unknown")]
+    [InlineData("null", "unknown")]
+    [InlineData("\"typeerror\"", "unknown")]
+    [InlineData("\"TypeError \"", "unknown")]
+    [InlineData("\"TypeError\\nsecret\"", "unknown")]
+    [InlineData("\"unknown\"", "unknown")]
+    public void Of_a_failure_in_the_page_only_a_known_kind_is_taken(string name, string kind)
+        => Assert.Equal(new WebMessage.Failed(kind), TerminalMessages.Parse($$"""{"type":"failed","name":{{name}}}"""));
+
+    [Theory]
+    [InlineData("7")]
+    [InlineData("{}")]
+    [InlineData("[\"Error\"]")]
+    public void A_kind_that_is_no_text_is_no_message(string name)
+        => Assert.Null(TerminalMessages.Parse($$"""{"type":"failed","name":{{name}}}"""));
+
+    [Fact]
+    public void However_long_a_kind_is_nothing_of_it_is_taken()
+        => Assert.Equal(new WebMessage.Failed("unknown"), TerminalMessages.Parse($$"""{"type":"failed","name":"{{new string('E', 1_000_000)}}"}"""));
+
     [Fact]
     public void Host_messages_use_the_names_terminal_js_expects()
     {

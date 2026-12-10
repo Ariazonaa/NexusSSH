@@ -313,6 +313,11 @@ public sealed partial class SettingsView : UserControl
 
     private void SetLetterSpacing(double value) => Shell.TerminalLetterSpacing = double.IsFinite(value) ? (int)Math.Round(value) : 0;
 
+    // Leer heißt: wie nach der Installation. Die Grenzen hält Scrollback.Lines im Core.
+    private void SetScrollback(double value) => Shell.TerminalScrollback = double.IsFinite(value)
+        ? (int)Math.Clamp(Math.Round(value), Scrollback.Min, Scrollback.Max)
+        : Scrollback.Default;
+
     // Die Einträge stehen im XAML; ihr Tag ist die Form, wie die Terminal-Seite sie kennt.
     private void OnCursorChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -673,7 +678,7 @@ public sealed partial class SettingsView : UserControl
             AutomationProperties.SetName(remove, L.Get("ExtensionRemoveNamed", manifest.Name));
             remove.Click += async (_, _) =>
             {
-                if (await App.Dialogs.ConfirmAsync(L.Get("ExtensionRemoveTitle", manifest.Name), L.Get("PluginRemoveText"), L.Get("ExtensionRemove")))
+                if (await App.Dialogs.ConfirmDirectAsync(L.Get("ExtensionRemoveTitle", manifest.Name), L.Get("PluginRemoveText"), L.Get("ExtensionRemove")))
                 {
                     Shell.RemovePlugin(plugin);
                 }
@@ -721,7 +726,7 @@ public sealed partial class SettingsView : UserControl
             AutomationProperties.SetName(remove, L.Get("ExtensionRemoveNamed", package.Name));
             remove.Click += async (_, _) =>
             {
-                if (await App.Dialogs.ConfirmAsync(L.Get("ExtensionRemoveTitle", package.Name), L.Get("ExtensionRemoveText"), L.Get("ExtensionRemove")))
+                if (await App.Dialogs.ConfirmDirectAsync(L.Get("ExtensionRemoveTitle", package.Name), L.Get("ExtensionRemoveText"), L.Get("ExtensionRemove")))
                 {
                     Shell.RemoveExtension(package);
                 }

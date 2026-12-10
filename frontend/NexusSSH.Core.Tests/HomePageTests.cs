@@ -59,18 +59,18 @@ public sealed class HomePageTests
     [Fact]
     public void The_terminal_font_reaches_the_page_only_as_a_plain_name()
     {
-        Assert.Equal("Cascadia Mono", TerminalThemes.Fonts[0]);
+        var standard = TerminalThemes.Fonts[0];
         Assert.Equal("JetBrains Mono", TerminalThemes.Font("  JetBrains Mono "));
         Assert.Equal("Fira-Code.Retina", TerminalThemes.Font("Fira-Code.Retina"));
 
         // Der Name landet in einer CSS-Angabe der Terminal-Seite: nichts, was dort mehr wäre als ein Name.
-        Assert.Equal("Cascadia Mono", TerminalThemes.Font("x\"; } body { display:none"));
-        Assert.Equal("Cascadia Mono", TerminalThemes.Font("a, url(http://example.org)"));
-        Assert.Equal("Cascadia Mono", TerminalThemes.Font(new string('a', 65)));
-        Assert.Equal("Cascadia Mono", TerminalThemes.Font(null));
+        Assert.Equal(standard, TerminalThemes.Font("x\"; } body { display:none"));
+        Assert.Equal(standard, TerminalThemes.Font("a, url(http://example.org)"));
+        Assert.Equal(standard, TerminalThemes.Font(new string('a', 65)));
+        Assert.Equal(standard, TerminalThemes.Font(null));
 
         var settings = new AppSettings { TerminalFont = "bad;name" };
-        Assert.Equal("Cascadia Mono", settings.Sanitize().TerminalFont);
+        Assert.Equal(standard, settings.Sanitize().TerminalFont);
 
         var shell = TestShell.Create(out _, settings);
         var changed = new List<string?>();
@@ -82,7 +82,7 @@ public sealed class HomePageTests
         Assert.Equal([nameof(shell.TerminalFont), nameof(shell.MouseCopyPaste)], changed);
 
         var message = JsonDocument.Parse(TerminalMessages.Options(shell.TerminalTheme, 14, [], "evil\"font", mouseCopyPaste: true)).RootElement;
-        Assert.Equal("Cascadia Mono", message.GetProperty("fontFamily").GetString());
+        Assert.Equal(standard, message.GetProperty("fontFamily").GetString());
         Assert.True(message.GetProperty("mouseCopyPaste").GetBoolean());
     }
 

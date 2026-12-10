@@ -54,6 +54,6 @@ public sealed partial class DialogService
             names += " " + L.Get("BulkMore", profiles.Count - Named);
         }
 
-        return ConfirmAsync(L.Get("BulkDeleteTitle", profiles.Count), $"{names}\n\n{L.Get("BulkDeleteText")}", L.Get("Delete"));
+        return ConfirmDirectAsync(L.Get("BulkDeleteTitle", profiles.Count), $"{names}\n\n{L.Get("BulkDeleteText")}", L.Get("Delete"));
     }
 }

@@ -21,6 +21,7 @@ public sealed partial class TitleButtonsView : UserControl
     private void OnSplitMenuOpening(object? sender, object e)
     {
         SplitMenu.Items.Clear();
+        var target = new MenuTarget(Shell);
         var toggles = false;
         foreach (var id in ShellViewModel.SplitMenuIds)
         {
@@ -42,19 +43,19 @@ public sealed partial class TitleButtonsView : UserControl
                 // Ein Schalter hört auf seinen Zustand, nicht auf Click: UI Automation (und damit eine Sprachausgabe)
                 // legt ihn um, ohne dass Click kommt.
                 var toggle = new ToggleMenuFlyoutItem { IsChecked = on };
-                toggle.RegisterPropertyChangedCallback(ToggleMenuFlyoutItem.IsCheckedProperty, (_, _) =>
+                toggle.RegisterPropertyChangedCallback(ToggleMenuFlyoutItem.IsCheckedProperty, (_, _) => target.Run(() =>
                 {
                     if (Shell.SplitMenuState(id) != toggle.IsChecked)
                     {
-                        command.Run();
+                        Shell.RunCommand(id);
                     }
-                });
+                }));
                 item = toggle;
             }
             else
             {
                 item = new MenuFlyoutItem();
-                item.Click += (_, _) => command.Run();
+                item.Click += (_, _) => target.RunCommand(id);
             }
 
             item.Text = command.Title;

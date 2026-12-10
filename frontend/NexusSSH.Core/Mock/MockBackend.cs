@@ -494,8 +494,24 @@ public sealed class MockBackend : INexusBackend, IProfileStore, IDisposable
         return new GeneratedKey($"~/.ssh/{name}", $"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyFor{name} {comment}");
     }
 
+    /// <summary>Für Tests: Vergessen scheitert wie an einem Schlüsselbund, der ablehnt (<c>secret_not_removed</c>).</summary>
+    public bool ForgetFails { get; set; }
+
+    /// <summary>Für Tests: Vergessen meldet keinen Fehler, und gespeichert bleibt es doch.</summary>
+    public bool ForgetKeeps { get; set; }
+
     public void ForgetSecrets(string id)
     {
+        if (ForgetFails)
+        {
+            throw new BackendException("secret_not_removed", "the keyring is locked");
+        }
+
+        if (ForgetKeeps)
+        {
+            return;
+        }
+
         var index = _profiles.FindIndex(profile => profile.Id == id);
         if (index >= 0 && _profiles[index].HasSavedSecret)
         {
@@ -627,7 +643,7 @@ public sealed class MockBackend : INexusBackend, IProfileStore, IDisposable
             Interfaces:
             [
                 new NetInterface("eth0", (long)(cpu * 3_500), (long)(cpu * 1_400), "192.0.2.10, 2001:db8::10"),
-                new NetInterface("wg0", (long)(cpu * 500), (long)(cpu * 100), "10.66.0.2"),
+                new NetInterface("wg0", (long)(cpu * 500), (long)(cpu * 100), "10.200.0.2"),
             ],
             Io: new DiskIo((long)(cpu * 60_000), (long)(cpu * 25_000), Math.Min(cpu * 0.8, 100)),
             IoDevices:

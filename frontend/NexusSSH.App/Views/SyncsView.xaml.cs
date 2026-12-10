@@ -49,7 +49,7 @@ public sealed partial class SyncsView : UserControl
 
     private async Task DeleteAsync(SavedSync sync)
     {
-        if (await App.Dialogs.ConfirmAsync(L.Get("SyncDeleteTitle", sync.Name), L.Get("SyncDeleteText"), L.Get("Delete")))
+        if (await App.Dialogs.ConfirmDirectAsync(L.Get("SyncDeleteTitle", sync.Name), L.Get("SyncDeleteText"), L.Get("Delete")))
         {
             Shell.DeleteSync(sync);
         }

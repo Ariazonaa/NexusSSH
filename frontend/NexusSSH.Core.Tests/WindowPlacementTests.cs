@@ -98,4 +98,89 @@ public sealed class WindowPlacementTests
     [Fact]
     public void The_place_of_the_window_stays_on_this_computer()
         => Assert.DoesNotContain(typeof(Exchange.ExportedSettings).GetProperties(), property => property.Name.StartsWith("Window", StringComparison.Ordinal));
+
+    [Theory]
+    [InlineData(WindowShape.Normal, true, false, true)]
+    [InlineData(WindowShape.Maximized, false, true, true)]
+    [InlineData(WindowShape.Minimized, true, true, true)]
+    [InlineData(WindowShape.Minimized, false, false, true)]
+    [InlineData(WindowShape.FullScreen, true, true, false)]
+    [InlineData(WindowShape.FullScreen, false, false, false)]
+    public void What_is_remembered_is_the_normal_window(WindowShape shape, bool before, bool maximized, bool place)
+    {
+        var settings = new AppSettings { WindowX = 1, WindowY = 2, WindowWidth = 900, WindowHeight = 600, WindowMaximized = before };
+
+        WindowPlacement.Remember(settings, new WindowBounds(10, 20, 1200, 800), shape);
+
+        Assert.Equal(maximized, settings.WindowMaximized);
+        Assert.Equal(place ? (10, 20, 1200, 800) : (1, 2, 900, 600), (settings.WindowX, settings.WindowY, settings.WindowWidth, settings.WindowHeight));
+    }
+
+    [Fact]
+    public void A_place_that_is_not_known_or_not_usable_is_not_remembered()
+    {
+        var settings = new AppSettings { WindowX = 1, WindowY = 2 };
+
+        WindowPlacement.Remember(settings, null, WindowShape.Normal);
+        WindowPlacement.Remember(settings, new WindowBounds(10, 20, 1, 1), WindowShape.Maximized);
+
+        Assert.Equal((1, 2, true), (settings.WindowX, settings.WindowY, settings.WindowMaximized));
+    }
+
+    private static readonly WindowBounds Before = new(100, 100, 1000, 700);
+
+    private static readonly WindowBounds[] OneScreen = [new(0, 0, 1920, 1080)];
+
+    private static readonly WindowBounds[] TwoScreens = [new(0, 0, 1920, 1080), new(1920, 0, 2560, 1440)];
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1080)]
+    [InlineData(0, 0, 1920, 1040)] // eine Leiste unten
+    [InlineData(72, 27, 1848, 1053)] // Dock links, Leiste oben (Ubuntu)
+    [InlineData(-4, -4, 1928, 1048)] // Rahmen über den Rand
+    [InlineData(10, 10, 1900, 1060)] // Lücken
+    [InlineData(0, 0, 1536, 864)] // gerade noch: vier Fünftel
+    public void A_window_that_grew_over_most_of_its_screen_was_maximized(int x, int y, int width, int height)
+        => Assert.True(WindowPlacement.WasMaximized(Before, new(x, y, width, height), OneScreen));
+
+    [Theory]
+    [InlineData(100, 100, 1000, 700)] // nichts geschah
+    [InlineData(300, 250, 1000, 700)] // verschoben
+    [InlineData(0, 0, 960, 1080)] // eine Hälfte
+    [InlineData(0, 0, 1920, 540)]
+    [InlineData(0, 25, 1400, 875)] // gekachelt, ohne zu füllen
+    [InlineData(0, 0, 1535, 1080)]
+    [InlineData(0, 0, 1920, 863)]
+    public void A_window_that_was_only_moved_or_tiled_was_not(int x, int y, int width, int height)
+        => Assert.False(WindowPlacement.WasMaximized(Before, new(x, y, width, height), OneScreen));
+
+    /// <summary>Die Arbeitsfläche, die X11 nennt, gilt für alle Bildschirme zusammen und stimmt mit einer Leiste für keinen: Gefragt wird sie nicht.</summary>
+    [Theory]
+    [InlineData(0, 40, 1920, 1040, true)]
+    [InlineData(1920, 0, 2560, 1400, true)]
+    [InlineData(1920, 0, 2000, 1440, false)] // nur für den kleinen groß genug
+    [InlineData(0, 0, 4480, 1440, true)] // über beide
+    public void Each_screen_is_measured_by_itself(int x, int y, int width, int height, bool expected)
+        => Assert.Equal(expected, WindowPlacement.WasMaximized(Before, new(x, y, width, height), TwoScreens));
+
+    /// <summary>Füllt ein Fenster den Schirm schon, ist nicht zu sehen, ob etwas geschah – sway meldet es auch dann und tut nichts.</summary>
+    [Fact]
+    public void A_window_whose_size_stays_was_not_maximized_even_if_it_fills_the_screen()
+    {
+        Assert.False(WindowPlacement.WasMaximized(OneScreen[0], OneScreen[0], OneScreen));
+        Assert.False(WindowPlacement.WasMaximized(new(0, 25, 1920, 1055), new(0, 0, 1920, 1055), OneScreen));
+        Assert.True(WindowPlacement.WasMaximized(new(0, 0, 1920, 1040), new(0, 0, 1920, 1080), OneScreen));
+    }
+
+    [Fact]
+    public void Without_a_screen_nothing_counts()
+        => Assert.False(WindowPlacement.WasMaximized(Before, new(0, 0, 1920, 1080), []));
+
+    // Ein Terminal, aus der Leiste gezogen: Der Zeiger liegt in der Titelzeile seines Fensters, nahe der linken Ecke.
+    [Fact]
+    public void A_terminal_pulled_out_stands_under_the_pointer_as_large_as_its_window_was()
+    {
+        Assert.Equal(new WindowBounds(380, 280, 980, 620), WindowPlacement.AtPointer(500, 300, null));
+        Assert.Equal(new WindowBounds(-120, -20, 700, 500), WindowPlacement.AtPointer(0, 0, new WindowBounds(40, 40, 700, 500)));
+    }
 }

@@ -1,0 +1,199 @@
+<!--
+    Die Protokolle eines Servers – eine Seite über den Bereichen, wie unter Windows (ShellViewModel.Logs): das Journal von systemd nach
+    Zeitraum, Schwere und Einheit, oder die letzten Zeilen einer Datei unter /var/log. Was hier steht, ist Ausgabe des Servers: reiner
+    Text, gesäubert, nichts davon wird ausgeführt. Die Felder füllt der Code; Esc schließt, F5 liest neu.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.ServerLogsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:models="using:NexusSSH.Core.Models"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    Background="{DynamicResource CardBackgroundBrush}">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.line">
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="TextBlock.critical">
+            <Setter Property="Foreground" Value="{DynamicResource CriticalTextBrush}" />
+        </Style>
+        <Style Selector="TextBlock.caution">
+            <Setter Property="Foreground" Value="{DynamicResource CautionTextBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <DockPanel>
+        <!--  Kopf: Titel und Zustand, rechts neu lesen, kopieren, schließen  -->
+        <Border
+            Padding="20,8,8,8"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="0,0,0,1"
+            DockPanel.Dock="Top">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock
+                        x:Name="LogsTitleText"
+                        AutomationProperties.HeadingLevel="1"
+                        FontWeight="SemiBold"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        x:Name="LogsStatusText"
+                        AutomationProperties.LiveSetting="Polite"
+                        FontSize="12"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="4">
+                    <ProgressBar
+                        x:Name="LogsBusyBar"
+                        Width="40"
+                        MinWidth="0"
+                        Margin="0,0,6,0"
+                        VerticalAlignment="Center"
+                        IsIndeterminate="True"
+                        IsVisible="False" />
+                    <Button
+                        x:Name="LogsRefreshButton"
+                        Width="32"
+                        Height="32"
+                        AutomationProperties.Name="{loc:Loc Key=LogsRefresh}"
+                        Theme="{StaticResource TitleButtonStyle}"
+                        ToolTip.Tip="{loc:Loc Key=LogsRefresh}">
+                        <Path Data="M12,7 A5,5 0 1 1 10.5,3.5 M10.5,0.5 V3.5 H13.5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                    </Button>
+                    <Button
+                        x:Name="LogsCopyButton"
+                        Width="32"
+                        Height="32"
+                        AutomationProperties.Name="{loc:Loc Key=LogsCopy}"
+                        Theme="{StaticResource TitleButtonStyle}"
+                        ToolTip.Tip="{loc:Loc Key=LogsCopy}">
+                        <Path Data="M4,4 H12 V14 H4 Z M2,11 V1 H9" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                    </Button>
+                    <Button
+                        x:Name="LogsCloseButton"
+                        Width="32"
+                        Height="32"
+                        AutomationProperties.Name="{loc:Loc Key=LogsClose}"
+                        Theme="{StaticResource TitleButtonStyle}"
+                        ToolTip.Tip="{loc:Loc Key=LogsClose}">
+                        <Path Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!--  Die Auswahl: Zeitraum, Schwere und Einheit gelten nur dem Journal und verschwinden bei einer Datei  -->
+        <WrapPanel Margin="16,8,12,4" DockPanel.Dock="Top">
+            <ComboBox
+                x:Name="LogsSourceBox"
+                Width="230"
+                Margin="4"
+                AutomationProperties.Name="{loc:Loc Key=LogsSource}"
+                ToolTip.Tip="{loc:Loc Key=LogsSource}" />
+            <ComboBox
+                x:Name="LogsSinceBox"
+                Width="170"
+                Margin="4"
+                AutomationProperties.Name="{loc:Loc Key=LogsSince}"
+                ToolTip.Tip="{loc:Loc Key=LogsSince}" />
+            <ComboBox
+                x:Name="LogsPriorityBox"
+                Width="170"
+                Margin="4"
+                AutomationProperties.Name="{loc:Loc Key=LogsPriority}"
+                ToolTip.Tip="{loc:Loc Key=LogsPriority}" />
+            <TextBox
+                x:Name="LogsUnitBox"
+                Width="210"
+                Margin="4"
+                AutomationProperties.Name="{loc:Loc Key=LogsUnit}"
+                MaxLength="128"
+                PlaceholderText="{loc:Loc Key=LogsUnit}" />
+            <ComboBox
+                x:Name="LogsLinesBox"
+                Width="100"
+                Margin="4"
+                AutomationProperties.Name="{loc:Loc Key=LogsLines}"
+                ToolTip.Tip="{loc:Loc Key=LogsLines}" />
+            <TextBox
+                x:Name="LogsFilterBox"
+                Width="220"
+                Margin="4"
+                AutomationProperties.Name="{loc:Loc Key=LogsFilter}"
+                PlaceholderText="{loc:Loc Key=LogsFilter}" />
+        </WrapPanel>
+
+        <!--  Hinweise: warum nichts da ist, oder dass das Konto nur einen Teil sieht  -->
+        <StackPanel
+            Margin="20,0,16,6"
+            DockPanel.Dock="Top"
+            Spacing="4">
+            <TextBlock
+                x:Name="LogsLimitedText"
+                Classes="caution"
+                FontSize="12"
+                IsVisible="False"
+                Text="{loc:Loc Key=LogsLimited}"
+                TextWrapping="Wrap" />
+            <SelectableTextBlock
+                x:Name="LogsErrorText"
+                AutomationProperties.LiveSetting="Polite"
+                IsVisible="False"
+                TextWrapping="Wrap" />
+        </StackPanel>
+
+        <!--  Die Zeilen, älteste oben; die Farbe zeigt die Schwere, der Name der Zeile nennt sie einer Sprachausgabe  -->
+        <Panel>
+            <ListBox
+                x:Name="LogsList"
+                Margin="8,0,8,8"
+                AutomationProperties.Name="{loc:Loc Key=LogsLinesName}"
+                Background="Transparent"
+                SelectionMode="Multiple">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:ServerLogLine">
+                        <Grid ColumnDefinitions="Auto,Auto,*">
+                            <TextBlock
+                                Margin="0,0,12,0"
+                                Classes="line"
+                                FontFamily="{StaticResource MonoFont}"
+                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                IsVisible="{Binding HasTime}"
+                                Text="{Binding TimeText}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Width="130"
+                                Margin="0,0,12,0"
+                                Classes="line"
+                                FontFamily="{StaticResource MonoFont}"
+                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                IsVisible="{Binding HasSource}"
+                                Text="{Binding Source, Converter={x:Static views:TabLooks.Visible}}"
+                                TextTrimming="CharacterEllipsis" />
+                            <TextBlock
+                                Grid.Column="2"
+                                Classes="line"
+                                FontFamily="{StaticResource MonoFont}"
+                                Classes.caution="{Binding Level, Converter={x:Static views:ServerLooks.IsCaution}}"
+                                Classes.critical="{Binding Level, Converter={x:Static views:ServerLooks.IsCritical}}"
+                                Text="{Binding Message, Converter={x:Static views:TabLooks.Visible}}"
+                                TextWrapping="Wrap" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock
+                x:Name="LogsEmptyText"
+                Margin="20,12"
+                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                IsHitTestVisible="False"
+                IsVisible="False"
+                Text="{loc:Loc Key=LogsEmpty}" />
+        </Panel>
+    </DockPanel>
+</UserControl>

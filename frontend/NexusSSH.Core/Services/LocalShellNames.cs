@@ -85,6 +85,12 @@ public static class LocalShellNames
             ?? shells.FirstOrDefault();
 
     /// <summary>
+    /// Die Shell, die es auf jedem Rechner dieses Systems gibt: Windows PowerShell, unter Unix die Anmelde-Shell. Für den Fall,
+    /// dass der Kern (noch) keine genannt hat.
+    /// </summary>
+    public static LocalShell Everywhere(SystemKind system) => new(system == SystemKind.Windows ? "powershell" : "login", string.Empty);
+
+    /// <summary>
     /// Der Startordner eines lokalen Terminals, wie der Kern ihn annimmt: absolut, höchstens 1024 Bytes, ohne
     /// Steuer- und Richtungszeichen. Ob es ihn gibt, sieht erst der Start nach.
     /// </summary>

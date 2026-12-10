@@ -1,0 +1,16 @@
+<Project>
+
+  <!--
+    Der Build meldet niemandem etwas. Die Pakete von Avalonia bringen Avalonia.BuildServices mit; dessen Ziel
+    AvaloniaStats schickte bei jedem Übersetzen Zeitpunkt, Projekt- und Rechnername (als Prüfsumme), eine Kennung des
+    Rechners, System und CI an den Hersteller. Diese Datei wird nach den Zielen der NuGet-Pakete eingelesen: Das leere
+    Ziel gleichen Namens ersetzt das des Pakets, und ohne UsedAvaloniaProducts liefe auch das des Pakets nicht.
+    Bei einer neuen Fassung von Avalonia nachsehen, ob beides noch so heißt (buildTransitive von Avalonia.BuildServices).
+  -->
+  <PropertyGroup>
+    <UsedAvaloniaProducts></UsedAvaloniaProducts>
+  </PropertyGroup>
+
+  <Target Name="AvaloniaStats" />
+
+</Project>

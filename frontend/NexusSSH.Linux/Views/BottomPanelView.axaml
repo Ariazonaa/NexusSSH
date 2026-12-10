@@ -1,0 +1,328 @@
+<!--
+    Der untere Bereich: Ausgabe der App, Transfers, Probleme, Suche in allen Terminals, Verbindungen, Mitlesen. Oben die Reiter und die
+    Knöpfe des gewählten; was in den Listen steht (Namen, Pfade, Meldungen, Zeilen einer Datei), kommt oft vom Server und steht nur als Text da.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.BottomPanelView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:settings="using:NexusSSH.Core.Settings"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel"
+    AutomationProperties.Name="{loc:Loc Key=BottomPanelName}">
+    <DockPanel>
+        <Grid
+            Margin="6,4"
+            ColumnDefinitions="*,Auto"
+            DockPanel.Dock="Top">
+            <StackPanel x:Name="TabRow" Orientation="Horizontal" Spacing="2">
+                <ToggleButton x:Name="OutputTab" Content="{loc:Loc Key=Output}" Tag="Output" />
+                <ToggleButton x:Name="TransfersTab" Content="{loc:Loc Key=Transfers}" Tag="Transfers" />
+                <ToggleButton x:Name="ProblemsTab" Content="{Binding ProblemsTitle}" Tag="Problems" />
+                <ToggleButton x:Name="SearchTab" Content="{loc:Loc Key=Search}" Tag="Search" />
+                <ToggleButton x:Name="HistoryTab" Content="{loc:Loc Key=History}" Tag="History" />
+                <ToggleButton x:Name="FollowTab" Content="{loc:Loc Key=Follow}" Tag="Follow" />
+            </StackPanel>
+            <StackPanel
+                Grid.Column="1"
+                Orientation="Horizontal"
+                Spacing="4">
+                <Button x:Name="PauseAllButton" Content="{loc:Loc Key=TransferPauseAll}" />
+                <Button x:Name="ResumeAllButton" Content="{loc:Loc Key=TransferResumeAll}" />
+                <Button x:Name="ClearButton" />
+                <Button
+                    x:Name="HideButton"
+                    AutomationProperties.Name="{loc:Loc Key=ToggleBottomPanel}"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=ToggleBottomPanel}">
+                    <Path Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <Panel>
+            <!--  Ausgabe: was die App über Verbindungen und Transfers meldet  -->
+            <ListBox
+                x:Name="OutputList"
+                AutomationProperties.Name="{loc:Loc Key=Output}"
+                Background="Transparent"
+                Focusable="True"
+                ItemsSource="{Binding Output}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LogEntry">
+                        <Grid ColumnDefinitions="70,*">
+                            <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding Time, Converter={x:Static views:FileLooks.Clock}}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                Text="{Binding Text, Converter={x:Static views:FileLooks.Visible}}"
+                                TextWrapping="Wrap" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!--  Transfers: oben die Löschvorgänge, darunter die Warteschlange  -->
+            <DockPanel x:Name="TransfersPane">
+                <ItemsControl
+                    x:Name="DeletionsList"
+                    AutomationProperties.Name="{loc:Loc Key=DeletionsListName}"
+                    DockPanel.Dock="Top"
+                    ItemsSource="{Binding Transfers.Deletions}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DeletionViewModel">
+                            <Grid Margin="10,2" ColumnDefinitions="*,Auto,2*,Auto">
+                                <TextBlock Text="{Binding Name, Converter={x:Static views:FileLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Margin="8,0"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    Text="{Binding Server, Converter={x:Static views:FileLooks.Visible}}" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Text="{Binding DetailText, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <Button
+                                    Grid.Column="3"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:BottomLooks.CancelDeletionName}}"
+                                    Content="{loc:Loc Key=CancelDeletion}"
+                                    IsVisible="{Binding CanCancel}"
+                                    Tag="{Binding}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <ListBox
+                    x:Name="TransfersList"
+                    AutomationProperties.Name="{loc:Loc Key=Transfers}"
+                    Background="Transparent"
+                    Focusable="True"
+                    ItemsSource="{Binding Transfers.Items}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:TransferItemViewModel">
+                            <Grid ColumnDefinitions="2*,*,2*,Auto,Auto,Auto" RowDefinitions="Auto,Auto">
+                                <TextBlock Text="{Binding FileName, Converter={x:Static views:FileLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Margin="8,0"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    Text="{Binding Server, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Text="{Binding StatusText, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <Button
+                                    Grid.Column="3"
+                                    Margin="4,0,0,0"
+                                    AutomationProperties.Name="{Binding FileName, Converter={x:Static views:BottomLooks.CancelName}}"
+                                    Classes="cancel"
+                                    Content="{loc:Loc Key=CancelTransfer}"
+                                    IsVisible="{Binding CanCancel}"
+                                    Tag="{Binding}" />
+                                <Button
+                                    Grid.Column="4"
+                                    Margin="4,0,0,0"
+                                    AutomationProperties.Name="{Binding FileName, Converter={x:Static views:BottomLooks.RetryName}}"
+                                    Classes="retry"
+                                    Content="{loc:Loc Key=RetryTransfer}"
+                                    IsVisible="{Binding CanRetry}"
+                                    Tag="{Binding}" />
+                                <Button
+                                    Grid.Column="5"
+                                    Margin="4,0,0,0"
+                                    AutomationProperties.Name="{Binding FileName, Converter={x:Static views:BottomLooks.MoreName}}"
+                                    Classes="more"
+                                    IsVisible="{Binding CanCancel}"
+                                    Tag="{Binding}"
+                                    Theme="{StaticResource TitleButtonStyle}">
+                                    <Path Data="M1,7 H2.5 M6.25,7 H7.75 M11.5,7 H13" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2" />
+                                </Button>
+                                <ProgressBar
+                                    Grid.Row="1"
+                                    Grid.ColumnSpan="2"
+                                    AutomationProperties.Name="{Binding FileName, Converter={x:Static views:BottomLooks.ProgressName}}"
+                                    Height="3"
+                                    MinHeight="3"
+                                    IsVisible="{Binding IsRunning}"
+                                    Maximum="100"
+                                    Value="{Binding ProgressPercent}" />
+                                <TextBlock
+                                    Grid.Row="1"
+                                    Grid.Column="2"
+                                    Grid.ColumnSpan="4"
+                                    FontSize="11"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    Text="{Binding DetailText, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <!--  Probleme: die neuesten unten  -->
+            <Panel x:Name="ProblemsPane">
+                <TextBlock
+                    x:Name="NoProblemsText"
+                    Margin="12"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    Text="{loc:Loc Key=NoProblems}" />
+                <ListBox
+                    x:Name="ProblemsList"
+                    AutomationProperties.Name="{Binding ProblemsTitle}"
+                    Background="Transparent"
+                    Focusable="True"
+                    ItemsSource="{Binding Problems}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:LogEntry">
+                            <Grid ColumnDefinitions="70,*">
+                                <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding Time, Converter={x:Static views:FileLooks.Clock}}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Foreground="{DynamicResource ProblemTextBrush}"
+                                    Text="{Binding Text, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextWrapping="Wrap" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Panel>
+
+            <!--  Suche in allen Terminals  -->
+            <DockPanel x:Name="SearchPane">
+                <Grid
+                    Margin="6,2"
+                    ColumnDefinitions="320,Auto,*"
+                    DockPanel.Dock="Top">
+                    <TextBox
+                        x:Name="BottomSearchBox"
+                        AutomationProperties.Name="{loc:Loc Key=SearchPlaceholder}"
+                        PlaceholderText="{loc:Loc Key=SearchPlaceholder}" />
+                    <CheckBox
+                        Grid.Column="1"
+                        Margin="8,0"
+                        Content="{loc:Loc Key=FindMatchCase}"
+                        IsChecked="{Binding Search.MatchCase, Mode=TwoWay}" />
+                    <TextBlock
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        AutomationProperties.LiveSetting="Polite"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        Text="{Binding Search.ListSummary}" />
+                </Grid>
+                <ListBox
+                    x:Name="SearchList"
+                    AutomationProperties.Name="{loc:Loc Key=Search}"
+                    Background="Transparent"
+                    Focusable="True"
+                    ItemsSource="{Binding Search.Hits}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SearchHit">
+                            <Grid ColumnDefinitions="160,*">
+                                <TextBlock
+                                    Margin="0,0,10,0"
+                                    Text="{Binding SessionTitle, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Text="{Binding Text, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+
+            <!--  Verbindungen: wann, wohin, wie lange, wie es endete  -->
+            <Panel x:Name="HistoryPane">
+                <TextBlock
+                    x:Name="NoHistoryText"
+                    Margin="12"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    Text="{loc:Loc Key=NoHistory}" />
+                <ListBox
+                    x:Name="HistoryList"
+                    AutomationProperties.Name="{loc:Loc Key=History}"
+                    Background="Transparent"
+                    Focusable="True"
+                    ItemsSource="{Binding History}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="settings:ConnectionRecord">
+                            <Grid ColumnDefinitions="150,*,*,80,*">
+                                <TextBlock Text="{Binding Started, Converter={x:Static views:FileLooks.DateTime}}" />
+                                <TextBlock
+                                    Grid.Column="1"
+                                    Text="{Binding Server, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                    Text="{Binding Address, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="3" Text="{Binding Seconds, Converter={x:Static views:FileLooks.Duration}}" />
+                                <TextBlock
+                                    Grid.Column="4"
+                                    Text="{Binding End, Converter={x:Static views:FileLooks.Visible}}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Panel>
+
+            <!--  Mitlesen: die letzten Zeilen einer Datei des Servers, nur als Text  -->
+            <DockPanel x:Name="FollowPane">
+                <Grid
+                    Margin="6,2"
+                    ColumnDefinitions="*,160,160,Auto,Auto,Auto"
+                    DockPanel.Dock="Top">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Follow.Title, Converter={x:Static views:FileLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock
+                            AutomationProperties.LiveSetting="Polite"
+                            FontSize="11"
+                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                            Text="{Binding Follow.Status, Converter={x:Static views:FileLooks.Visible}}"
+                            TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <TextBox
+                        x:Name="FollowFilterBox"
+                        Grid.Column="1"
+                        Margin="4,0"
+                        AutomationProperties.Name="{loc:Loc Key=FollowFilter}"
+                        PlaceholderText="{loc:Loc Key=FollowFilter}"
+                        Text="{Binding Follow.Filter, Mode=TwoWay}" />
+                    <TextBox
+                        x:Name="FollowHighlightBox"
+                        Grid.Column="2"
+                        Margin="4,0"
+                        AutomationProperties.Name="{loc:Loc Key=FollowHighlight}"
+                        PlaceholderText="{loc:Loc Key=FollowHighlight}"
+                        Text="{Binding Follow.Highlight, Mode=TwoWay}" />
+                    <ToggleButton
+                        Grid.Column="3"
+                        Content="{loc:Loc Key=FollowPause}"
+                        IsChecked="{Binding Follow.IsPaused, Mode=TwoWay}" />
+                    <Button
+                        x:Name="FollowClearButton"
+                        Grid.Column="4"
+                        Margin="4,0"
+                        Content="{loc:Loc Key=FollowClear}" />
+                    <Button
+                        x:Name="FollowStopButton"
+                        Grid.Column="5"
+                        Content="{loc:Loc Key=FollowStop}"
+                        IsEnabled="{Binding Follow.IsFollowing}" />
+                </Grid>
+                <ScrollViewer x:Name="FollowScroll" HorizontalScrollBarVisibility="Auto">
+                    <SelectableTextBlock
+                        x:Name="FollowText"
+                        Margin="8,4"
+                        FontFamily="{StaticResource MonoFont}" />
+                </ScrollViewer>
+            </DockPanel>
+        </Panel>
+    </DockPanel>
+</UserControl>

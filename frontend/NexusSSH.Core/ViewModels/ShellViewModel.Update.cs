@@ -60,7 +60,7 @@ public sealed partial class ShellViewModel
             text = $"{text}\n\n{busy}";
         }
 
-        if (!await _prompts.ConfirmAsync(L.Get("UpdateAskTitle", update.Version), text, L.Get("UpdateAskConfirm")))
+        if (!await _prompts.ConfirmDirectAsync(L.Get("UpdateAskTitle", update.Version), text, L.Get("UpdateAskConfirm")))
         {
             return;
         }

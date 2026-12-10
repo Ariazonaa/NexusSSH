@@ -127,8 +127,29 @@ doc = false
 bench = false
 
 [[bin]]
+name = "known_hosts"
+path = "fuzz_targets/known_hosts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin"
 path = "fuzz_targets/plugin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keyring_entry"
+path = "fuzz_targets/keyring_entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keyring_file"
+path = "fuzz_targets/keyring_file.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,31 @@
+# Eintrag im Menü des Desktops für die Linux-Fassung. Das Einrichten legt die Datei nach
+# ~/.local/share/applications (bzw. /usr/share/applications) und das Symbol nexusssh.svg als
+# icons/hicolor/scalable/apps/nexusssh.svg daneben (dazu PNG in 48, 128 und 256 aus Assets/NexusSSH.png bzw. dem SVG).
+#
+# Der Name der Datei ist zugleich der, den die App ihren Hinweisen mitgibt (desktop-entry = nexusssh): Danach ordnet der
+# Desktop sie dem Eintrag zu. StartupWMClass ist die Klasse des Fensters (der Name des Programms, so setzt sie Avalonia).
+#
+# ssh://-Links: Nur, wenn der Benutzer es beim Einrichten wählt (wie im Installer unter Windows, von Haus aus aus), hängt
+# das Einrichten an die Gruppe unten die Zeile
+#     MimeType=x-scheme-handler/ssh;
+# an und ruft update-desktop-database. Ohne die Zeile nimmt diese App keine Links an; %u bleibt dann leer. Ein Link nennt
+# nur Benutzer, Host und Port und verbindet erst nach der Rückfrage.
+[Desktop Entry]
+Type=Application
+Name=NexusSSH
+GenericName=SSH and SFTP client
+GenericName[de]=SSH- und SFTP-Client
+GenericName[fr]=Client SSH et SFTP
+GenericName[es]=Cliente SSH y SFTP
+Comment=Terminal, files and server load over SSH
+Comment[de]=Terminal, Dateien und Auslastung über SSH
+Comment[fr]=Terminal, fichiers et charge du serveur via SSH
+Comment[es]=Terminal, archivos y carga del servidor por SSH
+Exec=nexusssh %u
+Icon=nexusssh
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;sftp;ftp;terminal;server;
+StartupNotify=true
+StartupWMClass=nexusssh
+SingleMainWindow=true

@@ -1,0 +1,940 @@
+<!--
+    Die Einstellungen als eigene Seite in der Karte des Terminals, wie unter Windows: links die Bereiche, rechts der gewählte – je
+    Bereich ein StackPanel „Page…“. Ein Bereich besteht aus Überschriften (TextBlock) und Abschnitten (Border.section), ein Abschnitt
+    aus Zeilen; eine Zeile mit Tag="set:<Schlüssel>" bekommt den Knopf „Zurück zur Vorgabe“ (ShellViewModel.Defaults). Das Suchfeld
+    oben zeigt aus allen Bereichen nur die passenden Zeilen. Was es unter Linux nicht gibt (eigene Skalierung, Autostart, Sitzungen
+    anderer Programme aus der Registry), fehlt; was die Linux-Fassung noch nicht kann, ebenso.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.SettingsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.section">
+            <Setter Property="Padding" Value="16,14,16,16" />
+            <Setter Property="Background" Value="{DynamicResource RaisedBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
+        </Style>
+        <Style Selector="Border.section > StackPanel">
+            <Setter Property="Spacing" Value="12" />
+        </Style>
+        <Style Selector="Border.warning">
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Background" Value="{DynamicResource ProblemBackgroundBrush}" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Border.warning > TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource ProblemTextBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="Margin" Value="0,8,0,0" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.indent">
+            <Setter Property="Margin" Value="28,0,0,0" />
+        </Style>
+        <Style Selector="NumericUpDown">
+            <Setter Property="Width" Value="220" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="MinWidth" Value="260" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*">
+        <Grid
+            Margin="24,14,10,12"
+            ColumnDefinitions="*,Auto,Auto"
+            ColumnSpacing="12">
+            <TextBlock
+                VerticalAlignment="Center"
+                AutomationProperties.HeadingLevel="1"
+                FontSize="20"
+                FontWeight="SemiBold"
+                Text="{loc:Loc Key=Settings}" />
+            <!--  Suche über alle Bereiche: zeigt nur noch die Zeilen, die zum Getippten passen  -->
+            <TextBox
+                x:Name="SearchBox"
+                Grid.Column="1"
+                Width="280"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{loc:Loc Key=SettingsSearch}"
+                MaxLength="200"
+                PlaceholderText="{loc:Loc Key=SettingsSearch}" />
+            <Button
+                x:Name="CloseButton"
+                Grid.Column="2"
+                Width="32"
+                Height="32"
+                VerticalAlignment="Center"
+                AutomationProperties.Name="{loc:Loc Key=CloseSettings}"
+                Theme="{StaticResource TitleButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=CloseSettings}">
+                <Path
+                    Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1.2" />
+            </Button>
+        </Grid>
+
+        <Border
+            Grid.Row="1"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="Auto,*">
+                <!--  Die Bereiche; Tag nennt die Seite (Page…)  -->
+                <ListBox
+                    x:Name="NavList"
+                    MinWidth="200"
+                    Padding="8,10"
+                    AutomationProperties.Name="{loc:Loc Key=Settings}"
+                    Background="Transparent"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="0,0,1,0">
+                    <ListBoxItem Content="{loc:Loc Key=SettingsGeneral}" Tag="General" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsLook}" Tag="Look" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsConnections}" Tag="Connections" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsAlerts}" Tag="Alerts" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsTerminal}" Tag="Terminal" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsFiles}" Tag="Files" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsShortcuts}" Tag="Shortcuts" />
+                    <ListBoxItem Content="{loc:Loc Key=DataSection}" Tag="Data" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsExtensions}" Tag="Extensions" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsMcp}" Tag="Mcp" />
+                    <ListBoxItem Content="{loc:Loc Key=SettingsAbout}" Tag="About" />
+                </ListBox>
+    
+                <ScrollViewer x:Name="PageScroll" Grid.Column="1">
+                    <!--  Jede Seite gleich breit, links angeschlagen  -->
+                    <Panel
+                        MaxWidth="640"
+                        Margin="24,16,24,24"
+                        HorizontalAlignment="Left">
+                        <TextBlock
+                            x:Name="SearchEmpty"
+                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                            IsVisible="False"
+                            Text="{loc:Loc Key=SettingsSearchNone}" />
+    
+                        <StackPanel x:Name="PageGeneral" Spacing="8">
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <StackPanel Spacing="4" Tag="set:Language">
+                                        <TextBlock Text="{loc:Loc Key=Language}" />
+                                        <ComboBox x:Name="LanguageBox" AutomationProperties.Name="{loc:Loc Key=Language}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=LanguageRestartHint}" />
+                                    </StackPanel>
+                                    <CheckBox
+                                        Content="{loc:Loc Key=RestoreTabs}"
+                                        IsChecked="{Binding RestoreTabs}"
+                                        Tag="set:RestoreTabs" />
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingConfirmClose}"
+                                        IsChecked="{Binding ConfirmClose}"
+                                        Tag="set:ConfirmClose" />
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingCheckUpdates}"
+                                        IsChecked="{Binding CheckForUpdates}"
+                                        Tag="set:CheckForUpdates" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageLook" Spacing="8">
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <!--  Hell oder dunkel; hoher Kontrast des Desktops gilt immer  -->
+                                    <StackPanel Spacing="4" Tag="set:Theme">
+                                        <TextBlock Text="{loc:Loc Key=SettingTheme}" />
+                                        <ComboBox x:Name="AppearanceBox" AutomationProperties.Name="{loc:Loc Key=SettingTheme}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=LanguageRestartHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="4" Tag="set:Accent">
+                                        <TextBlock Text="{loc:Loc Key=AccentLabel}" />
+                                        <ComboBox x:Name="AccentBox" AutomationProperties.Name="{loc:Loc Key=AccentLabel}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=LanguageRestartHint}" />
+                                    </StackPanel>
+                                    <!--  Dichter und ohne Einblenden, wie unter Windows; dicht wirkt ab dem nächsten Start  -->
+                                    <StackPanel Spacing="2" Tag="set:Compact">
+                                        <CheckBox Content="{loc:Loc Key=SettingCompact}" IsChecked="{Binding Compact}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=LanguageRestartHint}" />
+                                    </StackPanel>
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingAnimations}"
+                                        IsChecked="{Binding Animations}"
+                                        Tag="set:Animations" />
+                                    <CheckBox
+                                        x:Name="SystemTitleBarBox"
+                                        Content="{loc:Loc Key=SettingSystemTitleBar}"
+                                        Tag="set:SystemTitleBar" />
+                                    <StackPanel Spacing="2" Tag="set:MonitorBar">
+                                        <CheckBox Content="{loc:Loc Key=SettingMonitorBar}" IsChecked="{Binding MonitorBar}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingMonitorBarHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageConnections" Spacing="8">
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingAutoReconnect}"
+                                        IsChecked="{Binding AutoReconnect}"
+                                        Tag="set:AutoReconnect" />
+                                    <StackPanel Spacing="2" Tag="set:RememberUnlockedKeys">
+                                        <CheckBox Content="{loc:Loc Key=SettingRememberKeys}" IsChecked="{Binding RememberUnlockedKeys}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingRememberKeysHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:CheckReachability">
+                                        <CheckBox Content="{loc:Loc Key=SettingReachability}" IsChecked="{Binding CheckReachability}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingReachabilityHint}" />
+                                    </StackPanel>
+                                    <!--  Lebenszeichen: Abstand und wie viele unbeantwortet bleiben dürfen – für Server ohne eigene Angabe  -->
+                                    <StackPanel Spacing="4" Tag="set:KeepAlive">
+                                        <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="12">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{loc:Loc Key=SettingKeepAliveSeconds}" />
+                                                <NumericUpDown
+                                                    x:Name="KeepAliveSecondsBox"
+                                                    AutomationProperties.Name="{loc:Loc Key=SettingKeepAliveSeconds}"
+                                                    FormatString="0"
+                                                    Increment="5"
+                                                    Maximum="3600"
+                                                    Minimum="0" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{loc:Loc Key=SettingKeepAliveMissed}" />
+                                                <NumericUpDown
+                                                    x:Name="KeepAliveMissedBox"
+                                                    AutomationProperties.Name="{loc:Loc Key=SettingKeepAliveMissed}"
+                                                    FormatString="0"
+                                                    Increment="1"
+                                                    Maximum="20"
+                                                    Minimum="1" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingKeepAliveHint}" />
+                                    </StackPanel>
+                                    <!--  X11-Forwarding: an welchem Display der X-Server dieses Rechners lauscht  -->
+                                    <StackPanel Spacing="4" Tag="set:X11Display">
+                                        <TextBlock Text="{loc:Loc Key=SettingX11Display}" />
+                                        <NumericUpDown
+                                            x:Name="X11DisplayBox"
+                                            AutomationProperties.Name="{loc:Loc Key=SettingX11Display}"
+                                            FormatString="0"
+                                            Increment="1"
+                                            Maximum="63"
+                                            Minimum="0" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingX11DisplayHint}" />
+                                    </StackPanel>
+                                    <!--  Mosh: ob getippte Zeichen schon vor der Antwort des Servers erscheinen  -->
+                                    <StackPanel Spacing="4" Tag="set:MoshPredict">
+                                        <TextBlock Text="{loc:Loc Key=SettingMoshPredict}" />
+                                        <ComboBox x:Name="MoshPredictBox" AutomationProperties.Name="{loc:Loc Key=SettingMoshPredict}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingMoshPredictHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageAlerts" Spacing="8">
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingNotifications}"
+                                        IsChecked="{Binding Notifications}"
+                                        Tag="set:Notifications" />
+                                    <!--  Hinweise zu Platte, Speicher und Last: aus, solange es niemand einschaltet  -->
+                                    <StackPanel Spacing="2" Tag="set:ServerAlerts">
+                                        <CheckBox Content="{loc:Loc Key=SettingServerAlerts}" IsChecked="{Binding ServerAlerts}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingServerAlertsHint}" />
+                                        <Grid
+                                            Margin="28,6,0,0"
+                                            ColumnDefinitions="Auto,Auto,Auto"
+                                            ColumnSpacing="12"
+                                            IsVisible="{Binding ServerAlerts}">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="{loc:Loc Key=AlertDiskLabel}" />
+                                                <NumericUpDown
+                                                    x:Name="AlertDiskBox"
+                                                    Width="150"
+                                                    AutomationProperties.Name="{loc:Loc Key=AlertDiskLabel}"
+                                                    FormatString="0"
+                                                    Increment="1"
+                                                    Maximum="99"
+                                                    Minimum="50" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{loc:Loc Key=AlertMemoryLabel}" />
+                                                <NumericUpDown
+                                                    x:Name="AlertMemoryBox"
+                                                    Width="150"
+                                                    AutomationProperties.Name="{loc:Loc Key=AlertMemoryLabel}"
+                                                    FormatString="0"
+                                                    Increment="1"
+                                                    Maximum="99"
+                                                    Minimum="50" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Spacing="2">
+                                                <TextBlock Text="{loc:Loc Key=AlertLoadLabel}" />
+                                                <NumericUpDown
+                                                    x:Name="AlertLoadBox"
+                                                    Width="150"
+                                                    AutomationProperties.Name="{loc:Loc Key=AlertLoadLabel}"
+                                                    FormatString="0.0"
+                                                    Increment="0.5"
+                                                    Maximum="50"
+                                                    Minimum="0.5" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Classes="title" Text="{loc:Loc Key=SettingSoundsTitle}" />
+                            <!--  Töne zu Ereignissen: jedes für sich, daneben der Knopf zum Probehören (Tag = SoundEvent)  -->
+                            <Border Classes="section">
+                                <StackPanel x:Name="Sounds">
+                                    <Grid ColumnDefinitions="*,Auto" Tag="set:SoundConnectFailed">
+                                        <CheckBox Content="{loc:Loc Key=SettingSoundConnectFailed}" IsChecked="{Binding SoundConnectFailed}" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Classes="preview"
+                                            Theme="{StaticResource TitleButtonStyle}"
+                                            Tag="ConnectFailed" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" Tag="set:SoundAuthFailed">
+                                        <CheckBox Content="{loc:Loc Key=SettingSoundAuthFailed}" IsChecked="{Binding SoundAuthFailed}" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Classes="preview"
+                                            Theme="{StaticResource TitleButtonStyle}"
+                                            Tag="AuthFailed" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" Tag="set:SoundConnectionLost">
+                                        <CheckBox Content="{loc:Loc Key=SettingSoundConnectionLost}" IsChecked="{Binding SoundConnectionLost}" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Classes="preview"
+                                            Theme="{StaticResource TitleButtonStyle}"
+                                            Tag="ConnectionLost" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" Tag="set:SoundTransferFailed">
+                                        <CheckBox Content="{loc:Loc Key=SettingSoundTransferFailed}" IsChecked="{Binding SoundTransferFailed}" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Classes="preview"
+                                            Theme="{StaticResource TitleButtonStyle}"
+                                            Tag="TransferFailed" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" Tag="set:SoundConnected">
+                                        <CheckBox Content="{loc:Loc Key=SettingSoundConnected}" IsChecked="{Binding SoundConnected}" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Classes="preview"
+                                            Theme="{StaticResource TitleButtonStyle}"
+                                            Tag="Connected" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" Tag="set:SoundTransferDone">
+                                        <CheckBox Content="{loc:Loc Key=SettingSoundTransferDone}" IsChecked="{Binding SoundTransferDone}" />
+                                        <Button
+                                            Grid.Column="1"
+                                            Classes="preview"
+                                            Theme="{StaticResource TitleButtonStyle}"
+                                            Tag="TransferDone" />
+                                    </Grid>
+                                    <StackPanel Spacing="2" Tag="set:SoundsOnlyInBackground">
+                                        <CheckBox Content="{loc:Loc Key=SettingSoundsBackground}" IsChecked="{Binding SoundsOnlyInBackground}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingSoundsHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <!--  Die Glocke des Terminals (BEL): Ton, Reiter, Fenster – jedes für sich, oder nichts  -->
+                            <TextBlock Classes="title" Text="{loc:Loc Key=SettingBellTitle}" />
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingBellTab}"
+                                        IsChecked="{Binding BellTab}"
+                                        Tag="set:BellTab" />
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingBellSound}"
+                                        IsChecked="{Binding BellSound}"
+                                        Tag="set:BellSound" />
+                                    <!--  Der Satz dazu nennt Ton und Fenster: Er gehört zu der Zeile, die mit ihnen kommt  -->
+                                    <StackPanel Spacing="2" Tag="set:BellTaskbar">
+                                        <CheckBox Content="{loc:Loc Key=SettingBellTaskbar}" IsChecked="{Binding BellTaskbar}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingBellHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <!--  Meldungen von Programmen im Terminal (OSC 9, OSC 777): wie die Glocke, nur mit Text  -->
+                                    <StackPanel Spacing="2" Tag="set:TerminalNotices">
+                                        <CheckBox Content="{loc:Loc Key=SettingTerminalNotices}" IsChecked="{Binding TerminalNotices}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingTerminalNoticesHint}" />
+                                    </StackPanel>
+                                    <!--  Aktivität und Stille am Reiter  -->
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingActivityTab}"
+                                        IsChecked="{Binding ActivityTab}"
+                                        Tag="set:ActivityTab" />
+                                    <StackPanel Spacing="4" Tag="set:SilenceSeconds">
+                                        <TextBlock Text="{loc:Loc Key=SettingSilenceSeconds}" />
+                                        <NumericUpDown
+                                            x:Name="SilenceBox"
+                                            AutomationProperties.Name="{loc:Loc Key=SettingSilenceSeconds}"
+                                            FormatString="0"
+                                            Increment="5"
+                                            Maximum="600"
+                                            Minimum="5" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingSilenceHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageTerminal" Spacing="8">
+                            <TextBlock Classes="title" Text="{loc:Loc Key=SettingsTerminalLook}" />
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <StackPanel Spacing="4" Tag="set:TerminalTheme">
+                                        <TextBlock Text="{loc:Loc Key=TerminalThemeLabel}" />
+                                        <ComboBox x:Name="ThemeBox" AutomationProperties.Name="{loc:Loc Key=TerminalThemeLabel}" />
+                                    </StackPanel>
+                                    <!--  Eigene Farbschemata: anlegen und ändern im Editor, oder aus einer Datei von iTerm2, Windows Terminal oder Xresources  -->
+                                    <StackPanel Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="NewThemeButton" Content="{loc:Loc Key=ThemeNew}" />
+                                            <Button
+                                                x:Name="EditThemeButton"
+                                                Content="{loc:Loc Key=ThemeEdit}"
+                                                IsEnabled="{Binding CanRemoveTheme}" />
+                                            <Button x:Name="ImportThemeButton" Content="{loc:Loc Key=ThemeImport}" />
+                                            <Button
+                                                x:Name="RemoveThemeButton"
+                                                Content="{loc:Loc Key=ThemeRemove}"
+                                                IsEnabled="{Binding CanRemoveTheme}" />
+                                        </StackPanel>
+                                        <TextBlock
+                                            x:Name="ThemeHint"
+                                            Classes="hint"
+                                            Text="{loc:Loc Key=ThemeImportHint}" />
+                                    </StackPanel>
+                                    <!--  Bild hinter dem Terminal: von Haus aus keines  -->
+                                    <StackPanel Spacing="4" Tag="set:TerminalBackground">
+                                        <TextBlock Text="{loc:Loc Key=BackdropLabel}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="BackdropPickButton" Content="{loc:Loc Key=BackdropPick}" />
+                                            <Button
+                                                x:Name="BackdropClearButton"
+                                                Content="{loc:Loc Key=BackdropNone}"
+                                                IsEnabled="{Binding HasTerminalBackground}" />
+                                        </StackPanel>
+                                        <TextBlock
+                                            x:Name="BackdropPath"
+                                            Classes="hint"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="NoWrap" />
+                                        <TextBlock Text="{loc:Loc Key=BackdropDim}" />
+                                        <Slider
+                                            x:Name="BackdropDimSlider"
+                                            Width="260"
+                                            HorizontalAlignment="Left"
+                                            AutomationProperties.Name="{loc:Loc Key=BackdropDim}"
+                                            IsEnabled="{Binding HasTerminalBackground}"
+                                            IsSnapToTickEnabled="True"
+                                            Maximum="95"
+                                            Minimum="0"
+                                            SmallChange="5"
+                                            TickFrequency="5" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=BackdropHint}" />
+                                    </StackPanel>
+                                    <!--  Eine der vorgeschlagenen Schriften oder der Name einer anderen, die installiert ist  -->
+                                    <StackPanel Spacing="4" Tag="set:TerminalFont">
+                                        <TextBlock Text="{loc:Loc Key=TerminalFontLabel}" />
+                                        <AutoCompleteBox
+                                            x:Name="FontBox"
+                                            Width="260"
+                                            HorizontalAlignment="Left"
+                                            AutomationProperties.Name="{loc:Loc Key=TerminalFontLabel}"
+                                            FilterMode="ContainsOrdinal"
+                                            MinimumPrefixLength="0" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="4" Tag="set:TerminalFontSize">
+                                        <TextBlock Text="{loc:Loc Key=TerminalFontSizeLabel}" />
+                                        <NumericUpDown
+                                            x:Name="FontSizeBox"
+                                            AutomationProperties.Name="{loc:Loc Key=TerminalFontSizeLabel}"
+                                            FormatString="0"
+                                            Increment="1" />
+                                    </StackPanel>
+                                    <!--  Cursor und Abstände: gelten sofort, für alle Terminals  -->
+                                    <Grid
+                                        ColumnDefinitions="Auto,Auto"
+                                        ColumnSpacing="12"
+                                        Tag="set:TerminalCursor">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{loc:Loc Key=SettingCursor}" />
+                                            <ComboBox
+                                                x:Name="CursorBox"
+                                                MinWidth="170"
+                                                AutomationProperties.Name="{loc:Loc Key=SettingCursor}" />
+                                        </StackPanel>
+                                        <CheckBox
+                                            Grid.Column="1"
+                                            VerticalAlignment="Bottom"
+                                            Content="{loc:Loc Key=SettingCursorBlink}"
+                                            IsChecked="{Binding TerminalCursorBlink}" />
+                                    </Grid>
+                                    <Grid
+                                        ColumnDefinitions="Auto,Auto"
+                                        ColumnSpacing="12"
+                                        Tag="set:TerminalSpacing">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{loc:Loc Key=SettingLineHeight}" />
+                                            <NumericUpDown
+                                                x:Name="LineHeightBox"
+                                                Width="170"
+                                                AutomationProperties.Name="{loc:Loc Key=SettingLineHeight}"
+                                                FormatString="0.0"
+                                                Increment="0.1"
+                                                Maximum="2"
+                                                Minimum="1" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="{loc:Loc Key=SettingLetterSpacing}" />
+                                            <NumericUpDown
+                                                x:Name="LetterSpacingBox"
+                                                Width="170"
+                                                AutomationProperties.Name="{loc:Loc Key=SettingLetterSpacing}"
+                                                FormatString="0"
+                                                Increment="1"
+                                                Maximum="8"
+                                                Minimum="0" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <StackPanel Spacing="2" Tag="set:TerminalLigatures">
+                                        <CheckBox Content="{loc:Loc Key=SettingLigatures}" IsChecked="{Binding TerminalLigatures}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingLigaturesHint}" />
+                                    </StackPanel>
+                                    <!--  Zeilen im Verlauf: gelten sofort, auch für offene Terminals; Grenzen in Scrollback  -->
+                                    <StackPanel Spacing="4" Tag="set:TerminalScrollback">
+                                        <TextBlock Text="{loc:Loc Key=SettingScrollback}" />
+                                        <NumericUpDown
+                                            x:Name="ScrollbackBox"
+                                            Width="260"
+                                            AutomationProperties.Name="{loc:Loc Key=SettingScrollback}"
+                                            FormatString="0"
+                                            Increment="1000" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingScrollbackHint}" />
+                                        <Border Classes="warning" IsVisible="{Binding ScrollbackWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <TextBlock Text="{Binding ScrollbackWarning}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <!--  Regeln zum Hervorheben; jede Änderung gilt sofort für neue Ausgabe  -->
+                                    <StackPanel Spacing="4" Tag="set:Highlights">
+                                        <TextBlock Text="{loc:Loc Key=HighlightsLabel}" />
+                                        <TextBox
+                                            x:Name="HighlightsBox"
+                                            Height="110"
+                                            AcceptsReturn="True"
+                                            AutomationProperties.Name="{loc:Loc Key=HighlightsLabel}"
+                                            FontFamily="{StaticResource MonoFont}"
+                                            MaxLength="20000"
+                                            Text="{Binding Highlights}"
+                                            TextWrapping="NoWrap" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=HighlightsHint}" />
+                                        <Border Classes="warning" IsVisible="{Binding HighlightHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <TextBlock Text="{Binding HighlightHint}" />
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Classes="title" Text="{loc:Loc Key=SettingsTerminalUse}" />
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <!--  Die Shell für das lokale Terminal; die Auswahl liefert der Kern  -->
+                                    <StackPanel Spacing="4" Tag="set:LocalShell">
+                                        <TextBlock Text="{loc:Loc Key=SettingsLocalShell}" />
+                                        <ComboBox
+                                            x:Name="LocalShellBox"
+                                            MinWidth="380"
+                                            AutomationProperties.Name="{loc:Loc Key=SettingsLocalShell}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingsLocalShellHint}" />
+                                    </StackPanel>
+                                    <CheckBox
+                                        Content="{loc:Loc Key=SettingMouseCopyPaste}"
+                                        IsChecked="{Binding MouseCopyPaste}"
+                                        Tag="set:MouseCopyPaste" />
+                                    <StackPanel Spacing="2" Tag="set:PasteClean">
+                                        <CheckBox Content="{loc:Loc Key=SettingPasteClean}" IsChecked="{Binding PasteClean}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingPasteCleanHint}" />
+                                        <CheckBox
+                                            Margin="28,0,0,0"
+                                            Content="{loc:Loc Key=SettingPasteTabs}"
+                                            IsChecked="{Binding PasteTabs}"
+                                            IsEnabled="{Binding PasteClean}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:PasteAlwaysAsk">
+                                        <CheckBox Content="{loc:Loc Key=SettingPasteAlwaysAsk}" IsChecked="{Binding PasteAlwaysAsk}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingPasteAlwaysAskHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:SnippetSuggestions">
+                                        <CheckBox Content="{loc:Loc Key=SettingSnippetSuggestions}" IsChecked="{Binding SnippetSuggestions}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingSnippetSuggestionsHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:OptionSuggestions">
+                                        <CheckBox Content="{loc:Loc Key=SettingOptionSuggestions}" IsChecked="{Binding OptionSuggestions}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingOptionSuggestionsHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:PathSuggestions">
+                                        <CheckBox Content="{loc:Loc Key=SettingPathSuggestions}" IsChecked="{Binding PathSuggestions}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingPathSuggestionsHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:CommandSuggestions">
+                                        <CheckBox Content="{loc:Loc Key=SettingCommandSuggestions}" IsChecked="{Binding CommandSuggestions}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingCommandSuggestionsHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:KnownNameSuggestions">
+                                        <CheckBox Content="{loc:Loc Key=SettingKnownNameSuggestions}" IsChecked="{Binding KnownNameSuggestions}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingKnownNameSuggestionsHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:TabCompletes">
+                                        <CheckBox Content="{loc:Loc Key=SettingTabCompletes}" IsChecked="{Binding TabCompletes}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingTabCompletesHint}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:ServerTabTitles">
+                                        <CheckBox Content="{loc:Loc Key=SettingServerTabTitles}" IsChecked="{Binding ServerTabTitles}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingServerTabTitlesHint}" />
+                                    </StackPanel>
+                                    <!--  Bilder vom Server: aus, bis der Benutzer es will – mit dem Hinweis, was das bedeutet  -->
+                                    <StackPanel Spacing="2" Tag="set:TerminalImages">
+                                        <CheckBox Content="{loc:Loc Key=SettingTerminalImages}" IsChecked="{Binding TerminalImages}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingTerminalImagesHint}" />
+                                        <Border
+                                            Margin="28,6,0,0"
+                                            Classes="warning"
+                                            IsVisible="{Binding TerminalImages}">
+                                            <TextBlock Text="{loc:Loc Key=SettingTerminalImagesWarning}" />
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageFiles" Spacing="8">
+                            <TextBlock Classes="title" Text="{loc:Loc Key=SettingsEditors}" />
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <!--  Editor für „Datei bearbeiten“; leer = der erste, der sich findet  -->
+                                    <StackPanel Spacing="4" Tag="set:EditorPath">
+                                        <TextBlock Text="{loc:Loc Key=EditorLabel}" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <TextBox
+                                                x:Name="EditorBox"
+                                                AutomationProperties.Name="{loc:Loc Key=EditorLabel}"
+                                                MaxLength="4096" />
+                                            <Button
+                                                x:Name="BrowseEditorButton"
+                                                Grid.Column="1"
+                                                Content="{loc:Loc Key=Browse}" />
+                                        </Grid>
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=EditorHint}" />
+                                    </StackPanel>
+                                    <!--  Vergleichsprogramm: bekommt zwei Dateien als Argumente  -->
+                                    <StackPanel Spacing="4" Tag="set:ComparePath">
+                                        <TextBlock Text="{loc:Loc Key=CompareLabel}" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <TextBox
+                                                x:Name="CompareBox"
+                                                AutomationProperties.Name="{loc:Loc Key=CompareLabel}"
+                                                MaxLength="4096" />
+                                            <Button
+                                                x:Name="BrowseCompareButton"
+                                                Grid.Column="1"
+                                                Content="{loc:Loc Key=Browse}" />
+                                        </Grid>
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=CompareHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Classes="title" Text="{loc:Loc Key=SettingsTransfers}" />
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <StackPanel Spacing="4" Tag="set:TransferRule">
+                                        <TextBlock Text="{loc:Loc Key=TransferRuleLabel}" />
+                                        <ComboBox
+                                            x:Name="TransferRuleBox"
+                                            MinWidth="380"
+                                            AutomationProperties.Name="{loc:Loc Key=TransferRuleLabel}" />
+                                    </StackPanel>
+                                    <!--  Zeit und Rechte der Quelle mitnehmen; gilt für Transfers, die danach beginnen  -->
+                                    <StackPanel Spacing="2" Tag="set:TransferPreserve">
+                                        <CheckBox Content="{loc:Loc Key=SettingTransferPreserve}" IsChecked="{Binding TransferPreserve}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingTransferPreserveHint}" />
+                                    </StackPanel>
+                                    <!--  Bandbreite: eine Grenze für alle Transfers zusammen, 0 = keine  -->
+                                    <StackPanel Spacing="4" Tag="set:TransferLimitKib">
+                                        <TextBlock Text="{loc:Loc Key=SettingTransferLimit}" />
+                                        <NumericUpDown
+                                            x:Name="TransferLimitBox"
+                                            Width="260"
+                                            AutomationProperties.Name="{loc:Loc Key=SettingTransferLimit}"
+                                            FormatString="0"
+                                            Increment="128"
+                                            Minimum="0" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingTransferLimitHint}" />
+                                    </StackPanel>
+                                    <!--  Ausschlüsse: Muster, die ein Ordner-Transfer und ein Abgleich auslassen  -->
+                                    <StackPanel Spacing="4" Tag="set:ExcludePatterns">
+                                        <TextBlock Text="{loc:Loc Key=SettingExcludePatterns}" />
+                                        <TextBox
+                                            x:Name="ExcludePatternsBox"
+                                            Height="110"
+                                            AcceptsReturn="True"
+                                            AutomationProperties.Name="{loc:Loc Key=SettingExcludePatterns}"
+                                            FontFamily="{StaticResource MonoFont}"
+                                            MaxLength="20000"
+                                            TextWrapping="NoWrap" />
+                                        <Border
+                                            x:Name="ExcludePatternsProblem"
+                                            Classes="warning"
+                                            IsVisible="False">
+                                            <TextBlock x:Name="ExcludePatternsError" />
+                                        </Border>
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingExcludePatternsHint}" />
+                                    </StackPanel>
+                                    <!--  Transfer-Protokoll: eine CSV-Datei im Datenordner, nur wenn eingeschaltet  -->
+                                    <StackPanel Spacing="4" Tag="set:TransferLog">
+                                        <CheckBox Content="{loc:Loc Key=SettingTransferLog}" IsChecked="{Binding KeepTransferLog}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingTransferLogHint}" />
+                                        <Button
+                                            x:Name="ShowTransferLogButton"
+                                            HorizontalAlignment="Left"
+                                            Content="{loc:Loc Key=CmdTransferLog}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageShortcuts" Spacing="8">
+                            <!--  Tastenkürzel: je Befehl ändern oder auf die Vorgabe zurücksetzen  -->
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <TextBlock Classes="hint" Text="{loc:Loc Key=ShortcutsHint}" />
+                                    <ItemsControl x:Name="ShortcutList" AutomationProperties.Name="{loc:Loc Key=SettingsShortcuts}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:ShortcutRow">
+                                                <Grid
+                                                    MinHeight="36"
+                                                    ColumnDefinitions="*,Auto,Auto,Auto"
+                                                    ColumnSpacing="8">
+                                                    <TextBlock
+                                                        VerticalAlignment="Center"
+                                                        Text="{Binding Title, Converter={x:Static views:TabLooks.Visible}}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock
+                                                        Grid.Column="1"
+                                                        VerticalAlignment="Center"
+                                                        FontFamily="{StaticResource MonoFont}"
+                                                        FontSize="12"
+                                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                        Text="{Binding Shortcut}" />
+                                                    <Button
+                                                        Grid.Column="2"
+                                                        Padding="8,3"
+                                                        AutomationProperties.Name="{Binding Title, Converter={x:Static views:SettingsLooks.ChangeName}}"
+                                                        Click="OnChangeShortcut"
+                                                        Content="{loc:Loc Key=ShortcutChange}"
+                                                        Tag="{Binding}" />
+                                                    <Button
+                                                        Grid.Column="3"
+                                                        Padding="8,3"
+                                                        AutomationProperties.Name="{Binding Title, Converter={x:Static views:SettingsLooks.ResetName}}"
+                                                        Click="OnResetShortcut"
+                                                        Content="{loc:Loc Key=ShortcutReset}"
+                                                        IsEnabled="{Binding IsCustom}"
+                                                        Tag="{Binding}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button
+                                        x:Name="ResetShortcutsButton"
+                                        HorizontalAlignment="Left"
+                                        Content="{loc:Loc Key=ShortcutResetAll}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageData" Spacing="8">
+                            <!--  Profile, gespeicherte Befehle und Einstellungen als Datei – ohne Geheimnisse  -->
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="ExportDataButton" Content="{loc:Loc Key=DataExport}" />
+                                        <Button x:Name="ImportDataButton" Content="{loc:Loc Key=DataImport}" />
+                                    </StackPanel>
+                                    <TextBlock Classes="hint" Text="{loc:Loc Key=DataHint}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageExtensions" Spacing="8">
+                            <!--  Erweiterungspakete (.nxext): hinzufügen nach der Vorschau, eigene als Paket speichern; an, aus, entfernen  -->
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="ExtensionAddButton" Content="{loc:Loc Key=ExtensionAdd}" />
+                                        <Button x:Name="ExtensionSaveButton" Content="{loc:Loc Key=ExtensionSaveOwn}" />
+                                    </StackPanel>
+                                    <TextBlock Classes="hint" Text="{loc:Loc Key=ExtensionHint}" />
+                                    <!--  Eine Zeile für die Suche: Was darin von selbst erscheint und verschwindet, filtert sie nicht  -->
+                                    <StackPanel Spacing="12">
+                                        <TextBlock
+                                            x:Name="ExtensionStatus"
+                                            AutomationProperties.LiveSetting="Polite"
+                                            IsVisible="False"
+                                            TextWrapping="Wrap" />
+                                        <TextBlock
+                                            Classes="hint"
+                                            IsVisible="{Binding HasNoExtensions}"
+                                            Text="{loc:Loc Key=ExtensionNone}" />
+                                        <StackPanel x:Name="ExtensionList" Spacing="14" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <!--  Plugins mit Code (WebAssembly im Kern): nur mit den Rechten, die angehakt sind  -->
+                            <TextBlock Classes="title" Text="{loc:Loc Key=PluginsHeader}" />
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <Button
+                                        x:Name="PluginAddButton"
+                                        HorizontalAlignment="Left"
+                                        Content="{loc:Loc Key=PluginAdd}"
+                                        IsEnabled="{Binding CanUsePlugins}" />
+                                    <TextBlock Classes="hint" Text="{loc:Loc Key=PluginHint}" />
+                                    <StackPanel Spacing="12">
+                                        <TextBlock
+                                            x:Name="PluginStatus"
+                                            AutomationProperties.LiveSetting="Polite"
+                                            IsVisible="False"
+                                            TextWrapping="Wrap" />
+                                        <TextBlock
+                                            Classes="hint"
+                                            IsVisible="{Binding HasNoPlugins}"
+                                            Text="{loc:Loc Key=PluginNone}" />
+                                        <StackPanel x:Name="PluginList" Spacing="14" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+    
+                        <StackPanel x:Name="PageMcp" Spacing="8">
+                            <!--  KI-Programme über MCP: von Haus aus aus, nur freigegebene Server, Befehle nur nach Rückfrage  -->
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <StackPanel Spacing="2" Tag="set:McpEnabled">
+                                        <CheckBox Content="{loc:Loc Key=SettingMcpEnabled}" IsChecked="{Binding McpEnabled}" />
+                                        <TextBlock Classes="hint indent" Text="{loc:Loc Key=SettingMcpHint}" />
+                                    </StackPanel>
+                                    <!--  Die Zeile für Claude Code; andere MCP-Programme starten dasselbe Programm über stdio  -->
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="{loc:Loc Key=McpSetupLabel}" />
+                                        <SelectableTextBlock
+                                            x:Name="McpSetupText"
+                                            FontFamily="{StaticResource MonoFont}"
+                                            TextWrapping="Wrap" />
+                                        <Button
+                                            x:Name="McpSetupCopyButton"
+                                            HorizontalAlignment="Left"
+                                            Content="{loc:Loc Key=McpSetupCopy}" />
+                                    </StackPanel>
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="{loc:Loc Key=McpServersLabel}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=McpServersHint}" />
+                                        <TextBlock
+                                            x:Name="McpServersNone"
+                                            Classes="hint"
+                                            Text="{loc:Loc Key=McpServersNone}" />
+                                        <StackPanel x:Name="McpServerList" Spacing="2" />
+                                    </StackPanel>
+                                    <!--  So lange steht die Rückfrage zu einem Befehl; danach gilt er als abgelehnt  -->
+                                    <StackPanel Spacing="4" Tag="set:McpPromptSeconds">
+                                        <TextBlock Text="{loc:Loc Key=SettingMcpPromptSeconds}" />
+                                        <ComboBox x:Name="McpPromptBox" AutomationProperties.Name="{loc:Loc Key=SettingMcpPromptSeconds}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=SettingMcpPromptHint}" />
+                                    </StackPanel>
+                                    <!--  Befehle, die ohne Rückfrage laufen dürfen: genau dieser Text auf genau diesem Server  -->
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="{loc:Loc Key=McpAllowedLabel}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=McpAllowedHint}" />
+                                        <TextBlock
+                                            x:Name="McpAllowedNone"
+                                            Classes="hint"
+                                            Text="{loc:Loc Key=McpAllowedNone}" />
+                                        <StackPanel x:Name="McpAllowedList" Spacing="2" />
+                                        <Button
+                                            x:Name="McpAllowedClearButton"
+                                            HorizontalAlignment="Left"
+                                            Content="{loc:Loc Key=McpAllowedClear}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel x:Name="PageAbout" Spacing="8">
+                            <Border Classes="section">
+                                <Grid
+                                    ColumnDefinitions="Auto,*"
+                                    ColumnSpacing="16"
+                                    RowDefinitions="Auto,Auto"
+                                    RowSpacing="4">
+                                    <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{loc:Loc Key=AppVersion}" />
+                                    <TextBlock
+                                        x:Name="AppVersionText"
+                                        Grid.Column="1"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Grid.Row="1"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{loc:Loc Key=CoreVersion}" />
+                                    <TextBlock
+                                        x:Name="CoreVersionText"
+                                        Grid.Row="1"
+                                        Grid.Column="1"
+                                        TextWrapping="Wrap" />
+                                </Grid>
+                            </Border>
+                            <!--  Die Hilfe, und für einen Fehlerbericht: Versionen, Protokoll, Einstellungen – ohne Servernamen, ohne Geheimnisse  -->
+                            <Border Classes="section">
+                                <StackPanel>
+                                    <Button x:Name="HelpButton" Content="{loc:Loc Key=CmdHelp}" />
+                                    <StackPanel Spacing="4">
+                                        <Button x:Name="DiagnosticsButton" Content="{loc:Loc Key=CmdSaveDiagnostics}" />
+                                        <TextBlock Classes="hint" Text="{loc:Loc Key=DiagnosticsHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Panel>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

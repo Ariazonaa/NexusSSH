@@ -1,0 +1,82 @@
+<!--  Identitäten – eine Hälfte von „Schlüssel & Identitäten“: Benutzer und Schlüssel einmal anlegen, im Profil wählen.  -->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.IdentitiesView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:settings="using:NexusSSH.Core.Settings"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <DockPanel>
+        <Grid
+            MaxWidth="760"
+            Margin="0,0,0,8"
+            ColumnDefinitions="*,Auto"
+            ColumnSpacing="12"
+            DockPanel.Dock="Top">
+            <TextBlock
+                AutomationProperties.HeadingLevel="1"
+                Text="{loc:Loc Key=SettingsIdentities}"
+                Theme="{StaticResource PageTitleStyle}" />
+            <Button
+                x:Name="AddIdentityButton"
+                Grid.Column="1"
+                AutomationProperties.Name="{loc:Loc Key=IdentityAdd}"
+                Theme="{StaticResource DraftButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path
+                        VerticalAlignment="Center"
+                        Data="M6,0 V12 M0,6 H12"
+                        Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1.4" />
+                    <TextBlock VerticalAlignment="Center" Text="{loc:Loc Key=IdentityAdd}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+        <TextBlock
+            Margin="0,0,0,12"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=IdentitiesHint}"
+            Theme="{StaticResource PageHintStyle}" />
+        <ScrollViewer>
+            <ItemsControl
+                x:Name="IdentityList"
+                MaxWidth="760"
+                HorizontalAlignment="Left"
+                AutomationProperties.Name="{loc:Loc Key=SettingsIdentities}"
+                ItemsSource="{Binding Identities}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="settings:Identity">
+                        <Border MinWidth="520" Theme="{StaticResource RowStyle}">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <StackPanel VerticalAlignment="Center" Spacing="1">
+                                    <TextBlock Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                        Text="{Binding Summary, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="IdentityEdit"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.EditName}}"
+                                    Content="{loc:Loc Key=Edit}"
+                                    Tag="{Binding}" />
+                                <Button
+                                    x:Name="IdentityDelete"
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.DeleteName}}"
+                                    Content="{loc:Loc Key=Delete}"
+                                    Tag="{Binding}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

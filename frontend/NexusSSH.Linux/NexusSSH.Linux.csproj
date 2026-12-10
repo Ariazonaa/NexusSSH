@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>NexusSSH.Linux</RootNamespace>
+    <!-- klein, wie Programme unter Linux heißen; so steht der Prozess auch in den Texten (AlreadyRunning) -->
+    <AssemblyName>nexusssh</AssemblyName>
+    <Description>Linux-Oberfläche (Avalonia) von NexusSSH.</Description>
+    <!-- InvariantGlobalization bleibt aus: L braucht die Sprachen und Formate von libicu und scheiterte sonst beim ersten Text. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- nur kompilierte Bindungen (Voraussetzung für Native AOT) -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!--
+      Native AOT beim Veröffentlichen (tools/build-linux.sh), für linux-x64 und linux-arm64. Nur unter Linux: unter Windows baut dieses
+      Projekt als Teil der Solution ohne AOT und ohne den Rust-Kern mit. RuntimeIdentifiers in der Mehrzahl: Der gewöhnliche
+      Build bleibt ohne Ziel, sonst baute cargo den Kern dafür ein zweites Mal.
+    -->
+    <!-- AVLN3001: kein öffentlicher Konstruktor ohne Argumente. Den bräuchte nur das Laden zur Laufzeit, das es hier nicht gibt. -->
+    <NoWarn>$(NoWarn);AVLN3001</NoWarn>
+    <PublishAot Condition="$([MSBuild]::IsOSPlatform('Linux'))">true</PublishAot>
+    <RuntimeIdentifiers Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux-x64;linux-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <!-- das Terminal: WebKitGTK 4.1 des Systems (libwebkit2gtk-4.1, libgtk-3), nicht mitgeliefert -->
+    <PackageReference Include="Avalonia.Controls.WebView" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <!-- der Sitzungsbus; Avalonia bringt dieselbe Fassung mit -->
+    <PackageReference Include="Tmds.DBus.Protocol" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- gezeichnet von tools/make-icon.ps1 -->
+    <AvaloniaResource Include="../NexusSSH.App/Assets/NexusSSH.png" Link="Assets/NexusSSH.png" />
+    <!-- die Terminal-Seite, dieselbe wie unter Windows; sie steckt im Programm (Interop/TerminalFiles) -->
+    <AvaloniaResource Include="../NexusSSH.App/Assets/terminal/*.*" Link="Assets/terminal/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../NexusSSH.App/Assets/terminal/vendor/*.js" Link="Assets/terminal/vendor/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../NexusSSH.App/Assets/terminal/vendor/*.css" Link="Assets/terminal/vendor/%(Filename)%(Extension)" />
+    <!-- ihre Lizenzen liegen daneben -->
+    <Content Include="../NexusSSH.App/Assets/terminal/vendor/*.LICENSE.txt" LinkBase="licenses" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NexusSSH.Core\NexusSSH.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NexusSSH.Linux.Tests" />
+  </ItemGroup>
+
+  <!-- Der Rust-Kern (libnexus_core.so) wird nur unter Linux mitgebaut. -->
+  <Import Project="../../build/RustCore.targets" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
+
+</Project>

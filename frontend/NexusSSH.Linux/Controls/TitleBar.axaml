@@ -1,0 +1,92 @@
+<!--
+    Die eigene Titelleiste: links der Platz für „Start“ und die Reiter (Tabs), rechts die Knöpfe der Bereiche (Actions)
+    und die des Fensters. Wo nichts liegt, was die Maus selbst braucht, zieht sie das Fenster; ein Doppelklick maximiert.
+    Zeichnet der Fenstermanager die Leiste, bleibt die Zeile mit den Reitern und verliert nur ihre Knöpfe.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Controls.TitleBar"
+    x:Name="Root"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:NexusSSH.Linux.Controls"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    x:DataType="controls:TitleBar">
+    <Grid
+        x:Name="Bar"
+        Height="{DynamicResource TitleBarHeight}"
+        Background="Transparent"
+        ColumnDefinitions="*,Auto,Auto,Auto">
+        <Grid.ContextFlyout>
+            <MenuFlyout>
+                <MenuItem x:Name="MinimizeItem" Header="{loc:Loc Key=WindowMinimize}" />
+                <MenuItem x:Name="MaximizeItem" Header="{loc:Loc Key=WindowMaximize}" />
+                <MenuItem x:Name="CloseItem" Header="{loc:Loc Key=Close}" />
+                <Separator />
+                <MenuItem
+                    x:Name="SystemItem"
+                    Header="{loc:Loc Key=SettingSystemTitleBar}"
+                    ToggleType="CheckBox" />
+            </MenuFlyout>
+        </Grid.ContextFlyout>
+        <ContentControl
+            Margin="10,0,0,0"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Center"
+            Content="{Binding #Root.Tabs}" />
+        <ContentControl
+            Grid.Column="1"
+            Margin="8,0"
+            VerticalContentAlignment="Center"
+            Content="{Binding #Root.Palette}" />
+        <ContentControl
+            Grid.Column="2"
+            Margin="8,0"
+            VerticalContentAlignment="Center"
+            Content="{Binding #Root.Actions}" />
+        <StackPanel
+            x:Name="Buttons"
+            Grid.Column="3"
+            Orientation="Horizontal">
+            <Button
+                x:Name="MinimizeButton"
+                AutomationProperties.Name="{loc:Loc Key=WindowMinimize}"
+                Theme="{StaticResource CaptionButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=WindowMinimize}">
+                <Path
+                    Data="M0,5 H10"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1" />
+            </Button>
+            <Button
+                x:Name="MaximizeButton"
+                AutomationProperties.Name="{loc:Loc Key=WindowMaximize}"
+                Theme="{StaticResource CaptionButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=WindowMaximize}">
+                <Panel>
+                    <Path
+                        x:Name="MaximizeIcon"
+                        Data="M0.5,0.5 H9.5 V9.5 H0.5 Z"
+                        Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1" />
+                    <Path
+                        x:Name="RestoreIcon"
+                        Data="M0.5,2.5 H7.5 V9.5 H0.5 Z M2.5,2.5 V0.5 H9.5 V7.5 H7.5"
+                        IsVisible="False"
+                        Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1" />
+                </Panel>
+            </Button>
+            <Button
+                x:Name="CloseButton"
+                AutomationProperties.Name="{loc:Loc Key=Close}"
+                Classes="close"
+                Theme="{StaticResource CaptionButtonStyle}"
+                ToolTip.Tip="{loc:Loc Key=Close}">
+                <Path
+                    Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"
+                    Stroke="{Binding $parent[Button].Foreground}"
+                    StrokeThickness="1" />
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

@@ -28,6 +28,27 @@ public sealed class MockRemoteFileSystem : IRemoteFileSystem
 
     public string InitialPath { get; }
 
+    /// <summary>So viel lässt die Liste dieses Servers von den Zeiten weg.</summary>
+    public TimeSpan TimeGrain { get; set; }
+
+    /// <summary>Dieser Server nennt beim Aufzählen keine Zeiten; in einer Liste steht dann 1970.</summary>
+    public bool NamesNoTimes { get; set; }
+
+    /// <summary>So weit liegen die Zeiten seiner Listen neben UTC; aufgezählt mit genauen Zeiten stehen sie in UTC.</summary>
+    public TimeSpan ListZone { get; set; }
+
+    /// <summary>In welcher Zeitzone seine Listen stehen, lässt sich nicht herausfinden; aufgezählt wird das dazugesagt.</summary>
+    public bool HidesZone { get; set; }
+
+    /// <summary>Wie oft aufgezählt wurde. Für Tests.</summary>
+    public int Trees { get; private set; }
+
+    /// <summary>Ob dieser Server Zeiten annimmt.</summary>
+    public bool KeepsTimes { get; set; } = true;
+
+    /// <summary>Ob dieser Rechner Zeiten annimmt.</summary>
+    public bool KeepsTimesHere { get; set; } = true;
+
     /// <summary>Was „heruntergeladen“ wurde: Pfad auf dem Server und lokaler Zielordner. Für Tests.</summary>
     public List<(string RemotePath, string LocalDirectory)> Downloads { get; } = [];
 
@@ -157,7 +178,9 @@ public sealed class MockRemoteFileSystem : IRemoteFileSystem
 
             // Ohne Ziele in der Liste ist auch „ins Leere“ unbekannt – der Link ist dann nur ein Link, kein Sonderfall.
             var folder = RemotePath.Normalize(path);
-            return (IReadOnlyList<RemoteEntry>)[.. List(path).Select(entry => entry.IsLink && (!ListsLinkTargets || _unlisted.Contains(RemotePath.Combine(folder, entry.Name))) ? WithoutTarget(entry) : entry)];
+            return (IReadOnlyList<RemoteEntry>)[.. List(path)
+                .Select(entry => entry.IsLink && (!ListsLinkTargets || _unlisted.Contains(RemotePath.Combine(folder, entry.Name))) ? WithoutTarget(entry) : entry)
+                .Select(entry => entry with { Grain = TimeGrain, Modified = NamesNoTimes ? DateTimeOffset.UnixEpoch : entry.Modified })];
         });
     }
 
@@ -315,8 +338,20 @@ public sealed class MockRemoteFileSystem : IRemoteFileSystem
         _ => $"# {name} – Beispielinhalt\n[server]\nlisten = 8080\nname = \"demo\"  # nur zum Ansehen\n",
     };
 
+    /// <summary>Wie oft gelesen wurde. Für Tests.</summary>
+    public int Reads { get; private set; }
+
+    /// <summary>Lesen scheitert (kein Recht). Für Tests.</summary>
+    public bool RefusesReads { get; set; }
+
     public Task<FilePart> ReadAsync(string path, long offset, int length) => Run(() =>
     {
+        Reads++;
+        if (RefusesReads)
+        {
+            throw new RemoteFileException("Permission denied", "permission_denied");
+        }
+
         var normalized = RemotePath.Normalize(path);
         var entry = Find(normalized) ?? throw new RemoteFileException($"{path}: No such file or directory", "not_found");
         if (entry.IsDirectory || entry.IsSpecial)
@@ -590,8 +625,9 @@ public sealed class MockRemoteFileSystem : IRemoteFileSystem
     });
 
     // Wie der Kern: erst die Verzeichnisse, jedes vor denen darin, dann die Dateien; Links und Pipes fehlen.
-    public Task<IReadOnlyList<RemoteTreeEntry>> TreeAsync(string path, IReadOnlyList<string>? exclude = null, bool excluded = false) => Run<IReadOnlyList<RemoteTreeEntry>>(() =>
+    public Task<IReadOnlyList<RemoteTreeEntry>> TreeAsync(string path, IReadOnlyList<string>? exclude = null, bool excluded = false, bool exactTimes = false) => Run<IReadOnlyList<RemoteTreeEntry>>(() =>
     {
+        Trees++;
         if (FailNextTree is { } code)
         {
             FailNextTree = null;
@@ -606,8 +642,14 @@ public sealed class MockRemoteFileSystem : IRemoteFileSystem
 
         if (!entry.IsDirectory)
         {
-            return [new RemoteTreeEntry(normalized, top, false, entry.Size, entry.Modified)];
+            return [InZone(new RemoteTreeEntry(normalized, top, false, entry.Size, entry.Modified))];
         }
+
+        RemoteTreeEntry InZone(RemoteTreeEntry one) => one with
+        {
+            Modified = NamesNoTimes ? DateTimeOffset.UnixEpoch : exactTimes ? one.Modified : one.Modified + ListZone,
+            ZoneUnknown = exactTimes && HidesZone,
+        };
 
         var directories = new List<RemoteTreeEntry> { new(normalized, top, true, 0, entry.Modified) };
         var files = new List<RemoteTreeEntry>();
@@ -633,6 +675,20 @@ public sealed class MockRemoteFileSystem : IRemoteFileSystem
 
                 (child.IsDirectory ? directories : files).Add(new RemoteTreeEntry(remote, local, child.IsDirectory, child.IsDirectory ? 0 : child.Size, child.Modified));
             }
+        }
+
+        if (exactTimes)
+        {
+            files = [.. files.Select(file => file with { Grain = TimeGrain, TimeNotKept = !KeepsTimes, TimeNotKeptHere = !KeepsTimesHere })];
+        }
+
+        if (NamesNoTimes)
+        {
+            files = [.. files.Select(file => file with { Modified = DateTimeOffset.MinValue })];
+        }
+        else
+        {
+            (directories, files) = ([.. directories.Select(InZone)], [.. files.Select(InZone)]);
         }
 
         return excluded ? [.. skipped] : [.. directories, .. files];
@@ -663,8 +719,21 @@ public sealed class MockRemoteFileSystem : IRemoteFileSystem
     /// <summary>Für Tests: mit welchen Ausschlüssen jeder Transfer begann.</summary>
     public List<IReadOnlyList<string>> Excludes { get; } = [];
 
-    public string Upload(string localPath, string remoteDirectory, string? remoteName = null, TransferKeep keep = TransferKeep.None, IReadOnlyList<string>? exclude = null)
+    /// <summary>Für Tests: ob jeder Upload Zeit und Rechte mitnehmen sollte (<c>null</c>: nach der Einstellung).</summary>
+    public List<bool?> Preserves { get; } = [];
+
+    /// <summary>Für Tests: Der nächste Upload beginnt gar nicht erst, sondern wirft das.</summary>
+    public Exception? NextUploadFails { get; set; }
+
+    public string Upload(string localPath, string remoteDirectory, string? remoteName = null, TransferKeep keep = TransferKeep.None, IReadOnlyList<string>? exclude = null, bool? preserve = null)
     {
+        if (NextUploadFails is { } failure)
+        {
+            NextUploadFails = null;
+            throw failure;
+        }
+
+        Preserves.Add(preserve);
         Excludes.Add(exclude ?? []);
         Rules.Add((localPath, keep, remoteName));
         var name = remoteName ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(localPath));

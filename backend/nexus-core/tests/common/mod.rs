@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use nexus_core::core::{Core, CoreConfig, EventSink};
 use nexus_core::hostkeys::HostKeys;
-use nexus_core::secrets::MemorySecretStore;
+use nexus_core::secrets::{MemorySecretStore, SecretStore};
 use nexus_testserver::{Options, Running, host_key};
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::{PrivateKey, PublicKey};
@@ -172,6 +172,11 @@ impl Recorder {
             .any(|event| event["event"] == name)
     }
 
+    /// Alles, was bisher gemeldet wurde.
+    pub fn everything(&self) -> Vec<Value> {
+        self.recorded.lock().unwrap().events.clone()
+    }
+
     /// Alle bisherigen Ereignisse mit diesem Namen.
     pub fn all(&self, name: &str) -> Vec<Value> {
         self.recorded
@@ -291,6 +296,11 @@ impl Fixture {
     /// Beendet den Kern und startet einen neuen über demselben Datenordner – wie die App, die geschlossen und wieder
     /// geöffnet wird. Erst wenn der alte ganz zu Ende ist, beginnt der neue.
     pub fn restart_core(&mut self) {
+        self.restart_core_with(self.secrets.clone());
+    }
+
+    /// Wie [`Self::restart_core`], und der neue Kern hat diese Ablage für Geheimnisse.
+    pub fn restart_core_with(&mut self, secrets: Arc<dyn SecretStore>) {
         let config = || CoreConfig {
             data_dir: self.directory.join("data"),
             ssh_dir: Some(self.directory.join("ssh")),
@@ -309,7 +319,7 @@ impl Fixture {
         )
         .unwrap();
         drop(std::mem::replace(&mut self.core, placeholder));
-        self.core = Core::new(config(), self.secrets.clone(), self.recorder.clone()).unwrap();
+        self.core = Core::new(config(), secrets, self.recorder.clone()).unwrap();
     }
 
     /// Startet einen SSH-Agenten mit diesen Schlüsseln dort, wo der Kern ihn sucht.

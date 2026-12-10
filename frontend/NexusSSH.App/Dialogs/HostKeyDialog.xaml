@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Rückfrage zum Host-Schlüssel. „Abbrechen“ ist die Vorgabe: Die Eingabetaste soll nie ungelesen zustimmen.
+    Rückfrage zum Host-Schlüssel. „Abbrechen“ ist die Vorgabe: Die Eingabetaste soll nie ungelesen zustimmen. Bei einer
+    Warnung (geändert, oder unter einer anderen Art bekannt) erst nach dem Häkchen.
 -->
 <ContentDialog
     x:Class="NexusSSH.App.Dialogs.HostKeyDialog"
@@ -76,5 +77,10 @@
             x:Name="Hint"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
             TextWrapping="Wrap" />
+        <!--  Nur bei einer Warnung: Erst danach lässt sich zustimmen  -->
+        <!--  Sein Text kommt aus HostKeyWording.Understood: Bei einer Datei, die sich nicht lesen ließ, ist nichts „anders“  -->
+        <CheckBox x:Name="UnderstoodBox" Visibility="Collapsed">
+            <TextBlock x:Name="UnderstoodText" TextWrapping="Wrap" />
+        </CheckBox>
     </StackPanel>
 </ContentDialog>

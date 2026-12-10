@@ -121,10 +121,128 @@ fn a_telnet_session_negotiates_types_and_ends_with_the_server() {
     assert_eq!(closed["reason"], "remote", "{closed}");
 }
 
+/// Wie ein einfacher Dienst, der erst alles schreibt und dann liest: Angehalten steht er im Schreiben, und was hier
+/// getippt (eingefügt) wird, nimmt er nicht ab.
+#[test]
+fn a_paused_telnet_session_goes_on_even_if_the_server_does_not_read_meanwhile() {
+    const BLOCK: usize = 1024 * 1024;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (done, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.write_all(b"login: ").unwrap();
+        let mut first = [0_u8; 1];
+        stream.read_exact(&mut first).unwrap();
+        for _ in 0..48 {
+            if stream.write_all(&vec![b'#'; BLOCK]).is_err() {
+                return;
+            }
+        }
+        stream.write_all(b"flood done").unwrap();
+
+        let (mut total, mut buffer) = (0, vec![0_u8; BLOCK]);
+        while total < 32 * BLOCK + 3 {
+            match stream.read(&mut buffer) {
+                Ok(count) if count > 0 => total += count,
+                _ => break,
+            }
+        }
+        done.send((total, stream)).unwrap();
+    });
+
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({ "name": "switch", "protocol": "telnet", "port": port, "user": "" }));
+    fixture.open(1, &profile);
+    fixture.recorder.output(1, "login: ");
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": true }));
+    assert!(fixture.core.write(1, b"x"));
+    std::thread::sleep(Duration::from_millis(500));
+
+    for _ in 0..32 {
+        assert!(fixture.core.write(1, &vec![b'y'; BLOCK]));
+    }
+    assert!(fixture.core.write(1, b"end"));
+    std::thread::sleep(Duration::from_millis(500));
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": false }));
+
+    fixture.recorder.output(1, "flood done");
+    let (total, _stream) = received.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(total, 32 * BLOCK + 3, "was getippt wurde, kommt ganz an");
+}
+
+/// Wer fragt und fragt und keine Antwort abholt, füllt damit nicht den Speicher.
+#[test]
+fn a_telnet_server_that_never_takes_the_answers_is_not_read_any_further() {
+    const ALL: usize = 48 * 1024 * 1024;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (done, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
+        stream.write_all(&[IAC, 253, 24]).unwrap();
+        let question = [IAC, 250, 24, 1, IAC, 240].repeat(10 * 1024);
+        let mut sent = 0;
+        while sent < ALL {
+            match stream.write(&question) {
+                Ok(count) => sent += count,
+                Err(_) => break,
+            }
+        }
+        done.send((sent, stream)).unwrap();
+    });
+
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({ "name": "switch", "protocol": "telnet", "port": port, "user": "" }));
+    fixture.open(1, &profile);
+
+    let (sent, _stream) = received.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(sent < ALL, "der Server wurde alles los");
+}
+
+/// Am Fenster gezogen, während der Server gerade nichts abholt: Das sind keine Antworten auf seine Fragen, und was er schickt,
+/// steht weiter im Terminal.
+#[test]
+fn new_sizes_do_not_stop_the_reading() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (say, word) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .write_all(&[IAC, 253, 31, b'l', b'o', b'g', b'i', b'n', b':'])
+            .unwrap();
+        while word.recv().is_ok() {
+            let _ = stream.write_all(b"still here");
+        }
+    });
+
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({ "name": "switch", "protocol": "telnet", "port": port, "user": "" }));
+    fixture.open(1, &profile);
+    fixture.recorder.output(1, "login:");
+
+    // So viel, dass nichts mehr hinausgeht.
+    for _ in 0..32 {
+        assert!(fixture.core.write(1, &vec![b'y'; 1024 * 1024]));
+    }
+    for step in 0..20_000 {
+        fixture.ok(json!({ "op": "session.resize", "session": 1, "cols": 100 + step % 2, "rows": 30 }));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    say.send(()).unwrap();
+    fixture.recorder.output(1, "still here");
+}
+
 #[test]
 fn a_telnet_server_that_is_not_there_is_a_failed_connection() {
-    // Ein Port, an dem gerade noch jemand lauschte und jetzt niemand mehr.
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // Ein Port, der belegt ist, an dem aber niemand lauscht: Eine Verbindung wird abgewiesen. Ihn nur kurz zu belegen und
+    // wieder freizugeben genügt nicht – andere Tests im selben Lauf starten Server auf freien Ports, und unter Windows bekam
+    // einer genau diesen (der Test sah dann „connected“).
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let port = held.local_addr().unwrap().port();
     let fixture = Fixture::new(with_password());
     let profile = fixture.profile(json!({ "protocol": "telnet", "port": port, "user": "" }));
 

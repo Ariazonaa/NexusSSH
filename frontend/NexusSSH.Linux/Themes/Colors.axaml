@@ -1,0 +1,286 @@
+<!--
+    Die Farben. Dunkel sind es die der Windows-App (App.xaml), unter denselben Namen: reines Schwarz, die Bereiche liegen
+    als Karten darauf. Dazu eine helle Fassung und zwei mit hohem Kontrast; in denen kommt jede Fläche aus den wenigen
+    Farben am Anfang, wie unter Windows aus denen des Kontrastdesigns. Welche gilt, entscheidet Appearance (Core).
+    Eine neue Farbe braucht alle vier Fassungen. Ansichten holen sie als DynamicResource und nennen selbst keine.
+    Auf ListSelectedBrush, ToggleOnBrush, DraftAccentBrush und den Flächen mit eigener Schrift steht nur die Schrift, die
+    dazugehört (ListSelectedTextBrush …): Mit hohem Kontrast sind das Flächen in der Farbe für Hervorgehobenes.
+-->
+<ResourceDictionary
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:themes="using:NexusSSH.Linux.Themes">
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FF000000" />
+            <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FF0F0F10" />
+            <SolidColorBrush x:Key="CardBorderBrush" Color="#FF1F1F22" />
+            <SolidColorBrush x:Key="PillHoverBrush" Color="#FF141417" />
+            <SolidColorBrush x:Key="PillSelectedBrush" Color="#FF1D1D21" />
+            <SolidColorBrush x:Key="PillSelectedBorderBrush" Color="#FF2A2A30" />
+            <SolidColorBrush x:Key="RaisedBackgroundBrush" Color="#FF121214" />
+            <SolidColorBrush x:Key="TerminalCardBrush" Color="#FF0C0C0C" />
+            <SolidColorBrush x:Key="FieldBackgroundBrush" Color="#FF17171A" />
+            <SolidColorBrush x:Key="FieldBorderBrush" Color="#FF26262B" />
+            <SolidColorBrush x:Key="MutedTextBrush" Color="#FF8A8A92" />
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#FF9A9AA2" />
+            <SolidColorBrush x:Key="IconBrush" Color="#FFC8C8D0" />
+            <SolidColorBrush x:Key="TitleIconBrush" Color="#FFB8B8C0" />
+            <SolidColorBrush x:Key="ToggleOnBrush" Color="#FF1D1D21" />
+            <SolidColorBrush x:Key="ListSelectedBrush" Color="#FF1D2A38" />
+            <SolidColorBrush x:Key="RowHoverBrush" Color="#FF1A1A1E" />
+            <SolidColorBrush x:Key="FolderIconBrush" Color="#FFE2B04A" />
+            <SolidColorBrush x:Key="StateOkBrush" Color="#FF4ADE80" />
+            <SolidColorBrush x:Key="StateWaitBrush" Color="#FFF5B041" />
+            <SolidColorBrush x:Key="ProblemTextBrush" Color="#FFF5C46B" />
+            <SolidColorBrush x:Key="ProblemBackgroundBrush" Color="#FF3A2A10" />
+            <SolidColorBrush x:Key="BarTrackBrush" Color="#FF26262B" />
+            <SolidColorBrush x:Key="DraftAccentBrush" Color="{DynamicResource SystemAccentColor}" />
+            <SolidColorBrush x:Key="CheckBoxBorderBrush" Color="#FF4A4A52" />
+            <SolidColorBrush x:Key="CheckMarkBrush" Color="{DynamicResource OnAccentColor}" />
+            <SolidColorBrush x:Key="DraftAccentHoverBrush" Color="{DynamicResource AccentHoverColor}" />
+            <SolidColorBrush x:Key="OnDraftAccentBrush" Color="{DynamicResource OnAccentColor}" />
+            <SolidColorBrush x:Key="TileBackgroundBrush" Color="#FF151517" />
+            <SolidColorBrush x:Key="TileBorderBrush" Color="#FF222226" />
+            <SolidColorBrush x:Key="TransferRunningBackgroundBrush" Color="#FF102438" />
+            <SolidColorBrush x:Key="TransferRunningTextBrush" Color="#FF8CC8FF" />
+            <SolidColorBrush x:Key="TransferDoneBackgroundBrush" Color="#FF0F2A1A" />
+            <SolidColorBrush x:Key="TransferDoneTextBrush" Color="#FF4ADE80" />
+            <SolidColorBrush x:Key="TransferFailedBackgroundBrush" Color="#FF3A1416" />
+            <SolidColorBrush x:Key="TransferFailedTextBrush" Color="#FFFF8F8F" />
+            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#FFC5C5C5" />
+            <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#FF8B8B8B" />
+            <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#FF5D5D5D" />
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{DynamicResource AccentSymbolColor}" />
+            <SolidColorBrush x:Key="CaptionHoverBrush" Color="#FF2A2A30" />
+            <SolidColorBrush x:Key="CaptionHoverTextBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="CloseHoverBrush" Color="#FFC42B1C" />
+            <SolidColorBrush x:Key="CloseHoverTextBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="StatusOnlineBrush" Color="#FF6CCB5F" />
+            <SolidColorBrush x:Key="StatusOfflineBrush" Color="#FF9D9D9D" />
+            <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#FF6A9955" />
+            <SolidColorBrush x:Key="SyntaxStringBrush" Color="#FFCE9178" />
+            <SolidColorBrush x:Key="SyntaxNumberBrush" Color="#FFB5CEA8" />
+            <SolidColorBrush x:Key="SyntaxKeyBrush" Color="#FF9CDCFE" />
+            <SolidColorBrush x:Key="SyntaxTagBrush" Color="#FF569CD6" />
+            <SolidColorBrush x:Key="CriticalTextBrush" Color="#FFFF99A4" />
+            <SolidColorBrush x:Key="CautionTextBrush" Color="#FFFCE100" />
+            <SolidColorBrush x:Key="ListSelectedTextBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ListSelectedSecondaryTextBrush" Color="#FFC5C5C5" />
+            <SolidColorBrush x:Key="ListSelectedIconBrush" Color="#FFC8C8D0" />
+            <SolidColorBrush x:Key="ToggleOnTextBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ToggleOnIconBrush" Color="{DynamicResource AccentSymbolColor}" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FFF3F3F5" />
+            <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="CardBorderBrush" Color="#FFE1E1E6" />
+            <SolidColorBrush x:Key="PillHoverBrush" Color="#FFEAEAEE" />
+            <SolidColorBrush x:Key="PillSelectedBrush" Color="#FFE0E0E6" />
+            <SolidColorBrush x:Key="PillSelectedBorderBrush" Color="#FFD0D0D8" />
+            <SolidColorBrush x:Key="RaisedBackgroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TerminalCardBrush" Color="#FF0C0C0C" />
+            <SolidColorBrush x:Key="FieldBackgroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="FieldBorderBrush" Color="#FF85858D" />
+            <SolidColorBrush x:Key="MutedTextBrush" Color="#FF62626A" />
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="#FF55555C" />
+            <SolidColorBrush x:Key="IconBrush" Color="#FF3A3A42" />
+            <SolidColorBrush x:Key="TitleIconBrush" Color="#FF3A3A42" />
+            <SolidColorBrush x:Key="ToggleOnBrush" Color="#FFE0E0E6" />
+            <SolidColorBrush x:Key="ListSelectedBrush" Color="#FFD6E9FB" />
+            <SolidColorBrush x:Key="RowHoverBrush" Color="#FFEEEEF2" />
+            <SolidColorBrush x:Key="FolderIconBrush" Color="#FF8A5E06" />
+            <SolidColorBrush x:Key="StateOkBrush" Color="#FF1F8A45" />
+            <SolidColorBrush x:Key="StateWaitBrush" Color="#FFB06A00" />
+            <SolidColorBrush x:Key="ProblemTextBrush" Color="#FF7A4A00" />
+            <SolidColorBrush x:Key="ProblemBackgroundBrush" Color="#FFFDEFD2" />
+            <SolidColorBrush x:Key="BarTrackBrush" Color="#FFD8D8DE" />
+            <SolidColorBrush x:Key="DraftAccentBrush" Color="{DynamicResource SystemAccentColor}" />
+            <SolidColorBrush x:Key="CheckBoxBorderBrush" Color="#FF7A7A84" />
+            <SolidColorBrush x:Key="CheckMarkBrush" Color="{DynamicResource OnAccentColor}" />
+            <SolidColorBrush x:Key="DraftAccentHoverBrush" Color="{DynamicResource AccentHoverColor}" />
+            <SolidColorBrush x:Key="OnDraftAccentBrush" Color="{DynamicResource OnAccentColor}" />
+            <SolidColorBrush x:Key="TileBackgroundBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TileBorderBrush" Color="#FFDADAE0" />
+            <SolidColorBrush x:Key="TransferRunningBackgroundBrush" Color="#FFD6E9FB" />
+            <SolidColorBrush x:Key="TransferRunningTextBrush" Color="#FF0B4F8A" />
+            <SolidColorBrush x:Key="TransferDoneBackgroundBrush" Color="#FFD9F5E3" />
+            <SolidColorBrush x:Key="TransferDoneTextBrush" Color="#FF146C35" />
+            <SolidColorBrush x:Key="TransferFailedBackgroundBrush" Color="#FFFBDADC" />
+            <SolidColorBrush x:Key="TransferFailedTextBrush" Color="#FF9B1C20" />
+            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="#FF1A1A1E" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#FF55555C" />
+            <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="#FF5E5E66" />
+            <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="#FF9A9AA2" />
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{DynamicResource AccentSymbolColor}" />
+            <SolidColorBrush x:Key="CaptionHoverBrush" Color="#FFE0E0E6" />
+            <SolidColorBrush x:Key="CaptionHoverTextBrush" Color="#FF1A1A1E" />
+            <SolidColorBrush x:Key="CloseHoverBrush" Color="#FFC42B1C" />
+            <SolidColorBrush x:Key="CloseHoverTextBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="StatusOnlineBrush" Color="#FF1F7A3D" />
+            <SolidColorBrush x:Key="StatusOfflineBrush" Color="#FF6E6E76" />
+            <SolidColorBrush x:Key="SyntaxCommentBrush" Color="#FF2F6B1E" />
+            <SolidColorBrush x:Key="SyntaxStringBrush" Color="#FF8F3A12" />
+            <SolidColorBrush x:Key="SyntaxNumberBrush" Color="#FF1F6140" />
+            <SolidColorBrush x:Key="SyntaxKeyBrush" Color="#FF0B4F8A" />
+            <SolidColorBrush x:Key="SyntaxTagBrush" Color="#FF0A58A8" />
+            <SolidColorBrush x:Key="CriticalTextBrush" Color="#FFA4262C" />
+            <SolidColorBrush x:Key="CautionTextBrush" Color="#FF7A4A00" />
+            <SolidColorBrush x:Key="ListSelectedTextBrush" Color="#FF1A1A1E" />
+            <SolidColorBrush x:Key="ListSelectedSecondaryTextBrush" Color="#FF45454C" />
+            <SolidColorBrush x:Key="ListSelectedIconBrush" Color="#FF3A3A42" />
+            <SolidColorBrush x:Key="ToggleOnTextBrush" Color="#FF1A1A1E" />
+            <SolidColorBrush x:Key="ToggleOnIconBrush" Color="{DynamicResource AccentSymbolColor}" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="{x:Static themes:AppThemes.ContrastDark}">
+            <Color x:Key="SystemColorWindowColor">#FF000000</Color>
+            <Color x:Key="SystemColorWindowTextColor">#FFFFFFFF</Color>
+            <Color x:Key="SystemColorButtonFaceColor">#FF000000</Color>
+            <Color x:Key="SystemColorButtonTextColor">#FFFFFF00</Color>
+            <Color x:Key="SystemColorHighlightColor">#FF1AEBFF</Color>
+            <Color x:Key="SystemColorHighlightTextColor">#FF000000</Color>
+            <Color x:Key="SystemColorGrayTextColor">#FF3FF23F</Color>
+            <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="CardBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="CardBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="PillHoverBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="PillSelectedBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="PillSelectedBorderBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="RaisedBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="TerminalCardBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="FieldBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="FieldBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="MutedTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="IconBrush" Color="{StaticResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="TitleIconBrush" Color="{StaticResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="ToggleOnBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ListSelectedBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="RowHoverBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="FolderIconBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="StateOkBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="StateWaitBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ProblemTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ProblemBackgroundBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="BarTrackBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="DraftAccentBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CheckBoxBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="CheckMarkBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="DraftAccentHoverBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="OnDraftAccentBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TileBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="TileBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TransferRunningBackgroundBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="TransferRunningTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TransferDoneBackgroundBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="TransferDoneTextBrush" Color="{StaticResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="TransferFailedBackgroundBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="TransferFailedTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="{StaticResource SystemColorGrayTextColor}" />
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CaptionHoverBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CaptionHoverTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="CloseHoverBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CloseHoverTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="StatusOnlineBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="StatusOfflineBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxCommentBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxStringBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxNumberBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxKeyBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxTagBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="CriticalTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="CautionTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ListSelectedTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ListSelectedSecondaryTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ListSelectedIconBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ToggleOnTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ToggleOnIconBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="{x:Static themes:AppThemes.ContrastLight}">
+            <Color x:Key="SystemColorWindowColor">#FFFFFFFF</Color>
+            <Color x:Key="SystemColorWindowTextColor">#FF000000</Color>
+            <Color x:Key="SystemColorButtonFaceColor">#FFFFFFFF</Color>
+            <Color x:Key="SystemColorButtonTextColor">#FF000000</Color>
+            <Color x:Key="SystemColorHighlightColor">#FF37006E</Color>
+            <Color x:Key="SystemColorHighlightTextColor">#FFFFFFFF</Color>
+            <Color x:Key="SystemColorGrayTextColor">#FF600000</Color>
+            <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="CardBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="CardBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="PillHoverBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="PillSelectedBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="PillSelectedBorderBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="RaisedBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="TerminalCardBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="FieldBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="FieldBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="MutedTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SecondaryTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="IconBrush" Color="{StaticResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="TitleIconBrush" Color="{StaticResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="ToggleOnBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="ListSelectedBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="RowHoverBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="FolderIconBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="StateOkBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="StateWaitBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ProblemTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ProblemBackgroundBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="BarTrackBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="DraftAccentBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CheckBoxBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="CheckMarkBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="DraftAccentHoverBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="OnDraftAccentBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TileBackgroundBrush" Color="{StaticResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="TileBorderBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TransferRunningBackgroundBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="TransferRunningTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TransferDoneBackgroundBrush" Color="{StaticResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="TransferDoneTextBrush" Color="{StaticResource SystemColorButtonTextColor}" />
+            <SolidColorBrush x:Key="TransferFailedBackgroundBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="TransferFailedTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorPrimaryBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorTertiaryBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="TextFillColorDisabledBrush" Color="{StaticResource SystemColorGrayTextColor}" />
+            <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CaptionHoverBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CaptionHoverTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="CloseHoverBrush" Color="{StaticResource SystemColorHighlightColor}" />
+            <SolidColorBrush x:Key="CloseHoverTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="StatusOnlineBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="StatusOfflineBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxCommentBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxStringBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxNumberBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxKeyBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="SyntaxTagBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="CriticalTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="CautionTextBrush" Color="{StaticResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ListSelectedTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ListSelectedSecondaryTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ListSelectedIconBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ToggleOnTextBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="ToggleOnIconBrush" Color="{StaticResource SystemColorHighlightTextColor}" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!--  Gleicher Wert wie in terminal.css und terminal.js (Farbschema „Black“)  -->
+    <Color x:Key="TerminalBackground">#FF000000</Color>
+    <SolidColorBrush x:Key="TerminalBackgroundBrush" Color="{StaticResource TerminalBackground}" />
+
+    <!--
+        Was aus dem Akzent folgt, setzt AppThemes: die Schrift auf ihm, er selbst unter der Maus, und er als Symbol auf einer
+        Fläche – jeder Akzent des Desktops soll sich lesen lassen. Hier stehen die Werte zur Vorgabe.
+    -->
+    <Color x:Key="OnAccentColor">#FF00121F</Color>
+    <Color x:Key="AccentHoverColor">#FF8CC8FF</Color>
+    <Color x:Key="AccentSymbolColor">#FF5FB3FF</Color>
+
+</ResourceDictionary>

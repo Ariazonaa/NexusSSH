@@ -19,16 +19,28 @@ namespace NexusSSH.App.Dialogs;
 public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPrompts
 {
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
+    private readonly DialogLock _lock = new();
+
+    /// <summary>
+    /// Ob gerade ein Dialog offen ist oder eine Anmeldung noch auf ihre nächste Rückfrage wartet
+    /// (<see cref="ConnectionPrompt.Settled"/>).
+    /// </summary>
+    public bool IsLocked => _lock.IsLocked;
 
     // Rückfragen beim Verbinden entstehen für jedes Fenster neu: Zieht eine in ein anderes Fenster um, lässt sich
-    // derselbe Dialog dort nicht noch einmal zeigen.
+    // derselbe Dialog dort nicht noch einmal zeigen. Die Sperre bleibt über die ganze Anmeldung hinweg aktiv, bis
+    // Settled abgeschlossen ist – auch zwischen zwei Rückfragen (Host-Schlüssel, Passwort).
     public async Task<bool> ConfirmHostKeyAsync(ConnectionPrompt.HostKey prompt, CancellationToken cancellation)
-        => await ShowAsync(() => new HostKeyDialog(prompt), cancellation) == ContentDialogResult.Primary;
+    {
+        _lock.HoldUntil(prompt.Settled);
+        return await ShowAsync(() => Paused(new HostKeyDialog(prompt)), cancellation) == ContentDialogResult.Primary;
+    }
 
     public async Task<SecretAnswer?> AskSecretAsync(ConnectionPrompt.Secret prompt, CancellationToken cancellation)
     {
+        _lock.HoldUntil(prompt.Settled);
         SecretDialog? shown = null;
-        var result = await ShowAsync(() => shown = new SecretDialog(prompt), cancellation);
+        var result = await ShowAsync(() => Paused(shown = new SecretDialog(prompt)), cancellation);
         return result == ContentDialogResult.Primary ? shown?.Answer : null;
     }
 
@@ -345,7 +357,7 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
     }
 
     public Task<bool> ConfirmDeleteAsync(ServerProfile profile)
-        => ConfirmAsync(L.Get("DeleteProfileTitle", profile.Name), L.Get("DeleteProfileText"), L.Get("Delete"));
+        => ConfirmDirectAsync(L.Get("DeleteProfileTitle", profile.Name), L.Get("DeleteProfileText"), L.Get("Delete"));
 
     /// <summary>Ja/Nein-Frage vor etwas, das sich nicht zurücknehmen lässt. „Abbrechen“ ist die Vorgabe.</summary>
     /// <summary>
@@ -393,7 +405,7 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
             CloseButtonText = L.Get("Cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await ShowAsync(dialog, CancellationToken.None) != ContentDialogResult.Primary)
+        if (await ShowAsync(Paused(dialog), CancellationToken.None) != ContentDialogResult.Primary)
         {
             return null;
         }
@@ -408,7 +420,21 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
         return rule;
     }
 
-    public async Task<bool> ConfirmAsync(string title, string text, string confirm)
+    /// <summary>
+    /// Ja/Nein-Frage, die von selbst oder von außen aufgeht (Konflikt, Link): Die ersten Tasten verfallen, bis kurz
+    /// Ruhe ist. „Abbrechen“ ist die Vorgabe.
+    /// </summary>
+    public Task<bool> ConfirmAsync(string title, string text, string confirm)
+        => ConfirmAsync(title, text, confirm, pause: true);
+
+    /// <summary>
+    /// Ja/Nein-Frage, die der Benutzer selbst ausgelöst hat (Löschen, Schließen, Verwerfen, Einfügen): Sie nimmt
+    /// schon die erste Taste an. „Abbrechen“ ist die Vorgabe.
+    /// </summary>
+    public Task<bool> ConfirmDirectAsync(string title, string text, string confirm)
+        => ConfirmAsync(title, text, confirm, pause: false);
+
+    private async Task<bool> ConfirmAsync(string title, string text, string confirm, bool pause)
     {
         var dialog = new ContentDialog
         {
@@ -418,7 +444,7 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
             CloseButtonText = L.Get("Cancel"),
             DefaultButton = ContentDialogButton.Close,
         };
-        return await ShowAsync(dialog, CancellationToken.None) == ContentDialogResult.Primary;
+        return await ShowAsync(pause ? Paused(dialog) : dialog, CancellationToken.None) == ContentDialogResult.Primary;
     }
 
     /// <summary>
@@ -496,7 +522,7 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
         timer.Start();
         try
         {
-            return await ShowAsync(dialog, closing.Token) switch
+            return await ShowAsync(Paused(dialog), closing.Token) switch
             {
                 ContentDialogResult.Primary => CommandAnswer.Run,
                 ContentDialogResult.Secondary => CommandAnswer.Always,
@@ -1295,7 +1321,7 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
             delete.Unchecked += (_, _) => Check();
         }
 
-        return await ShowAsync(dialog, CancellationToken.None) == ContentDialogResult.Primary ? delete?.IsChecked == true : null;
+        return await ShowAsync(Paused(dialog), CancellationToken.None) == ContentDialogResult.Primary ? delete?.IsChecked == true : null;
     }
 
     /// <summary>Fragt einen kurzen Text ab (Name eines Ordners, neuer Dateiname). <c>null</c> bei Abbruch.</summary>
@@ -1341,6 +1367,7 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
     // `create` baut den Dialog für jedes Fenster, in dem er erscheint; liefert es nichts, endet er wie abgebrochen.
     private async Task<ContentDialogResult> ShowAsync(Func<ContentDialog?> create, CancellationToken cancellation)
     {
+        using var hold = _lock.Hold();
         await _oneAtATime.WaitAsync(cancellation);
         try
         {
@@ -1410,6 +1437,8 @@ public sealed partial class DialogService(Func<XamlRoot?> xamlRoot) : IUserPromp
             Interop.Attention.Ask(Microsoft.UI.Win32Interop.GetWindowFromWindowId(island.AppWindowId));
         }
 
+        // Fiel die Rückfrage, bevor sich der Abbruch hier anmelden konnte, ginge der Dialog sonst auf und bliebe stehen.
+        cancellation.ThrowIfCancellationRequested();
         var result = await dialog.ShowAsync();
         cancellation.ThrowIfCancellationRequested();
         return result;

@@ -794,16 +794,18 @@ impl ProfileStore {
     }
 
     /// Entfernt die vorläufigen Profile, die ein früherer Lauf hinterlassen hat, und nennt ihre Kennungen – damit
-    /// der Kern auch ihre Geheimnisse vergessen kann. Scheitert das Schreiben, sind sie für diesen Lauf trotzdem weg.
-    pub fn drop_transient(&mut self) -> Vec<String> {
+    /// der Kern auch ihre Geheimnisse vergessen kann. `may_go` wird vorher zu jedem gefragt; was nicht gehen darf, bleibt.
+    /// Scheitert das Schreiben, sind sie für diesen Lauf trotzdem weg.
+    pub fn drop_transient(&mut self, mut may_go: impl FnMut(&str) -> bool) -> Vec<String> {
         let gone: Vec<String> = self
             .profiles
             .iter()
-            .filter(|profile| profile.transient)
+            .filter(|profile| profile.transient && may_go(&profile.id))
             .map(|profile| profile.id.clone())
             .collect();
         if !gone.is_empty() {
-            self.profiles.retain(|profile| !profile.transient);
+            self.profiles
+                .retain(|profile| !(profile.transient && gone.contains(&profile.id)));
             let _ = self.write();
         }
 
@@ -846,12 +848,18 @@ impl ProfileStore {
 
 /// Schreibt `text` so nach `path`, dass nie eine halbe Datei zurückbleibt.
 pub(crate) fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
+    write_bytes_atomically(path, text.as_bytes())
+}
+
+/// Schreibt `bytes` so nach `path`, dass nie eine halbe Datei zurückbleibt.
+pub(crate) fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        crate::folder::create_private(parent)?;
     }
 
+    // Getauscht hat die Datei die Rechte der neuen: nur für den Benutzer, auch wenn die alte offener war.
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, text)?;
+    std::io::Write::write_all(&mut crate::folder::create_private_file(&temporary)?, bytes)?;
     fs::rename(&temporary, path)
 }
 

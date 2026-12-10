@@ -1,0 +1,80 @@
+<!--
+    Die Befehlspalette in der Titelleiste, wie unter Windows: Server, offene Tabs und Befehle hinter einem Feld (">" am Anfang: nur
+    Befehle). Die Zeilen stehen in einem Popup, einem eigenen Fenster – die Terminal-Seite läge sonst darüber. Der Fokus bleibt im Feld:
+    Pfeile wählen, Enter führt aus, Esc geht zurück. Warum ein Enter nichts tat, steht über den Zeilen und wird angesagt.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.PaletteView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    x:DataType="views:PaletteView">
+    <Panel>
+        <TextBox
+            x:Name="PaletteBox"
+            VerticalAlignment="Center"
+            AutomationProperties.Name="{loc:Loc Key=CmdPalette}"
+            MaxLength="500"
+            PlaceholderText="{loc:Loc Key=CommandBarPlaceholder}"
+            ToolTip.Tip="{loc:Loc Key=CommandBarHint}" />
+        <Popup
+            x:Name="Suggestions"
+            IsLightDismissEnabled="False"
+            Placement="BottomEdgeAlignedLeft"
+            PlacementTarget="{Binding #PaletteBox}">
+            <Border
+                Width="520"
+                Padding="4"
+                Background="{DynamicResource CardBackgroundBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8">
+                <StackPanel Spacing="4">
+                    <Border
+                        x:Name="NoticeBar"
+                        Padding="10,6"
+                        Background="{DynamicResource ProblemBackgroundBrush}"
+                        CornerRadius="6"
+                        IsVisible="False">
+                        <TextBlock
+                            x:Name="NoticeText"
+                            AutomationProperties.LiveSetting="Assertive"
+                            Foreground="{DynamicResource ProblemTextBrush}"
+                            TextWrapping="Wrap" />
+                    </Border>
+                    <ListBox
+                        x:Name="Rows"
+                        MaxHeight="420"
+                        AutomationProperties.Name="{loc:Loc Key=CmdPalette}"
+                        Background="Transparent"
+                        Focusable="False">
+                        <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="Focusable" Value="False" />
+                                <Setter Property="Padding" Value="10,5" />
+                            </Style>
+                        </ListBox.Styles>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="views:PaletteRow">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding Detail}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding Shortcut}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Panel>
+</UserControl>

@@ -291,6 +291,18 @@ fn the_reader_of_plugins_survives_anything() {
 }
 
 #[test]
+fn the_reader_of_known_hosts_survives_anything() {
+    hammer(
+        "known_hosts",
+        &[
+            b"[localhost]:13265 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ\n# example.org ssh-ed25519 AAAA\n\nexample.org,10.0.0.1\tssh-ed25519  AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ comment\r\n",
+            b"|1|O33ESRMWPVkMYIwJ1Uw+n877jTo=|nuuC5vEqXlEZ/8BXQR7m619W6Ak= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF\n@revoked * ssh-ed25519 AAAA\n|1|***|*** ssh-future AAAAB3NzaC1yc2E=\n",
+            b"@cert-authority *.example.org,!old.example.org,[localhost]:13265 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ\n@revoked *e*x*a*m*p*l*e*.*o*r*g*?* ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ\n@cert-authority ** ssh-ed25519\n",
+        ],
+    );
+}
+
+#[test]
 fn the_reader_of_authorized_keys_survives_anything() {
     let samples = fuzzing::authorized_keys_samples();
     let seeds: Vec<&[u8]> = samples.iter().map(Vec::as_slice).collect();
@@ -305,6 +317,29 @@ fn the_reader_of_what_mosh_server_says_survives_anything() {
             b"Welcome!\n@nexus-mosh\n\r\nMOSH CONNECT 60001 4NeCCgvZFe2RnPgrcU1PQw\r\n",
             b"@nexus-mosh\nMOSH CONNECT 65535 /I5GzbjCBbcV57yFlKEjsQ\nmosh-server (mosh 1.4.0)\n@nexus-no-mosh\n",
             b"MOSH CONNECT 0 4NeCCgvZFe2RnPgrcU1PQw\nMOSH CONNECT 60002 4NeCCgvZFe2RnPgrcU1PQ=\n@nexus-mosh\r\r\n",
+        ],
+    );
+}
+
+#[test]
+fn the_reader_of_a_keyring_entry_survives_anything() {
+    hammer(
+        "keyring_entry",
+        &[
+            b"nexusssh-secret 1\n0123456789abcdef0123456789abcdef\nssh|deploy@web.example:22\ngeheim",
+            b"nexusssh-secret 1\n00000000000000000000000000000000\n\nzwei\nZeilen\n",
+        ],
+    );
+}
+
+#[test]
+fn the_reader_of_what_is_valid_in_the_keyring_survives_anything() {
+    hammer(
+        "keyring_file",
+        &[
+            br#"{"version":1,"secrets":[{"key":"password:a","id":"0123456789abcdef0123456789abcdef","state":"valid"},{"key":"passphrase:a","id":"00000000000000000000000000000001","state":"saving"}]}"#,
+            br#"{"version":1,"secrets":[{"key":"password:b","id":"00000000000000000000000000000002","state":"delete"},{"key":"password:b","id":"00000000000000000000000000000003","state":"late"},{"key":"password:\u00fc\"","id":"00000000000000000000000000000004","state":"valid"}]}"#,
+            br#"{"version":1,"secrets":[]}"#,
         ],
     );
 }

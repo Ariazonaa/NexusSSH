@@ -17,9 +17,6 @@ internal static partial class TerminalWindows
     private static TerminalWindow? _active;
     private static bool _quiet;
 
-    /// <summary>Die Größe eines neuen Fensters, wenn die Sitzung noch keines hatte.</summary>
-    public static WindowBounds DefaultSize { get; } = new(0, 0, 980, 620);
-
     /// <summary>Alle offenen Fenster.</summary>
     public static IReadOnlyCollection<TerminalWindow> All => Open.Values;
 

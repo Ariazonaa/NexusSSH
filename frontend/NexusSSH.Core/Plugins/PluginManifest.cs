@@ -87,8 +87,10 @@ public sealed partial class PluginPattern
         {
             try
             {
+                // Die Frist schützt nur vor riesigen Zeilen: NonBacktracking läuft linear, baut seinen Automaten aber beim ersten
+                // Abgleich auf – auf einem ausgelasteten Rechner dauert das mehr als 100 ms, und die Zeile hätte still nicht gepasst.
                 var options = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None);
-                regex = new Regex(text, options, TimeSpan.FromMilliseconds(100));
+                regex = new Regex(text, options, TimeSpan.FromSeconds(1));
                 if (regex.IsMatch(string.Empty))
                 {
                     problem = $"pattern {id} matches an empty line";

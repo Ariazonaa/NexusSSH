@@ -44,6 +44,9 @@ public sealed partial class TerminalSearchViewModel : ObservableObject
 
     public ObservableCollection<SearchHit> Hits { get; } = [];
 
+    /// <summary>Die Suche wurde verlangt – auch, wenn sie schon offen ist: Dann will der Benutzer ins Feld zurück.</summary>
+    public event Action? Opened;
+
     /// <summary>Im aktiven Terminal suchen.</summary>
     public event Action<FindRequest>? FindRequested;
 
@@ -56,7 +59,11 @@ public sealed partial class TerminalSearchViewModel : ObservableObject
     /// <summary>Zu einer Fundstelle springen: Fundstelle, Suchtext, Groß-/Kleinschreibung beachten.</summary>
     public event Action<SearchHit, string, bool>? RevealRequested;
 
-    public void Open() => IsOpen = true;
+    public void Open()
+    {
+        IsOpen = true;
+        Opened?.Invoke();
+    }
 
     public void Close()
     {

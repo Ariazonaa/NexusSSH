@@ -87,11 +87,11 @@ public sealed class ServerRelayTests : IDisposable
 
         // Beide zeigen denselben Ordner: Alles, was geschickt wird, gibt es am Ziel schon.
         var entries = from.Files.Entries.Where(entry => !entry.IsDirectory).Take(2).ToList();
-        Assert.Equal(entries.Select(entry => entry.Name), ViewModels.ShellViewModel.ExistingAt(to, entries));
+        Assert.Equal(entries.Select(entry => entry.Name), ViewModels.ShellViewModel.ExistingAt(to.Files.Place, entries));
         var target = Assert.IsType<MockRemoteFileSystem>(to.Files.FileSystem);
         target.Rules.Clear();
 
-        Assert.Equal(2, shell.SendToServer(from, entries, to, ExistingRule.Rename));
+        Assert.Equal(2, shell.SendToServer(from.Files.Place, entries, to.Files.Place, ExistingRule.Rename));
         foreach (var item in backend.Transfers.Items.Where(item => item.Direction == TransferDirection.Download).ToList())
         {
             ((MockTransferQueue)backend.Transfers).Complete(item.Id);
@@ -159,7 +159,7 @@ public sealed class ServerRelayTests : IDisposable
         var entries = from.Files.Entries.Where(entry => !entry.IsDirectory).Take(2).ToList();
         Assert.Equal(2, entries.Count);
 
-        Assert.Equal(2, shell.SendToServer(from, entries, to));
+        Assert.Equal(2, shell.SendToServer(from.Files.Place, entries, to.Files.Place));
 
         Assert.Contains(shell.Output, entry => entry.Text == $"2 item(s) on their way from {from.Profile.Name} to {to.Profile.Name}:{to.Files.CurrentPath} (through this computer).");
         Assert.Equal(2, backend.Transfers.Items.Count(item => item.Direction == TransferDirection.Download && entries.Exists(entry => entry.Name == item.FileName)));

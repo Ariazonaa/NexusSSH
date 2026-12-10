@@ -5,7 +5,7 @@ namespace NexusSSH.Core.Localization;
 /// <summary>Sprache der Oberfläche.</summary>
 public enum AppLanguage
 {
-    /// <summary>Nach der Windows-Anzeigesprache.</summary>
+    /// <summary>Nach der Anzeigesprache des Systems.</summary>
     Auto,
     German,
     English,
@@ -16,14 +16,18 @@ public enum AppLanguage
 /// <summary>
 /// Kleine, AOT-sichere Lokalisierung ohne <c>.resw</c>/PRI: je Sprache ein Wörterbuch, zur Laufzeit über den
 /// Schlüssel abgefragt. Deutsch und Englisch stehen hier, jede weitere Sprache in einer eigenen Datei daneben
-/// (<c>L.Fr.cs</c>, <c>L.Es.cs</c>). Die Sprache wird beim Start aus den Einstellungen gesetzt (<see cref="Init"/>);
+/// (<c>L.Fr.cs</c>, <c>L.Es.cs</c>). Die Sprache wird beim Start aus den Einstellungen gesetzt (<see cref="Init(AppLanguage)"/>);
 /// ein Wechsel greift nach einem Neustart. XAML nutzt die Markup-Extension <c>{loc:Loc Key=…}</c>, Code ruft
 /// <see cref="Get(string)"/> – immer mit dem Schlüssel als Literal, damit <c>LocalizationTests</c> ihn findet.
 /// <para>
 /// Eine weitere Sprache braucht: einen Wert in <see cref="AppLanguage"/> (hinten anhängen – die Auswahl in den
-/// Einstellungen zählt mit), ihr Wörterbuch, je einen Eintrag in <see cref="Init"/>, <c>Texts</c> und
-/// <see cref="Culture"/>, die Namen der Tasten in <c>KeyChord</c> und ihren Namen in der Auswahl der Einstellungen.
-/// Die Tests verlangen in jeder Sprache dieselben Schlüssel und Platzhalter.
+/// Einstellungen zählt mit), ihre zwei Wörterbücher, je einen Eintrag in <see cref="Init(AppLanguage)"/>, <c>Texts</c>,
+/// <c>LinuxTexts</c> und <see cref="Culture"/>, die Namen der Tasten in <c>KeyChord</c> und ihren Namen in der Auswahl
+/// der Einstellungen. Die Tests verlangen in jeder Sprache dieselben Schlüssel und Platzhalter.
+/// </para>
+/// <para>
+/// Je System anders ist nur, was Windows oder etwas von Windows nennt: Dafür hat jede Sprache ein zweites, kleines
+/// Wörterbuch (<c>DeLinux</c> …) unter denselben Schlüsseln. Wer einen Text holt, merkt davon nichts.
 /// </para>
 /// </summary>
 public static partial class L
@@ -43,9 +47,16 @@ public static partial class L
         _ => EnglishCulture,
     };
 
-    /// <summary>Setzt die Sprache. <c>Auto</c> = die Windows-Anzeigesprache, wenn es sie hier gibt, sonst Englisch.</summary>
-    public static void Init(AppLanguage language)
+    /// <summary>Das System, dessen Texte gelten: Einzelne nennen unter Windows etwas, das es unter Linux nicht gibt.</summary>
+    public static SystemKind Platform { get; private set; } = HostSystem.Current;
+
+    /// <summary>Setzt die Sprache. <c>Auto</c> = die Anzeigesprache des Systems, wenn es sie hier gibt, sonst Englisch.</summary>
+    public static void Init(AppLanguage language) => Init(language, HostSystem.Current);
+
+    /// <summary>Wie <see cref="Init(AppLanguage)"/>, mit den Texten eines genannten Systems – nur für die Tests.</summary>
+    internal static void Init(AppLanguage language, SystemKind platform)
     {
+        Platform = platform;
         Language = language switch
         {
             AppLanguage.English or AppLanguage.German or AppLanguage.French or AppLanguage.Spanish => language,
@@ -63,7 +74,10 @@ public static partial class L
     };
 
     /// <summary>Übersetzung zum Schlüssel; fehlt sie, kommt der Schlüssel selbst zurück (fällt im Test auf).</summary>
-    public static string Get(string key) => Texts(Language).TryGetValue(key, out var value) ? value : key;
+    public static string Get(string key)
+        => Platform == SystemKind.Linux && LinuxTexts(Language).TryGetValue(key, out var own) ? own
+            : Texts(Language).TryGetValue(key, out var value) ? value
+            : key;
 
     /// <summary>Das Wörterbuch einer Sprache.</summary>
     internal static IReadOnlyDictionary<string, string> Texts(AppLanguage language) => language switch
@@ -72,6 +86,15 @@ public static partial class L
         AppLanguage.French => Fr,
         AppLanguage.Spanish => Es,
         _ => En,
+    };
+
+    /// <summary>Was in einer Sprache unter Linux anders heißt; alles Übrige steht in <see cref="Texts"/>.</summary>
+    internal static IReadOnlyDictionary<string, string> LinuxTexts(AppLanguage language) => language switch
+    {
+        AppLanguage.German => DeLinux,
+        AppLanguage.French => FrLinux,
+        AppLanguage.Spanish => EsLinux,
+        _ => EnLinux,
     };
 
     /// <summary>Alle Sprachen, die es gibt – ohne <see cref="AppLanguage.Auto"/>.</summary>
@@ -109,6 +132,7 @@ public static partial class L
         ["WarnMoshUnavailable"] = "Mosh ließ sich auf dem Server nicht starten (ist mosh-server dort installiert?) – das Terminal läuft über SSH.",
         ["WarnMoshLocale"] = "Mosh braucht auf dem Server eine UTF-8-Locale, und mosh-server fand keine – das Terminal läuft über SSH.",
         ["WarnMoshBlocked"] = "Mosh kam nicht durch: Vom Server kam kein UDP-Paket an (Firewall oder NAT?) – das Terminal läuft über SSH.",
+        ["WarnTransfersRemembered"] = "Transfers haben mehr Dateien geschrieben, als sich die App merken kann: Ein wartender Transfer könnte einige davon überschreiben.",
         ["MoshSilent"] = "Keine Antwort seit {0} s – Mosh versucht es weiter",
         ["MoshLinkLost"] = "Dateien und Server-Details getrennt – kommen wieder, sobald der Server erreichbar ist",
         ["MoshRelink"] = "Jetzt neu verbinden",
@@ -140,6 +164,9 @@ public static partial class L
         ["LogLaunchDeclined"] = "Verbindung zu {0} nicht geöffnet – abgelehnt.",
         ["LogLaunchNoUser"] = "Der Link zu {0} nennt keinen Benutzer, und der Name dieses Kontos taugt nicht als einer.",
         ["LogLaunchUnknownServer"] = "Den Server aus der Sprungliste gibt es nicht mehr.",
+        ["LogSingleInstanceOff"] = "Ob NexusSSH mit diesem Datenordner schon läuft, lässt sich nicht feststellen: Die Sperre im Datenordner lässt sich nicht anlegen. Startest du es noch einmal, laufen zwei nebeneinander und überschreiben sich beim Beenden die Einstellungen.",
+        ["LogLaunchNoSocket"] = "Ein zweiter Start kann sein Ziel nicht an dieses Fenster geben: Es fehlt ein Ordner nur für dich ($XDG_RUNTIME_DIR oder einer im Ordner für temporäre Dateien), oder dort liegt schon etwas unter dem Namen. Er meldet dann nur, dass NexusSSH schon läuft.",
+        ["LogNoNotifications"] = "Keine Hinweise des Desktops: Am Sitzungsbus zeigt sie niemand an (org.freedesktop.Notifications). Glocke, Reiter und Töne gehen weiter; startet später ein Dienst dafür, nimmt die App ihn.",
         ["JumpListRecent"] = "Zuletzt verbunden",
         ["CmdTunnels"] = "Tunnel (Portweiterleitung) …",
         ["HomeTunnels"] = "Tunnel",
@@ -190,12 +217,22 @@ public static partial class L
         ["LocalUpload"] = "Auswahl zum Server hochladen",
         ["LocalDownload"] = "Auswahl des Servers hierher laden",
         ["LocalNoFolder"] = "Wähle erst ein Laufwerk – in die Liste der Laufwerke lässt sich nichts laden.",
+        ["LocalPlaceHome"] = "Heimatordner",
+        ["LocalPlaceRoot"] = "Dateisystem",
         ["LocalPath"] = "Pfad eingeben",
         ["DropToDownload"] = "Nach {0} laden",
         ["LocalNameTaken"] = "„{0}“ gibt es hier schon.",
         ["LocalDeleteFailed"] = "Nicht alles ließ sich löschen.",
         ["LocalDeleteText"] = "Die Einträge kommen in den Papierkorb. Auf Laufwerken ohne Papierkorb werden sie endgültig gelöscht, Ordner samt Inhalt.",
         ["LocalDeleteForeverText"] = "Die Einträge werden endgültig gelöscht, ohne Papierkorb – Ordner samt Inhalt.",
+        ["LocalNoTrashText"] = "Für {0} gibt es auf diesem Laufwerk keinen Papierkorb, und es ließ sich keiner anlegen. Endgültig löschen – ohne Papierkorb, Ordner samt Inhalt?",
+        ["DeleteForever"] = "Endgültig löschen",
+        ["DropRejected"] = "Abgelegt wurde etwas, das keine Datei dieses Rechners ist – es wurde nichts übernommen.",
+        ["LocalCopyIntoItself"] = "{0} lässt sich nicht in sich selbst kopieren.",
+        ["LocalCopyProgressName"] = "Kopieren hierher",
+        ["LocalCopyCancel"] = "Kopieren abbrechen",
+        ["LocalCopyCancelled"] = "Kopieren abgebrochen",
+        ["TrashInsideItself"] = "In diesem Ordner liegt der Papierkorb selbst – er kann nicht hinein.",
         ["LocalSync"] = "Diesen Ordner mit dem des Servers abgleichen …",
         ["ToggleBottomPanel"] = "Unteren Bereich ein-/ausblenden",
         ["BottomPanelName"] = "Unterer Bereich",
@@ -364,6 +401,13 @@ public static partial class L
         ["CopiedFormatted"] = "Kopiert mit Farben und Schrift ({0} Zeichen) – als Text, HTML und RTF.",
         ["CopiedOneLine"] = "Als eine Zeile kopiert ({0} Zeichen).",
         ["CopyNothingSelected"] = "Im Terminal ist nichts markiert – es gibt nichts zu kopieren.",
+        ["CmdPreviousCommand"] = "Zum vorigen Befehl springen",
+        ["CmdNextCommand"] = "Zum nächsten Befehl springen",
+        ["CmdCopyLastOutput"] = "Ausgabe des letzten Befehls kopieren",
+        ["CopiedOutput"] = "Ausgabe des letzten Befehls kopiert ({0} Zeichen).",
+        ["CommandOutputEmpty"] = "Der letzte Befehl hat nichts ausgegeben – es gibt nichts zu kopieren.",
+        ["NoFinishedCommand"] = "In diesem Terminal ist noch kein Befehl fertig – es gibt nichts zu kopieren.",
+        ["CommandMarksMissing"] = "Dieses Terminal kennt keine Befehle: Die Shell markiert sie nicht (OSC 133). Wie sich das einschalten lässt, steht in der Hilfe unter „Shell-Integration“.",
         ["CopyFailed"] = "Die Zwischenablage ließ sich nicht füllen: {0}",
         ["LogVerboseStarted"] = "Ausführliches Protokoll für {0}: Unter „Ausgabe“ steht jetzt, was ausgehandelt und welche Anmeldung versucht wird – ohne Passwörter. Es gilt, bis der Tab schließt.",
         ["CmdHelp"] = "Hilfe und was neu ist",
@@ -431,6 +475,8 @@ public static partial class L
         ["HelpCopyText"] = "Markieren kopiert auf Wunsch von selbst, sonst Strg+Umschalt+C. Einfügen mit Strg+Umschalt+V, Strg+V oder – wenn in den Einstellungen gewählt – mit der rechten Maustaste. Mehrere Zeilen fragt die App erst nach, wenn die Shell sie sofort ausführen würde.",
         ["HelpFindTitle"] = "Suchen",
         ["HelpFindText"] = "{0} sucht im Terminal samt Verlauf; der Reiter „Suche“ unten sucht in allen offenen Terminals zugleich. In der Dateiliste filtert schon das Lostippen.",
+        ["HelpShellIntegrationTitle"] = "Shell-Integration",
+        ["HelpShellIntegrationText"] = "{0} und {1} springen zum vorigen und nächsten Befehl; „Ausgabe des letzten Befehls kopieren“ steht in der Befehlspalette, und ein fehlgeschlagener Befehl bekommt einen roten Strich am Rand. Dafür muss die Shell ihre Befehle markieren (OSC 133): fish ab 4.0 tut das von selbst, für bash und zsh gehören diese Zeilen ans Ende der Datei. Die App merkt sich dabei nur Stellen im Verlauf, nichts Getipptes.",
         ["HelpFilesTitle"] = "Dateien",
         ["HelpFilesText"] = "Dateien und Ordner lassen sich aus dem Explorer in die Liste ziehen und aus der Liste in den Explorer. Ein Doppelklick öffnet eine Datei im Betrachter; „Bearbeiten“ öffnet sie in deinem Editor und lädt sie nach jedem Speichern wieder hoch. „Zwei Spalten“ stellt die Dateien dieses Rechners daneben.",
         ["HelpTransfersTitle"] = "Transfers",
@@ -462,6 +508,13 @@ public static partial class L
         ["CmdDisconnectAll"] = "Alle trennen",
         ["CmdReconnectAll"] = "Alle neu verbinden",
         ["TabPinned"] = "Angeheftet",
+        ["TabsAll"] = "Alle offenen Tabs",
+        ["TabsOpen"] = "Tab öffnen",
+        ["TabsScrollLeft"] = "Tabs nach links rollen",
+        ["TabsScrollRight"] = "Tabs nach rechts rollen",
+        ["TabsSplitWith"] = "Terminal teilen mit …",
+        ["TabSplit"] = "Geteilt",
+        ["TabLogging"] = "Ausgabe wird mitgeschrieben",
         ["CmdCloseTab"] = "Tab schließen",
         ["CmdNextTab"] = "Nächster Tab",
         ["CmdPreviousTab"] = "Voriger Tab",
@@ -501,6 +554,9 @@ public static partial class L
         ["LogDropListFailed"] = "Der Inhalt der Ordner von {0} ließ sich nicht ermitteln – es wurde nichts übergeben. {1}",
         ["LogDropTooMany"] = "Mehr als {0} Einträge lassen sich nicht ziehen – dafür „Herunterladen“ nehmen.",
         ["LogDropTooLong"] = "Ein Pfad ist samt Unterordnern länger als {0} Zeichen und lässt sich nicht in dieses Programm ziehen – in einen Ordner des Explorers schon, oder „Herunterladen“ nehmen.",
+        ["PaletteRetarget"] = "Das galt {0}, und dieser Tab ist nicht mehr der aktive. Noch einmal Enter führt es für {1} aus.",
+        ["MenuTooLate"] = "Nichts geschehen: Das Menü ging für {0} auf, und dieser Tab ist nicht mehr der aktive.",
+        ["FilesPlaceGone"] = "Nichts geschehen: Die Verbindung zu {0}, für die das galt, gibt es nicht mehr (Ordner {1}).",
         ["LogDropNotLanded"] = "Abgelegt, aber in keinem Ordner, in den sich laden lässt (etwa in einem Archiv oder auf einem Telefon) – dafür „Herunterladen“ nehmen.",
         ["Download"] = "Herunterladen",
         ["NewFolder"] = "Neuer Ordner",
@@ -522,6 +578,15 @@ public static partial class L
         ["TerminalUnavailable"] = "Das Terminal konnte nicht gestartet werden.",
         ["TerminalNeedsWebView"] = "Auf diesem Rechner fehlt die WebView2-Laufzeit von Microsoft, die das Terminal braucht. Windows 11 bringt sie mit; hier muss sie einmal installiert werden. Danach NexusSSH neu starten.",
         ["TerminalGetWebView"] = "WebView2-Laufzeit bei Microsoft holen",
+        ["TerminalNeedsWebKit"] = "Auf diesem Rechner fehlt WebKitGTK 4.1, das das Terminal braucht. Das Paket heißt libwebkit2gtk-4.1-0 (Debian, Ubuntu), webkit2gtk4.1 (Fedora) oder webkit2gtk-4.1 (Arch). Danach NexusSSH neu starten.",
+        ["TerminalNotLoaded"] = "WebKitGTK hat die Terminal-Seite nicht geladen. Neue Verbindungen beginnen erst, wenn sie da ist; was schon verbunden ist, bleibt es.",
+        ["TerminalPageCrashed"] = "Die Terminal-Seite ist abgestürzt.",
+        ["TerminalPageCrashedText"] = "Die Verbindungen laufen weiter. Was sie seit dem Absturz ausgaben, steht nach dem Neuladen im Terminal; was davor zu sehen war, ist verloren.",
+        ["TerminalPageHangs"] = "Die Terminal-Seite antwortet nicht mehr.",
+        ["TerminalPageHangsText"] = "Die Verbindungen laufen weiter. Neu laden beendet die Seite; was im Terminal zu sehen war, ist dann verloren.",
+        ["TerminalPageGone"] = "Das Fenster der Terminal-Seite ist verschwunden.",
+        ["TerminalPageGoneText"] = "Die Verbindungen laufen weiter, aber Terminals lassen sich in dieser Sitzung der App nicht mehr zeigen. Beende NexusSSH und starte es neu; die offenen Tabs kommen dabei wieder.",
+        ["TerminalReload"] = "Neu laden",
         ["FindPlaceholder"] = "Suchen",
         ["FindMatchCase"] = "Groß-/Kleinschreibung beachten",
         ["FindPrevious"] = "Vorige Fundstelle (Umschalt+Enter)",
@@ -556,6 +621,9 @@ public static partial class L
         ["ColumnStatus"] = "Status",
         ["TransferUploading"] = "Lädt hoch – {0} %",
         ["TransferDownloading"] = "Lädt herunter – {0} %",
+        ["TransferRunningUpload"] = "Lädt hoch",
+        ["TransferRunningDownload"] = "Lädt herunter",
+        ["TransferProgressName"] = "Fortschritt: {0}",
         ["TransferQueuedUpload"] = "Upload wartet",
         ["TransferQueuedDownload"] = "Download wartet",
         ["TransferCompleted"] = "Fertig",
@@ -569,6 +637,11 @@ public static partial class L
         ["LogDisconnected"] = "Sitzung {0} geschlossen.",
         ["LogStartedDemo"] = "NexusSSH {0} gestartet – Demo mit Beispieldaten, keine echten Verbindungen.",
         ["LogDataFolderShared"] = "Im Datenordner {0} dürfen auch andere schreiben: {1}. Wer dort Dateien ändert, bestimmt, welche Programme die App startet, welchen Servern sie traut und wohin ein Profil führt – der Ordner sollte nur dir gehören.",
+        ["LogDataFolderUnknown"] = "Wer im Datenordner {0} schreiben darf, ließ sich nicht feststellen. Wer dort Dateien ändert, bestimmt, welche Programme die App startet, welchen Servern sie traut und wohin ein Profil führt – der Ordner sollte nur dir gehören.",
+        ["LogSettingsUnreadable"] = "Die Einstellungen {0} ließen sich nicht lesen, es gelten die Vorgaben. Bevor die App etwas speichert, legt sie die Datei unter einem anderen Namen daneben.",
+        ["DataFolderOwner"] = "ein anderer Besitzer (UID {0})",
+        ["DataFolderGroup"] = "die Gruppe des Ordners",
+        ["DataFolderEveryone"] = "alle Benutzer dieses Rechners",
         ["LogSessionOpened"] = "Sitzung zu {0} ({1}) geöffnet.",
         ["LogMcpTool"] = "KI-Zugriff: {0}",
         ["LogMcpCall"] = "KI-Zugriff: {0} auf {1}",
@@ -638,6 +711,7 @@ public static partial class L
         ["ImportHint"] = "Übernommen werden Host, Benutzer, Port, Schlüsseldatei, Sprung-Server und Agent Forwarding. Sprung-Server werden mit angelegt. Die Datei wird nur gelesen.",
         ["ImportVia"] = "über {0}",
         ["ImportTunnels"] = "Tunnel: {0}",
+        ["ImportForwardAgent"] = "Agent-Weiterleitung",
         ["ImportSkipped"] = "Nicht übernommen: {0}",
         ["ImportUnchecked"] = "Blöcke mit „Match {0}“ prüft NexusSSH nicht – was darin steht, gilt hier nie. Die App startet nichts, was in einer Datei steht.",
         ["LogImportSkipped"] = "{0}: aus ~/.ssh/config nicht übernommen: {1}",
@@ -734,6 +808,7 @@ public static partial class L
         ["WarnFtpNoRestart"] = "Dieser FTP-Server kann eine Übertragung nicht mitten in der Datei fortsetzen. Ein fortgesetzter Download liest deshalb von vorn und überspringt, was schon da ist – er dauert so lange wie ein neuer. Ein Upload lässt sich nur fortsetzen, wenn das Stück am Server genau dort endet; sonst ihn neu beginnen.",
         ["WarnProfilesUnreadable"] = "Die Datei der Profile ließ sich nicht lesen und wurde beiseitegelegt.",
         ["WarnSecretNotSaved"] = "Das Passwort ließ sich nicht speichern.",
+        ["WarnSecretNotRemoved"] = "Das gespeicherte Passwort ließ sich nicht löschen.",
         ["WarnTlsTrustNotSaved"] = "Das Zertifikat ließ sich nicht merken – beim nächsten Verbinden wird wieder gefragt.",
         ["WarnKnownHostsNotSaved"] = "Der Schlüssel des Servers ließ sich nicht merken – beim nächsten Verbinden wird wieder gefragt.",
         ["WarnAgentUnavailable"] = "Agent Forwarding ist eingeschaltet, aber es läuft kein SSH-Agent.",
@@ -756,6 +831,7 @@ public static partial class L
         ["ThemeNameTaken"] = "Ein Schema mit diesem Namen gibt es schon.",
         ["ThemeCopyName"] = "{0} (eigenes)",
         ["ThemePreview"] = "Vorschau",
+        ["ThemeHexInvalid"] = "Eine Farbe hat die Form #rrggbb, etwa #1e90ff.",
         ["ThemeSaved"] = "„{0}“ ist gespeichert und gewählt.",
         ["ThemeSaveFailed"] = "Das Schema ließ sich nicht speichern – es gibt schon zu viele eigene.",
         ["ThemeBackground"] = "Hintergrund",
@@ -851,18 +927,33 @@ public static partial class L
         ["HostKeyChangedForeign"] = "Das ist deine eigene known_hosts-Datei. NexusSSH ändert sie nie: Der alte Eintrag bleibt dort stehen, die App merkt sich den neuen Schlüssel in ihrer eigenen Liste. Damit auch ssh den Server wieder ohne Warnung annimmt, entferne Zeile {0} dort selbst.",
         ["HostKeyPrevious"] = "Bisher",
         ["HostKeyReplace"] = "Neuen Schlüssel übernehmen",
+        ["HostKeyOtherType"] = "Für diesen Server ist schon ein Schlüssel anderer Art gespeichert ({0}). Dass er jetzt einen neuen vorlegt ({1}), kann an geänderten Einstellungen liegen – oder jemand fängt die Verbindung ab.",
+        ["HostKeyUnderstood"] = "Ich habe den Fingerabdruck verglichen und weiß, warum er anders ist.",
+        ["HostKeyUnreadableUnderstood"] = "Ich habe den Fingerabdruck auf anderem Weg verglichen und vertraue dem Server ohne diese Prüfung.",
+        ["HostKeyUnreadableTitle"] = "Host-Schlüssel nicht prüfbar",
+        ["HostKeyUnreadableWarning"] = "{0} ließ sich nicht lesen ({1}). NexusSSH kann diesen Server nicht dagegen prüfen – darin könnte ein anderer Schlüssel für ihn stehen oder ein Widerruf.",
+        ["HostKeyUnreadableIntro"] = "Verbinde nur, wenn du den Fingerabdruck auf anderem Weg geprüft hast. Die Warnung verschwindet, sobald dein Benutzer die Datei lesen kann.",
         // Passwort und Passphrase
         ["PasswordTitle"] = "Passwort",
         ["PasswordIntro"] = "Passwort für {0}",
         ["PasswordField"] = "Passwort",
         ["PassphraseTitle"] = "Passphrase",
         ["PassphraseIntro"] = "Der Schlüssel {0} ist verschlüsselt.",
+        ["PassphraseIntroFor"] = "Der Schlüssel {0} für {1} ist verschlüsselt.",
         ["PassphraseField"] = "Passphrase",
         ["InteractiveTitle"] = "Anmeldung",
         ["InteractiveIntro"] = "Der Server fragt bei der Anmeldung von {0}:",
+        ["InteractiveField"] = "Frage des Servers: {0}",
+        ["InteractiveFieldUnnamed"] = "Frage des Servers (ohne Text)",
+        ["PromptFromServer"] = "Text des Servers, nicht von NexusSSH:",
+        ["PromptTooManyFields"] = "Der Server stellt {0} Fragen auf einmal. NexusSSH zeigt höchstens {1}; die Anmeldung gilt als abgelehnt.",
+        ["PromptsWithdrawn"] = "Der Server hat dreimal nacheinander die Verbindung beendet, während er fragte. NexusSSH fragt für ihn eine Minute lang nicht mehr.",
+        ["PromptHolding"] = "Die Anmeldung an {0} läuft noch, und gleich kann die nächste Frage kommen. Bis dahin geht keine Taste an ein Terminal (Esc gibt es frei).",
+        ["PromptLetGo"] = "Terminal freigeben",
         ["SecretSubmit"] = "Anmelden",
         ["SecretWrong"] = "Das war nicht richtig. Bitte noch einmal.",
         ["SecretSave"] = "In der Windows-Anmeldeinformationsverwaltung speichern",
+        ["SecretsNotKept"] = "Passwörter lassen sich gerade nicht speichern: Der Schlüsselbund dieses Rechners fehlt, ist gesperrt oder antwortet nicht.",
         // Zustand einer Sitzung
         ["TerminalConnecting"] = "Verbinde mit {0} …",
         ["RouteHere"] = "Dieser Rechner",
@@ -1123,6 +1214,9 @@ public static partial class L
         ["SettingLetterSpacing"] = "Zeichenabstand (Pixel)",
         ["SettingLigatures"] = "Ligaturen der Schrift zeigen",
         ["SettingLigaturesHint"] = "Für Schriften wie Cascadia Code oder Fira Code: => und != als ein Zeichen.",
+        ["SettingScrollback"] = "Zeilen im Verlauf",
+        ["SettingScrollbackHint"] = "So viele Zeilen behält jedes Terminal zum Zurückblättern und Durchsuchen. Gilt sofort, auch für offene Terminals; weniger Zeilen werfen dort die ältesten weg.",
+        ["SettingScrollbackWarning"] = "Voll braucht jedes Terminal damit etwa {0} MB Speicher (bei 120 Spalten). Mit mehreren offenen Terminals kann die App langsam werden oder der Speicher knapp.",
         ["SettingTerminalImages"] = "Bilder im Terminal anzeigen (Sixel, iTerm2)",
         ["SettingTerminalImagesHint"] = "Für Programme, die Bilder ins Terminal zeichnen: img2sixel, chafa, lsix, imgcat, Vorschau in yazi oder ranger.",
         ["SettingTerminalImagesWarning"] = "Die Bilddaten kommen vom Server und werden hier gelesen und gezeichnet – das ist mehr Angriffsfläche als reiner Text. Nur einschalten, wenn du den Servern traust, mit denen du dich verbindest.",
@@ -1181,6 +1275,11 @@ public static partial class L
         ["ViewerDiscardText"] = "Der Text im Editor ist noch nicht gespeichert.",
         ["ViewerDiscard"] = "Verwerfen",
         ["ViewerPdfUnreadable"] = "Das PDF lässt sich nicht lesen.",
+        ["ViewerPdfNotHere"] = "Ein PDF zeigt der Betrachter hier nicht. „Herunterladen“ legt es in einen Ordner dieses Rechners; von dort öffnet es jedes PDF-Programm.",
+        ["ViewerImageTooLarge"] = "Das Bild ist zu groß für den Betrachter ({0} × {1} Pixel). „Herunterladen“ legt es in einen Ordner dieses Rechners.",
+        ["TreeRowExpanded"] = "{0}, aufgeklappt, Ebene {1}",
+        ["TreeRowCollapsed"] = "{0}, zugeklappt, Ebene {1}",
+        ["TreeRowLeaf"] = "{0}, Ebene {1}",
         ["FolderSizeAsk"] = "Ermitteln",
         ["FolderSizeBusy"] = "Der Server rechnet …",
         ["FolderSizeUnknown"] = "Der Server nennt keine Größe.",
@@ -1284,6 +1383,8 @@ public static partial class L
         ["TransferResumeAll"] = "Alle fortsetzen",
         ["SettingTransferLimit"] = "Obergrenze für Transfers in KiB/s (0 = keine)",
         ["SettingTransferLimitHint"] = "Gilt für alle Transfers zusammen und sofort, auch für laufende.",
+        ["SettingTransferPreserve"] = "Zeitstempel und Rechte beim Übertragen erhalten",
+        ["SettingTransferPreserveHint"] = "Übertragene Dateien behalten ihre Änderungszeit; von Server zu Server auch ihre Rechte (Windows-Dateien haben keine Unix-Rechte). „Überspringen, was gleich groß ist“ und „Ordner abgleichen“ verlangen dann „gleich alt“, wo die Zeit ankommt und der Server sie sekundengenau nennt; sonst gilt weiter „nicht älter“. Über FTP geht die Zeit nur, wo der Server MFMT kennt (nicht vsftpd). Gilt für Transfers, die danach beginnen.",
         ["SettingExcludePatterns"] = "Ausschlüsse beim Übertragen von Ordnern",
         ["SettingExcludePatternsHint"] = "Ein Muster je Zeile: .git, node_modules, *.tmp. Ohne Schrägstrich gilt es für den Namen in jeder Tiefe, mit Schrägstrich für den Pfad im Ordner (build/*.map), mit Schrägstrich vorn nur ganz oben (/dist). Liegt in einem Ordner etwas davon, fragt die App vor dem Transfer, was trotzdem mit soll. Gilt auch für den Abgleich. Leer: Ein Ordner geht immer ganz.",
         ["ExcludeInvalid"] = "Kein Muster: {0}",
@@ -1377,6 +1478,7 @@ public static partial class L
         ["ProbeKeyCertified"] = "Host-Schlüssel über ein Zertifikat einer bekannten Stelle vertraut ({0}, {1})",
         ["ProbeKeyUnknown"] = "Host-Schlüssel noch unbekannt – beim ersten Verbinden wirst du gefragt ({0}, {1})",
         ["ProbeKeyChanged"] = "Der Host-Schlüssel ist ein anderer als der gemerkte ({0}, {1}) – beim Verbinden wirst du gewarnt",
+        ["ProbeKeyUnreadable"] = "Der Host-Schlüssel ist nicht prüfbar: Eine known_hosts-Datei ließ sich nicht lesen ({0}, {1}) – beim Verbinden wirst du gewarnt",
         ["ProbeMethods"] = "Anmeldung möglich mit: {0}",
         ["ProbeMethodKey"] = "Schlüssel",
         ["ProbeMethodPassword"] = "Passwort",
@@ -1431,6 +1533,14 @@ public static partial class L
         ["CloseAskTransferOne"] = "Ein Transfer läuft und wird angehalten – er lässt sich nach dem nächsten Start fortsetzen.",
         ["CloseAskTransfers"] = "{0} Transfers laufen und werden angehalten – sie lassen sich nach dem nächsten Start fortsetzen.",
         ["CloseAskConfirm"] = "Beenden",
+        ["WindowMinimize"] = "Minimieren",
+        ["WindowMaximize"] = "Maximieren",
+        ["WindowRestore"] = "Verkleinern",
+        ["SettingSystemTitleBar"] = "Titelleiste des Systems",
+        ["SettingTheme"] = "Hell oder dunkel",
+        ["ThemeChoiceDark"] = "Dunkel",
+        ["ThemeChoiceSystem"] = "Wie das System",
+        ["ThemeChoiceLight"] = "Hell",
         ["SettingCheckUpdates"] = "Beim Start nach Updates suchen",
         ["UpdateBannerTitle"] = "Update verfügbar",
         ["UpdateDownload"] = "Zur Download-Seite",
@@ -1460,6 +1570,8 @@ public static partial class L
         ["LogEditFailed"] = "{0} ({1}) ließ sich nicht zum Bearbeiten öffnen: {2}",
         ["LogEditTooLarge"] = "{0} ist zu groß zum Bearbeiten (mehr als {1}) – bitte herunterladen",
         ["LogEditBadName"] = "{0} lässt sich nicht bearbeiten: Der Name ist auf diesem Rechner kein gültiger Dateiname",
+        ["LogEditNoEditor"] = "{0} lässt sich nicht bearbeiten: Es ist kein Editor eingestellt, und es fand sich keiner – wähle einen unter Einstellungen > Programme.",
+        ["LogWorkFolderOpen"] = "Der Arbeitsordner {0} ließ sich nicht so einrichten, dass nur du hineinkommst – es wurde nichts vom Server geholt.",
 
         // Server-Info
         ["Cores"] = "Kerne",
@@ -1716,6 +1828,7 @@ public static partial class L
         // Trennlinien (für Screenreader; Pfeiltasten verschieben, Pos1 setzt zurück)
         ["ResizeSftp"] = "Breite des SFTP-Browsers ändern",
         ["ResizeBottom"] = "Höhe des unteren Bereichs ändern",
+        ["ResizeDualFiles"] = "Breite der beiden Dateispalten ändern",
     };
 
     private static readonly Dictionary<string, string> En = new(StringComparer.Ordinal)
@@ -1738,6 +1851,7 @@ public static partial class L
         ["WarnMoshUnavailable"] = "Mosh could not be started on the server (is mosh-server installed there?) – the terminal runs over SSH.",
         ["WarnMoshLocale"] = "Mosh needs a UTF-8 locale on the server and mosh-server found none – the terminal runs over SSH.",
         ["WarnMoshBlocked"] = "Mosh did not get through: no UDP packet came from the server (firewall or NAT?) – the terminal runs over SSH.",
+        ["WarnTransfersRemembered"] = "Transfers wrote more files than the app can keep track of: a waiting transfer might overwrite some of them.",
         ["MoshSilent"] = "No answer for {0} s – Mosh keeps trying",
         ["MoshLinkLost"] = "Files and server details disconnected – they come back as soon as the server can be reached",
         ["MoshRelink"] = "Reconnect now",
@@ -1769,6 +1883,9 @@ public static partial class L
         ["LogLaunchDeclined"] = "Connection to {0} not opened – declined.",
         ["LogLaunchNoUser"] = "The link to {0} names no user, and the name of this account cannot serve as one.",
         ["LogLaunchUnknownServer"] = "The server from the jump list no longer exists.",
+        ["LogSingleInstanceOff"] = "Whether NexusSSH is already running with this data folder cannot be told: the lock in the data folder cannot be created. If you start it again, two run side by side and overwrite each other's settings when they end.",
+        ["LogLaunchNoSocket"] = "A second start cannot hand its target to this window: there is no folder for you alone ($XDG_RUNTIME_DIR or one in the folder for temporary files), or something already lies there under the name. It then only reports that NexusSSH is already running.",
+        ["LogNoNotifications"] = "No desktop notifications: nobody on the session bus shows them (org.freedesktop.Notifications). Bell, tab and sounds still work; a notification service started later is used.",
         ["JumpListRecent"] = "Recently connected",
         ["CmdTunnels"] = "Tunnels (port forwarding)…",
         ["HomeTunnels"] = "Tunnels",
@@ -1819,12 +1936,22 @@ public static partial class L
         ["LocalUpload"] = "Upload the selection to the server",
         ["LocalDownload"] = "Download the server's selection to here",
         ["LocalNoFolder"] = "Pick a drive first – nothing can be downloaded into the list of drives.",
+        ["LocalPlaceHome"] = "Home folder",
+        ["LocalPlaceRoot"] = "File system",
         ["LocalPath"] = "Type a path",
         ["DropToDownload"] = "Download to {0}",
         ["LocalNameTaken"] = "“{0}” already exists here.",
         ["LocalDeleteFailed"] = "Not everything could be deleted.",
         ["LocalDeleteText"] = "The items go to the recycle bin. On drives without one they are deleted for good, folders with everything in them.",
         ["LocalDeleteForeverText"] = "The items are deleted for good, bypassing the recycle bin – folders with everything in them.",
+        ["LocalNoTrashText"] = "On this drive there is no trash for {0}, and none could be created. Delete for good – bypassing the trash, folders with everything in them?",
+        ["DeleteForever"] = "Delete for good",
+        ["DropRejected"] = "Something that is not a file on this computer was dropped – nothing was taken.",
+        ["LocalCopyIntoItself"] = "{0} cannot be copied into itself.",
+        ["LocalCopyProgressName"] = "Copying here",
+        ["LocalCopyCancel"] = "Cancel copying",
+        ["LocalCopyCancelled"] = "Copying cancelled",
+        ["TrashInsideItself"] = "The trash itself lies in this folder – it cannot go into it.",
         ["LocalSync"] = "Sync this folder with the server's…",
         ["ToggleBottomPanel"] = "Toggle bottom panel",
         ["BottomPanelName"] = "Bottom panel",
@@ -1993,6 +2120,13 @@ public static partial class L
         ["CopiedFormatted"] = "Copied with colours and font ({0} characters) – as text, HTML and RTF.",
         ["CopiedOneLine"] = "Copied as one line ({0} characters).",
         ["CopyNothingSelected"] = "Nothing is selected in the terminal – there is nothing to copy.",
+        ["CmdPreviousCommand"] = "Jump to previous command",
+        ["CmdNextCommand"] = "Jump to next command",
+        ["CmdCopyLastOutput"] = "Copy output of last command",
+        ["CopiedOutput"] = "Output of the last command copied ({0} characters).",
+        ["CommandOutputEmpty"] = "The last command printed nothing – there is nothing to copy.",
+        ["NoFinishedCommand"] = "No command has finished in this terminal yet – there is nothing to copy.",
+        ["CommandMarksMissing"] = "This terminal knows no commands: the shell does not mark them (OSC 133). Help → “Shell integration” says how to switch it on.",
         ["CopyFailed"] = "The clipboard could not be filled: {0}",
         ["LogVerboseStarted"] = "Detailed log for {0}: the output pane now says what is negotiated and which sign-in is tried – without passwords. It stays on until the tab closes.",
         ["CmdHelp"] = "Help and what's new",
@@ -2060,6 +2194,8 @@ public static partial class L
         ["HelpCopyText"] = "Selecting can copy by itself if you want, otherwise use Ctrl+Shift+C. Paste with Ctrl+Shift+V, Ctrl+V or – if chosen in the settings – the right mouse button. The app asks before pasting several lines when the shell would run them at once.",
         ["HelpFindTitle"] = "Search",
         ["HelpFindText"] = "{0} searches the terminal including its scrollback; the “Search” tab at the bottom searches all open terminals at once. In the file list, just start typing to filter.",
+        ["HelpShellIntegrationTitle"] = "Shell integration",
+        ["HelpShellIntegrationText"] = "{0} and {1} jump to the previous and next command; “Copy output of last command” is in the command palette, and a failed command gets a red bar at the edge. For this the shell must mark its commands (OSC 133): fish 4.0 and later does so by itself; for bash and zsh, add these lines at the end of the file. The app only remembers positions in the scrollback, nothing that was typed.",
         ["HelpFilesTitle"] = "Files",
         ["HelpFilesText"] = "Files and folders can be dragged from Explorer into the list and from the list into Explorer. A double click opens a file in the viewer; “Edit” opens it in your editor and uploads it again after every save. “Two columns” puts the files of this computer beside it.",
         ["HelpTransfersTitle"] = "Transfers",
@@ -2091,6 +2227,13 @@ public static partial class L
         ["CmdDisconnectAll"] = "Disconnect all",
         ["CmdReconnectAll"] = "Reconnect all",
         ["TabPinned"] = "Pinned",
+        ["TabsAll"] = "All open tabs",
+        ["TabsOpen"] = "Open tab",
+        ["TabsScrollLeft"] = "Scroll tabs left",
+        ["TabsScrollRight"] = "Scroll tabs right",
+        ["TabsSplitWith"] = "Split terminal with …",
+        ["TabSplit"] = "Split",
+        ["TabLogging"] = "Output is being logged",
         ["CmdCloseTab"] = "Close tab",
         ["CmdNextTab"] = "Next tab",
         ["CmdPreviousTab"] = "Previous tab",
@@ -2130,6 +2273,9 @@ public static partial class L
         ["LogDropListFailed"] = "The content of the folders from {0} could not be determined – nothing was handed over. {1}",
         ["LogDropTooMany"] = "More than {0} entries cannot be dragged – use “Download” for that.",
         ["LogDropTooLong"] = "A path is longer than {0} characters including its folders and cannot be dragged into this program – into an Explorer folder it can, or use “Download”.",
+        ["PaletteRetarget"] = "This was meant for {0}; that tab is no longer active. Press Enter again to run it for {1}.",
+        ["MenuTooLate"] = "Nothing was done: the menu was opened for {0}, and that tab is no longer active.",
+        ["FilesPlaceGone"] = "Nothing was done: the connection to {0} this was meant for is gone (folder {1}).",
         ["LogDropNotLanded"] = "Dropped, but not into a folder that can be downloaded to (such as an archive or a phone) – use “Download” for that.",
         ["Download"] = "Download",
         ["NewFolder"] = "New folder",
@@ -2151,6 +2297,15 @@ public static partial class L
         ["TerminalUnavailable"] = "The terminal could not be started.",
         ["TerminalNeedsWebView"] = "This computer lacks Microsoft’s WebView2 runtime, which the terminal needs. Windows 11 comes with it; here it has to be installed once. Restart NexusSSH afterwards.",
         ["TerminalGetWebView"] = "Get the WebView2 runtime from Microsoft",
+        ["TerminalNeedsWebKit"] = "This computer lacks WebKitGTK 4.1, which the terminal needs. The package is called libwebkit2gtk-4.1-0 (Debian, Ubuntu), webkit2gtk4.1 (Fedora) or webkit2gtk-4.1 (Arch). Restart NexusSSH afterwards.",
+        ["TerminalNotLoaded"] = "WebKitGTK has not loaded the terminal page. New connections start only once it is there; what is connected stays connected.",
+        ["TerminalPageCrashed"] = "The terminal page crashed.",
+        ["TerminalPageCrashedText"] = "The connections go on. What they printed since the crash is in the terminal after reloading; what was shown before is lost.",
+        ["TerminalPageHangs"] = "The terminal page no longer responds.",
+        ["TerminalPageHangsText"] = "The connections go on. Reloading ends the page; what was shown in the terminal is lost then.",
+        ["TerminalPageGone"] = "The window of the terminal page has disappeared.",
+        ["TerminalPageGoneText"] = "The connections go on, but terminals can no longer be shown until NexusSSH is restarted. Quit and start it again; the open tabs come back.",
+        ["TerminalReload"] = "Reload",
         ["FindPlaceholder"] = "Find",
         ["FindMatchCase"] = "Match case",
         ["FindPrevious"] = "Previous match (Shift+Enter)",
@@ -2185,6 +2340,9 @@ public static partial class L
         ["ColumnStatus"] = "Status",
         ["TransferUploading"] = "Uploading – {0}%",
         ["TransferDownloading"] = "Downloading – {0}%",
+        ["TransferRunningUpload"] = "Uploading",
+        ["TransferRunningDownload"] = "Downloading",
+        ["TransferProgressName"] = "Progress: {0}",
         ["TransferQueuedUpload"] = "Upload queued",
         ["TransferQueuedDownload"] = "Download queued",
         ["TransferCompleted"] = "Completed",
@@ -2198,6 +2356,11 @@ public static partial class L
         ["LogDisconnected"] = "Session {0} closed.",
         ["LogStartedDemo"] = "NexusSSH {0} started – demo with sample data, no real connections.",
         ["LogDataFolderShared"] = "Others may write to the data folder {0} too: {1}. Whoever changes files there decides which programs the app starts, which servers it trusts and where a profile leads – the folder should belong to you alone.",
+        ["LogDataFolderUnknown"] = "Who may write to the data folder {0} could not be determined. Whoever changes files there decides which programs the app starts, which servers it trusts and where a profile leads – the folder should belong to you alone.",
+        ["LogSettingsUnreadable"] = "The settings {0} could not be read, the defaults apply. Before the app saves anything, it keeps the file next to it under another name.",
+        ["DataFolderOwner"] = "another owner (UID {0})",
+        ["DataFolderGroup"] = "the group of the folder",
+        ["DataFolderEveryone"] = "every user of this computer",
         ["LogSessionOpened"] = "Session to {0} ({1}) opened.",
         ["LogMcpTool"] = "AI access: {0}",
         ["LogMcpCall"] = "AI access: {0} on {1}",
@@ -2267,6 +2430,7 @@ public static partial class L
         ["ImportHint"] = "Host, user, port, key file, jump host and agent forwarding are taken over. Jump hosts are created along with them. The file is only read.",
         ["ImportVia"] = "via {0}",
         ["ImportTunnels"] = "Tunnels: {0}",
+        ["ImportForwardAgent"] = "agent forwarding",
         ["ImportSkipped"] = "Not taken over: {0}",
         ["ImportUnchecked"] = "NexusSSH does not check blocks with “Match {0}” – what they contain never applies here. The app starts nothing that is written in a file.",
         ["LogImportSkipped"] = "{0}: not taken over from ~/.ssh/config: {1}",
@@ -2363,6 +2527,7 @@ public static partial class L
         ["WarnFtpNoRestart"] = "This FTP server cannot continue a transfer in the middle of a file. A resumed download therefore reads from the start and skips what is already there – it takes as long as a new one. An upload can only be resumed if the part on the server ends exactly there; otherwise start it again.",
         ["WarnProfilesUnreadable"] = "The profiles file could not be read and was moved aside.",
         ["WarnSecretNotSaved"] = "The password could not be saved.",
+        ["WarnSecretNotRemoved"] = "The saved password could not be removed.",
         ["WarnTlsTrustNotSaved"] = "The certificate could not be remembered – you will be asked again next time.",
         ["WarnKnownHostsNotSaved"] = "The server's key could not be remembered – you will be asked again next time.",
         ["WarnAgentUnavailable"] = "Agent forwarding is on, but no SSH agent is running.",
@@ -2385,6 +2550,7 @@ public static partial class L
         ["ThemeNameTaken"] = "A scheme with this name already exists.",
         ["ThemeCopyName"] = "{0} (own)",
         ["ThemePreview"] = "Preview",
+        ["ThemeHexInvalid"] = "A colour has the form #rrggbb, for example #1e90ff.",
         ["ThemeSaved"] = "“{0}” is saved and selected.",
         ["ThemeSaveFailed"] = "The scheme could not be saved – there are already too many of your own.",
         ["ThemeBackground"] = "Background",
@@ -2480,18 +2646,33 @@ public static partial class L
         ["HostKeyChangedForeign"] = "That is your own known_hosts file. NexusSSH never changes it: the old entry stays there, and the app remembers the new key in its own list. To make ssh accept the server without a warning again, remove line {0} there yourself.",
         ["HostKeyPrevious"] = "Before",
         ["HostKeyReplace"] = "Accept the new key",
+        ["HostKeyOtherType"] = "A key of another kind is already saved for this server ({0}). That it now presents a new one ({1}) may be due to changed settings – or someone is intercepting the connection.",
+        ["HostKeyUnderstood"] = "I have compared the fingerprint and know why it is different.",
+        ["HostKeyUnreadableUnderstood"] = "I have compared the fingerprint another way and trust the server without that check.",
+        ["HostKeyUnreadableTitle"] = "Host key cannot be checked",
+        ["HostKeyUnreadableWarning"] = "{0} could not be read ({1}). NexusSSH cannot check this server against it – it might hold a different key for the server, or a revocation.",
+        ["HostKeyUnreadableIntro"] = "Only connect if you have checked the fingerprint another way. The warning goes away once your user can read the file.",
         // Password and passphrase
         ["PasswordTitle"] = "Password",
         ["PasswordIntro"] = "Password for {0}",
         ["PasswordField"] = "Password",
         ["PassphraseTitle"] = "Passphrase",
         ["PassphraseIntro"] = "The key {0} is encrypted.",
+        ["PassphraseIntroFor"] = "The key {0} for {1} is encrypted.",
         ["PassphraseField"] = "Passphrase",
         ["InteractiveTitle"] = "Sign-in",
         ["InteractiveIntro"] = "The server asks while signing in {0}:",
+        ["InteractiveField"] = "Question of the server: {0}",
+        ["InteractiveFieldUnnamed"] = "Question of the server (no text)",
+        ["PromptFromServer"] = "Text of the server, not from NexusSSH:",
+        ["PromptTooManyFields"] = "The server asks {0} questions at once. NexusSSH shows at most {1}; the sign-in counts as declined.",
+        ["PromptsWithdrawn"] = "Three times in a row the server ended the connection while it was asking. NexusSSH does not ask on its behalf for a minute.",
+        ["PromptHolding"] = "The sign-in to {0} is still running, and the next question may come any moment. Until then no key goes to a terminal (Esc releases it).",
+        ["PromptLetGo"] = "Release the terminal",
         ["SecretSubmit"] = "Sign in",
         ["SecretWrong"] = "That was not correct. Please try again.",
         ["SecretSave"] = "Save in Windows Credential Manager",
+        ["SecretsNotKept"] = "Passwords cannot be saved right now: the keyring of this computer is missing, locked or not answering.",
         // Session state
         ["TerminalConnecting"] = "Connecting to {0} …",
         ["RouteHere"] = "This computer",
@@ -2752,6 +2933,9 @@ public static partial class L
         ["SettingLetterSpacing"] = "Letter spacing (pixels)",
         ["SettingLigatures"] = "Show the font's ligatures",
         ["SettingLigaturesHint"] = "For fonts like Cascadia Code or Fira Code: => and != as one glyph.",
+        ["SettingScrollback"] = "Lines of scrollback",
+        ["SettingScrollbackHint"] = "How many lines each terminal keeps to scroll back and search through. Applies at once, also to open terminals; fewer lines drop the oldest there.",
+        ["SettingScrollbackWarning"] = "When full, each terminal then needs about {0} MB of memory (at 120 columns). With several terminals open, the app can slow down or run short of memory.",
         ["SettingTerminalImages"] = "Show images in the terminal (Sixel, iTerm2)",
         ["SettingTerminalImagesHint"] = "For programs that draw images into the terminal: img2sixel, chafa, lsix, imgcat, previews in yazi or ranger.",
         ["SettingTerminalImagesWarning"] = "The image data comes from the server and is read and drawn here – a larger attack surface than plain text. Switch it on only if you trust the servers you connect to.",
@@ -2810,6 +2994,11 @@ public static partial class L
         ["ViewerDiscardText"] = "The text in the editor has not been saved yet.",
         ["ViewerDiscard"] = "Discard",
         ["ViewerPdfUnreadable"] = "The PDF cannot be read.",
+        ["ViewerPdfNotHere"] = "The viewer does not show a PDF here. “Download” puts it in a folder on this computer; any PDF program opens it from there.",
+        ["ViewerImageTooLarge"] = "The image is too large for the viewer ({0} × {1} pixels). “Download” puts it in a folder on this computer.",
+        ["TreeRowExpanded"] = "{0}, expanded, level {1}",
+        ["TreeRowCollapsed"] = "{0}, collapsed, level {1}",
+        ["TreeRowLeaf"] = "{0}, level {1}",
         ["FolderSizeAsk"] = "Work it out",
         ["FolderSizeBusy"] = "The server is counting…",
         ["FolderSizeUnknown"] = "The server does not name a size.",
@@ -2913,6 +3102,8 @@ public static partial class L
         ["TransferResumeAll"] = "Resume all",
         ["SettingTransferLimit"] = "Limit for transfers in KiB/s (0 = none)",
         ["SettingTransferLimitHint"] = "Applies to all transfers together and at once, running ones included.",
+        ["SettingTransferPreserve"] = "Keep timestamps and permissions when transferring",
+        ["SettingTransferPreserveHint"] = "Transferred files keep their modification time; from server to server also their permissions (Windows files have no Unix permissions). “Skip what has the same size” and “Sync folder” then require “same age” where the time arrives and the server names it to the second; elsewhere “not older” still applies. Over FTP the time only goes along where the server knows MFMT (not vsftpd). Applies to transfers that start afterwards.",
         ["SettingExcludePatterns"] = "Exclusions when transferring folders",
         ["SettingExcludePatternsHint"] = "One pattern per line: .git, node_modules, *.tmp. Without a slash it applies to the name at any depth, with a slash to the path inside the folder (build/*.map), with a leading slash only at the top (/dist). If a folder contains any of these, the app asks before the transfer what should go along anyway. Also applies to syncing. Empty: a folder always goes as a whole.",
         ["ExcludeInvalid"] = "Not a pattern: {0}",
@@ -3006,6 +3197,7 @@ public static partial class L
         ["ProbeKeyCertified"] = "Host key trusted through a certificate from a known authority ({0}, {1})",
         ["ProbeKeyUnknown"] = "Host key not known yet – you will be asked on the first connection ({0}, {1})",
         ["ProbeKeyChanged"] = "The host key differs from the remembered one ({0}, {1}) – you will be warned when connecting",
+        ["ProbeKeyUnreadable"] = "The host key cannot be checked: a known_hosts file could not be read ({0}, {1}) – you will be warned when connecting",
         ["ProbeMethods"] = "Sign-in possible with: {0}",
         ["ProbeMethodKey"] = "key",
         ["ProbeMethodPassword"] = "password",
@@ -3060,6 +3252,14 @@ public static partial class L
         ["CloseAskTransferOne"] = "One transfer is running and will be paused – it can be continued after the next start.",
         ["CloseAskTransfers"] = "{0} transfers are running and will be paused – they can be continued after the next start.",
         ["CloseAskConfirm"] = "Quit",
+        ["WindowMinimize"] = "Minimize",
+        ["WindowMaximize"] = "Maximize",
+        ["WindowRestore"] = "Restore",
+        ["SettingSystemTitleBar"] = "System title bar",
+        ["SettingTheme"] = "Light or dark",
+        ["ThemeChoiceDark"] = "Dark",
+        ["ThemeChoiceSystem"] = "System default",
+        ["ThemeChoiceLight"] = "Light",
         ["SettingCheckUpdates"] = "Check for updates at startup",
         ["UpdateBannerTitle"] = "Update available",
         ["UpdateDownload"] = "Get the update",
@@ -3089,6 +3289,8 @@ public static partial class L
         ["LogEditFailed"] = "{0} ({1}) could not be opened for editing: {2}",
         ["LogEditTooLarge"] = "{0} is too large to edit (more than {1}) – please download it",
         ["LogEditBadName"] = "{0} cannot be edited: its name is not a valid file name on this computer",
+        ["LogEditNoEditor"] = "{0} cannot be edited: no editor is set and none was found – choose one under Settings > Programs.",
+        ["LogWorkFolderOpen"] = "The work folder {0} could not be set up so that only you can enter it – nothing was fetched from the server.",
 
         // Server info
         ["Cores"] = "Cores",
@@ -3345,5 +3547,74 @@ public static partial class L
         // Dividers (for screen readers; arrow keys move them, Home resets)
         ["ResizeSftp"] = "Resize the SFTP browser",
         ["ResizeBottom"] = "Resize the bottom panel",
+        ["ResizeDualFiles"] = "Resize the two file columns",
+    };
+
+    // Unter Linux anders: Texte, die Windows oder etwas von Windows nennen. Alles Übrige steht in De.
+    private static readonly Dictionary<string, string> DeLinux = new(StringComparer.Ordinal)
+    {
+        ["LanguageAuto"] = "Wie das System",
+        ["AccentWindows"] = "Wie das System",
+        ["LocalNoFolder"] = "Öffne erst einen Ordner – in die Liste der Orte lässt sich nichts laden.",
+        ["SessionsImportHint"] = "Übernommen werden Name, Host, Port, Benutzer, Ordner und der Pfad der Schlüsseldatei (auch .ppk). Passwörter bleiben dort. Nennt eine Sitzung keinen Benutzer, steht der dieses Rechners im Profil. Die Quelle wird nur gelesen.",
+        ["HelpFilesText"] = "Dateien und Ordner lassen sich aus dem Dateimanager in die Liste ziehen. Ein Doppelklick oder „Bearbeiten“ öffnet eine Datei in deinem Editor und lädt sie nach jedem Speichern wieder hoch. „Zwei Spalten“ stellt die Dateien dieses Rechners daneben.",
+        ["LocalDeleteText"] = "Die Einträge kommen in den Papierkorb. Wo es keinen gibt, fragt die App, bevor sie etwas endgültig löscht.",
+        ["SettingSilenceHint"] = "Für Tabs, bei denen im Menü des Reiters „Auf Stille achten“ gewählt ist: Kam eine Weile keine Ausgabe mehr, zeigt der Reiter eine Uhr, und ein Hinweis des Systems erscheint, wenn das Fenster nicht vorn ist. Gut für das Ende eines langen Laufs.",
+        ["SettingMcpHint"] = "Programme wie Claude können dann freigegebene Server sehen, dort lesen und nach deiner Zustimmung Befehle ausführen. Schlüssel und Passwörter bekommen sie nie. Was sie lesen, geht an den Anbieter der KI. Jedes Programm unter deinem Benutzerkonto erreicht diesen Zugang.",
+        ["ProfileFtpHint"] = "Verschlüsselt mit TLS (FTPS). Kein Terminal, keine Auslastung, kein Sprung-Server; angemeldet wird mit Benutzer und Passwort. Nach einem Zertifikat, das dieser Rechner nicht kennt, wirst du gefragt wie nach einem Host-Schlüssel.",
+        ["TlsUnknownIntro"] = "Dieser Rechner kennt das Zertifikat des Servers nicht – es ist selbst signiert, abgelaufen oder für einen anderen Namen ausgestellt. Vergleiche den Fingerabdruck mit dem, den dir der Betreiber nennt.",
+        ["ProfileFtpActiveHint"] = "Nur für Server, die den passiven Modus nicht können. Der Server muss diesen Rechner erreichen – hinter einem Router geht das meist nicht, und eine Firewall auf diesem Rechner muss eingehende Verbindungen zulassen. Sonst kommt keine Datenverbindung an.",
+        ["ProfileForwardX11Hint"] = "Nimmt den X-Server dieses Rechners, unter Wayland XWayland. Nur für Server, denen du vertraust: Wer dort Root ist, erreicht solange deinen X-Server.",
+        ["SettingX11DisplayHint"] = "Die Nummer hinter dem Doppelpunkt in $DISPLAY, meist 0 – auch mit XWayland. Gilt für Verbindungen, die danach aufgebaut werden.",
+        ["IntroStepAddText"] = "Ein Profil merkt sich Adresse, Benutzer und Schlüssel. Wer schon eine ~/.ssh/config oder eine Datei mit Sitzungen eines anderen Programms hat, übernimmt seine Server von dort. Passwörter stehen nie im Profil.",
+        ["ImportTooltip"] = "Server übernehmen: aus ~/.ssh/config, aus Dateien anderer Programme oder aus einer Export-Datei",
+        ["SecretSave"] = "Im Schlüsselbund speichern",
+        ["ForgetPasswordText"] = "Gespeichertes Passwort und gespeicherte Passphrase werden aus dem Schlüsselbund entfernt. Beim nächsten Verbinden wird wieder gefragt.",
+        ["CompareHint"] = "Zum Beispiel Meld, KDiff3 oder VS Code (code) – als Name oder als voller Pfad. Es bekommt die beiden Dateien als Argumente; die des Servers werden dafür geholt.",
+        ["LogCompareNotAProgram"] = "Das eingestellte Vergleichsprogramm ist ein Skript und wird nicht gestartet – bitte das Programm selbst eintragen.",
+        ["SettingNotifications"] = "Hinweis des Systems, wenn im Hintergrund ein Transfer fertig wird oder das Terminal die Glocke läutet",
+        ["SettingSoundsHint"] = "Gespielt werden die Töne des Systems (Fehler, Warnung, Hinweis) – wie laut und welche, bestimmt dessen Klangthema. Derselbe Ton kommt höchstens alle paar Sekunden; die Versuche, eine abgerissene Verbindung von selbst wieder aufzubauen, tönen nicht einzeln.",
+        ["SettingBellSound"] = "Den Hinweiston des Systems spielen",
+        ["SettingBellTaskbar"] = "Das Fenster in der Leiste des Desktops hervorheben, wenn es nicht vorn ist",
+        ["SettingBellHint"] = "Ohne alle drei bleibt die Glocke stumm. Den Hinweis des Systems dazu schaltet der Punkt weiter oben. Läutet ein Server ununterbrochen, kommen Ton und Blinken höchstens alle paar Sekunden.",
+        ["SettingTerminalNoticesHint"] = "Ein Programm kann eine Meldung mit Text schicken (OSC 9, OSC 777). Sie kennzeichnet den Reiter und erscheint als Hinweis des Systems, wenn das Fenster nicht vorn ist – mit dem Namen des Servers davor und höchstens alle paar Sekunden, zusammen mit der Glocke. Den Hinweis des Systems dazu schaltet der Punkt weiter oben.",
+        ["SettingTransferPreserveHint"] = "Übertragene Dateien behalten ihre Änderungszeit, beim Hochladen und von Server zu Server auch ihre Rechte (beim Herunterladen nicht). „Überspringen, was gleich groß ist“ und „Ordner abgleichen“ verlangen dann „gleich alt“, wo die Zeit ankommt und der Server sie sekundengenau nennt; sonst gilt weiter „nicht älter“. Über FTP geht die Zeit nur, wo der Server MFMT kennt (nicht vsftpd). Gilt für Transfers, die danach beginnen.",
+        ["SettingServerAlertsHint"] = "Gilt für Sitzungen, die offen sind. Dafür misst NexusSSH bei allen offenen SSH-Sitzungen im Hintergrund – sonst nur beim Tab, dessen Werte zu sehen sind. Der Hinweis steht unter „Probleme“ und kommt auch vom System, wenn das Fenster nicht vorn ist.",
+        ["EditorHint"] = "Leer = der erste Editor, der sich findet (etwa gnome-text-editor oder kate); sonst ein Name oder ein voller Pfad. Die Datei wird geholt, geöffnet und nach jedem Speichern zurückgeschickt.",
+        ["AlreadyRunning"] = "NexusSSH läuft schon, antwortet aber nicht.\n\nWarte einen Moment und starte es dann noch einmal. Hilft das nicht, beende den Prozess nexusssh in der Systemüberwachung.",
+    };
+
+    // Different on Linux: texts that name Windows or something of Windows. Everything else is in En.
+    private static readonly Dictionary<string, string> EnLinux = new(StringComparer.Ordinal)
+    {
+        ["LanguageAuto"] = "System default",
+        ["AccentWindows"] = "System default",
+        ["LocalNoFolder"] = "Open a folder first – nothing can be downloaded into the list of places.",
+        ["SessionsImportHint"] = "Name, host, port, user, folder and the path of the key file (.ppk too) are taken over. Passwords stay there. If a session names no user, the profile gets the one of this computer. The source is only read.",
+        ["HelpFilesText"] = "Files and folders can be dragged from the file manager into the list. A double click or “Edit” opens a file in your editor and uploads it again after every save. “Two columns” puts the files of this computer beside it.",
+        ["LocalDeleteText"] = "The items go to the trash. Where there is none, the app asks before deleting anything for good.",
+        ["SettingSilenceHint"] = "For tabs where “Watch for silence” is chosen in the tab menu: when no output has come for a while, the tab shows a clock, and a desktop notification appears if the window is not in front. Handy for the end of a long run.",
+        ["SettingMcpHint"] = "Programs like Claude can then see released servers, read on them and run commands after you approve them. They never get keys or passwords. What they read goes to the AI provider. Every program under your user account can reach this access.",
+        ["ProfileFtpHint"] = "Encrypted with TLS (FTPS). No terminal, no server load, no jump host; you sign in with user and password. A certificate this computer does not know is asked about like a host key.",
+        ["TlsUnknownIntro"] = "This computer does not know the server's certificate – it is self-signed, expired or issued for another name. Compare the fingerprint with the one its operator gives you.",
+        ["ProfileFtpActiveHint"] = "Only for servers that cannot do passive mode. The server has to reach this computer – behind a router that usually fails, and a firewall on this computer has to let incoming connections through. Otherwise no data connection arrives.",
+        ["ProfileForwardX11Hint"] = "Uses the X server of this computer, XWayland under Wayland. Only for servers you trust: whoever is root there can reach your X server meanwhile.",
+        ["SettingX11DisplayHint"] = "The number after the colon in $DISPLAY, usually 0 – with XWayland too. Applies to connections made afterwards.",
+        ["IntroStepAddText"] = "A profile remembers address, user and key. If you already have a ~/.ssh/config or a file with sessions of another program, take your servers over from there. Passwords are never part of a profile.",
+        ["ImportTooltip"] = "Take over servers: from ~/.ssh/config, from files of other programs, or from an export file",
+        ["SecretSave"] = "Save in the keyring",
+        ["ForgetPasswordText"] = "The saved password and the saved passphrase will be removed from the keyring. You will be asked again the next time you connect.",
+        ["CompareHint"] = "For example Meld, KDiff3 or VS Code (code) – as a name or as a full path. It gets the two files as arguments; those of the server are fetched for it.",
+        ["LogCompareNotAProgram"] = "The program set for comparing is a script and is not started – please enter the program itself.",
+        ["SettingNotifications"] = "Desktop notification when a transfer finishes in the background or the terminal rings the bell",
+        ["SettingSoundsHint"] = "The sounds are those of the system (error, warning, notification) – how loud and which ones is up to its sound theme. The same sound comes every few seconds at most; the attempts to rebuild a lost connection by itself do not sound one by one.",
+        ["SettingBellSound"] = "Play the notification sound of the system",
+        ["SettingBellTaskbar"] = "Highlight the window in the panel of the desktop while it is not in front",
+        ["SettingBellHint"] = "With none of the three the bell stays silent. The desktop notification for it is switched further up. If a server rings without pause, sound and flashing come every few seconds at most.",
+        ["SettingTerminalNoticesHint"] = "A program can send a message with text (OSC 9, OSC 777). It marks the tab and appears as a desktop notification while the window is not in front – with the name of the server in front, and at most every few seconds, together with the bell. The desktop notification for it is switched further up.",
+        ["SettingTransferPreserveHint"] = "Transferred files keep their modification time; when uploading and from server to server also their permissions (not when downloading). “Skip what has the same size” and “Sync folder” then require “same age” where the time arrives and the server names it to the second; elsewhere “not older” still applies. Over FTP the time only goes along where the server knows MFMT (not vsftpd). Applies to transfers that start afterwards.",
+        ["SettingServerAlertsHint"] = "Applies to sessions that are open. For this NexusSSH measures all open SSH sessions in the background – otherwise only the tab whose values are visible. The notice appears under “Problems” and also as a desktop notification when the window is not in front.",
+        ["EditorHint"] = "Empty = the first editor that is found (such as gnome-text-editor or kate); otherwise a name or a full path. The file is fetched, opened, and sent back every time you save.",
+        ["AlreadyRunning"] = "NexusSSH is already running but does not respond.\n\nWait a moment, then start it again. If that does not help, end the process nexusssh in the system monitor.",
     };
 }

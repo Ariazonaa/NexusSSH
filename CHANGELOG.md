@@ -2,6 +2,117 @@
 
 Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES.md).
 
+## 0.8.0 – 2026-12-10
+
+- **Linux version (preview):** NexusSSH now runs on Linux too – x64 and ARM64, as a `.tar.gz` archive, a `.deb` and an
+  `.rpm` package. Terminal (WebKitGTK), SFTP browser with transfers and the editor, server stats, tunnels, split terminals,
+  the local terminal, saved commands, extensions and plugins, AI access over MCP and the keyring of the desktop (Secret
+  Service) work as on Windows. Tested on Debian 13 (GNOME, Plasma, Xfce, sway), Ubuntu 26.04, Fedora 44 and a Raspberry Pi 5.
+  It is a preview: please report what does not work. Not yet on Linux: dragging files out of the app, per-app zoom, the
+  PuTTY/WinSCP registry import, serial ports and the in-app installer (the update notice opens the release page)
+- **Linux packages and update notice:** Linux releases ship as a `.tar.gz` archive (with `install.sh` and `uninstall.sh`
+  for `~/.local`, leaving the data folder untouched) and a `.deb` package. When a newer version is available, the update
+  notice on Linux opens the release page
+- **Linux – extensions, plugins, AI access (MCP) and layout:** add extension packages (`.nxext`) and plugins (`.nxplugin`)
+  with a preview, save your own settings and commands as a package ("Save as package"), and connect AI tools via MCP over
+  a private Unix socket. Settings now also offer the compact layout and subtle fade-in transitions
+- **Linux `.rpm` packages:** Fedora and openSUSE (x86_64 and aarch64) install NexusSSH with `sudo dnf install ./nexusssh-….rpm`
+  or zypper, including its dependencies
+- **Linux:** each copy into the local column shows its own progress and can be cancelled on its own; copies use reflinks where the
+  file system supports them
+- **Linux:** the viewer shows PDF files page by page (through Poppler, which the packages recommend), with buttons and
+  Page Up/Page Down to turn pages
+- **Fixed (Linux):** a maximized window now fits the work area under fractional and text scaling
+- **Fixed (Linux):** dead keys no longer resend the typed line in the terminal on Debian
+- **Fixed (Linux):** the window is placed correctly when the work area starts at the top edge; links no longer open twice
+  with a slow portal; the splitter in "Two columns" works with the keyboard
+- **Fixed (Linux):** with animations on, panes such as the settings could stay partly invisible after fading in
+- **Fixed (Linux):** with a locked keyring after login, connecting asks only to unlock the keyring and then uses the saved
+  password, instead of showing both prompts at once
+- **Fixed (Linux):** a keyring created while the app is running (for example after an automatic login without one) can be
+  used at the next connection, without restarting the app
+- **Fixed (Linux):** with `ibus`, the app's own text fields support input methods such as Pinyin again for every language,
+  together with dead keys and Compose (dead keys used to be lost, so `ibus` was turned off in those fields)
+- **Smaller program**: the executable is about 6 MB smaller and starts faster
+- **Keep timestamps and permissions when transferring** (Settings → Transfers, off by default): files keep their
+  modification time in every direction, from server to server also their permissions; "skip what has the same size"
+  and folder sync then require the same age where the time arrives and the server names it to the second, elsewhere "not
+  older" as before. Over FTP where the server knows `MFMT` (not vsftpd or IIS). Saving from the editor sends only the
+  content, so the file on the server keeps its permissions
+- **Shell integration** (OSC 133): when the shell marks its commands, Ctrl+PgUp/PgDn jump to the previous and next
+  command, "Copy output of last command" (command palette) copies exactly that output, and a failed command gets a
+  red bar at the left edge. fish 4.0 and later does this by itself; Help → "Shell integration" has the lines for
+  bash and zsh. Only positions are kept, nothing that is typed
+- **Adjustable scrollback** (Settings → Terminal): how many lines each terminal keeps, from 1,000 to 500,000
+  (10,000 as before). Applies at once, also to open terminals. Above 50,000 lines the setting says how much memory a
+  full terminal needs
+- **Implicit FTPS uses the profile's connection settings:** the connect timeout and the address family (IPv4/IPv6)
+  now apply to implicit FTPS too, as they already did for plain FTP and explicit FTPS – made possible by our
+  contribution to suppaftp 13.1.0
+- **Changed:** a failed upload of a new file leaves its partial file (`.nexus-part`) on the server for "Retry"; removing the row removes only
+  what lies on this computer (an existing file is still written in place). A file named like another one's partial file is
+  left out of a folder, and the log says so
+- **Changed:** the host key question warns when the server is known with a key of another kind (as a replaced server
+  would look), and when it warns – also for a changed key – "Connect" works only after ticking "I understand"
+- **Changed:** questions that open by themselves (host key, password, "already exists", sync, excludes, a command of an AI
+  tool, attaching to tmux/screen) ignore keys and clicks for a short quiet moment, so typing meant for the terminal no
+  longer answers them
+- **Updated:** suppaftp 13.1.0, russh-sftp 4.0.0 (contains our fix for servers that answer with an unknown status
+  code; NexusSSH already worked around it)
+- **Changed:** confirmations you trigger yourself (delete, remove, leave the editor) accept the first click; only unexpected
+  prompts keep the short input pause
+- **Faster:** comparing two large files of the same size finds a difference near the end without reading everything first
+- **Fixed:** "Retry" could produce a file mixed from two versions when the source had changed with the same size and the
+  listing names times only roughly or not at all (FTP without `MLSD`, servers without SFTP), and between two servers; the
+  editor and the viewer now notice such a change, too, and copies and files dragged to Explorer no longer get 1970
+- **Fixed:** a terminal moved to its own window and back while it was busy could lose its history, stop after 1 MiB of
+  output or stay missing in the main window; a paused SSH or Telnet session could stand still for ever when typing or
+  resizing at the same time; after taking a terminal back the server could keep the wrong size
+- **Fixed:** a menu or the command palette could act on another tab than the one it was opened for (for instance when the
+  server ended the tab meanwhile); the palette now says so and waits a moment before Enter counts for the tab now active
+- **Fixed:** a file action with a question before it (delete, rename, upload, download, paste, …) could act on another
+  folder or another server when the folder or the connection changed while the question was open, and a download into the
+  local column could land in another local folder; transfers now go to the folder that was asked about, and what can no
+  longer be done is said
+- **Fixed:** a question of a server (password, host key, keyboard-interactive) now closes when its connection ends,
+  instead of staying open until answered
+- **Fixed:** two transfers to the same target at the same time (two downloads of one file, two uploads, a folder and a
+  file inside it) could write into one file and both report "completed" with mixed content; now the second one waits and then
+  ends with "written by another transfer" instead of overwriting what the first one brought ("Retry" leaves it out, too)
+- **Fixed:** "Send to server" between two tabs of one server in the same folder, or over two accounts or names of one
+  server, emptied the file and reported "completed"; likewise an upload whose local file lies on a share of the same
+  server. A file with the same content is now left as it is instead of being written onto itself (only its time
+  is set, unless timestamps are kept)
+- **Fixed:** after saving from the editor failed or was cancelled, the next save could overwrite a newer file on the server
+  without asking
+- **Fixed:** settings, open tabs and the window's place were saved only when the window closed, so a crash or the end of
+  the Windows session lost what changed since the start; they are now saved a moment after each change
+- **Fixed:** a `known_hosts` file that could not be read counted as empty, so a changed host key looked like a first
+  contact; now the question says "Host key cannot be checked" and names the file and why. A host name written in capitals
+  now finds the entries `ssh` wrote in lower case, and "line N" in the warning counts comment lines too
+- **Fixed:** a server known only by its RSA key (also from `~/.ssh/known_hosts`) that offered an Ed25519 key as well was
+  asked about as unknown
+- **Fixed:** a transfer from server to server was remembered as an upload, so "Retry" after a restart began from the start
+- **Fixed (Windows):** the image viewer now checks an image's dimensions before decoding it and shows a notice instead of
+  trying to load oversized images that could crash the app
+- **Fixed (Windows):** a detached terminal window now uses the cleaned tab title instead of raw text sent by the server
+- **Fixed (Windows):** keyboard shortcuts pressed in a detached terminal window are now filtered so they no longer act
+  unseen on the main window (for example switching or closing another tab)
+- **Fixed (Windows):** the built-in viewer editor no longer takes focus after loading while a connection prompt is open
+- **Fixed:** plugin output patterns could miss matching lines under heavy load when a regular expression took longer than
+  100 ms to prepare; the time limit is now one second
+- **Fixed:** a paused terminal no longer holds up file transfers, server stats, tunnels and keepalive on the same connection
+- **Fixed:** downloading a file while it is being uploaded can no longer end with a shortened file reported as complete
+- **Fixed:** keys typed right after opening the command palette no longer reach the shell while the terminal is busy
+- **Fixed:** settings written by a newer version keep their unknown fields; saving retries with growing pauses after errors
+- **Fixed:** copying a folder on an FTP server no longer sets a wrong folder time from an ambiguous listing
+- **Fixed:** moving a terminal to another window or pane while it prints a lot no longer loses output
+- **Fixed (Windows):** a crashed or hanging terminal page shows a "Reload" card instead of leaving the session stuck
+- **Fixed (Windows):** a dead key (`^`, `´`, `` ` ``) typed while a prompt that opened by itself was still ignoring input no
+  longer attaches to the first character typed afterwards (a password `demo` arrived as `^demo`)
+- **Fixed (Windows):** if the app hung for a moment just as a password prompt opened, keys typed meanwhile could land in the
+  password field once it caught up; the pause now counts from when a key was pressed
+
 ## 0.7.0 – 2026-11-23
 
 - **Plugins** (`.nxplugin`, Settings → Extensions): code as WebAssembly, run sealed off in the core without access to

@@ -58,6 +58,22 @@ public class TerminalNoticeTests
         Assert.Contains("/^(?:[1-9]|1[0-2])(?:;|$)/.test(data)", page, StringComparison.Ordinal);
     }
 
+    // Vorausgetipptes nach Strg+Umschalt+P (und anderen Kürzeln, die den Fokus aus dem Terminal nehmen) darf nicht in die Shell
+    // gehen, solange die Seite noch zurückhängt und die App den Fokus noch nicht übernommen hat.
+    [Fact]
+    public void Focus_leaving_shortcuts_hold_input_until_focus_leaves_or_returns()
+    {
+        var page = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Sources", "App", "Assets", "terminal", "terminal.js"));
+
+        Assert.Contains("const FOCUS_LEAVING_COMMANDS = new Set([", page, StringComparison.Ordinal);
+        Assert.Contains("'view.palette'", page, StringComparison.Ordinal);
+        Assert.Contains("'terminal.find'", page, StringComparison.Ordinal);
+        Assert.Contains("if (FOCUS_LEAVING_COMMANDS.has(shortcut.id))", page, StringComparison.Ordinal);
+        Assert.Contains("holdInput(term);", page, StringComparison.Ordinal);
+        Assert.Contains("if (inputHeld && data !== '\\x1b[O')", page, StringComparison.Ordinal);
+        Assert.Contains("window.addEventListener('blur', clearInputHold);", page, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_semicolon_in_the_text_stays_in_the_text()
     {

@@ -10,6 +10,7 @@ using NexusSSH.Core.Localization;
 using NexusSSH.Core.Services;
 using NexusSSH.Core.ViewModels;
 using Windows.Data.Pdf;
+using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using Windows.System;
@@ -26,6 +27,8 @@ public sealed partial class FileViewerView : UserControl
     private FileViewerViewModel? _viewer;
     private PdfDocument? _pdf;
     private uint _page;
+    private int _imageLoads;
+    private string? _imageProblem;
     private bool _filling;
 
     public FileViewerView()
@@ -52,7 +55,8 @@ public sealed partial class FileViewerView : UserControl
             _viewer.PropertyChanged -= OnViewerChanged;
         }
 
-        (_viewer, _pdf) = (viewer, null);
+        (_viewer, _pdf, _imageProblem) = (viewer, null, null);
+        _imageLoads++;
         if (viewer is not null)
         {
             viewer.PropertyChanged += OnViewerChanged;
@@ -74,7 +78,9 @@ public sealed partial class FileViewerView : UserControl
         }
 
         TitleText.Text = viewer.Title;
-        StatusText.Text = viewer.IsDirty ? $"{viewer.Status}  ·  {L.Get("ViewerUnsaved")}" : viewer.Status;
+        StatusText.Text = viewer.Mode == ViewerMode.Image && _imageProblem is { } imageProblem
+            ? imageProblem
+            : viewer.IsDirty ? $"{viewer.Status}  ·  {L.Get("ViewerUnsaved")}" : viewer.Status;
         BusyRing.IsActive = viewer.IsBusy;
         BackButton.Visibility = OnButton.Visibility = Ui.VisibleIf(viewer.ShowsPages && (viewer.CanGoBack || viewer.CanGoOn));
         BackButton.IsEnabled = viewer.CanGoBack && !viewer.IsBusy;
@@ -88,7 +94,7 @@ public sealed partial class FileViewerView : UserControl
         SaveButton.IsEnabled = viewer.IsDirty && !viewer.IsBusy;
 
         TextScroll.Visibility = Ui.VisibleIf(viewer.Mode is ViewerMode.Text or ViewerMode.Hex or ViewerMode.Loading or ViewerMode.Problem);
-        ImagePane.Visibility = Ui.VisibleIf(viewer.Mode is ViewerMode.Image or ViewerMode.Pdf);
+        ImagePane.Visibility = Ui.VisibleIf((viewer.Mode == ViewerMode.Image && _imageProblem is null) || viewer.Mode == ViewerMode.Pdf);
         PagePanel.Visibility = Ui.VisibleIf(viewer.Mode == ViewerMode.Pdf);
         Editor.Visibility = Ui.VisibleIf(viewer.IsEditing);
 
@@ -100,6 +106,7 @@ public sealed partial class FileViewerView : UserControl
 
             case nameof(FileViewerViewModel.Lines) when viewer.IsText:
             case nameof(FileViewerViewModel.HexText) when viewer.IsHex:
+            case nameof(FileViewerViewModel.LocalPath) when viewer.Mode == ViewerMode.Image:
                 ShowContent(viewer);
                 break;
         }
@@ -121,11 +128,18 @@ public sealed partial class FileViewerView : UserControl
                 _filling = true;
                 Editor.Text = viewer.EditText;
                 _filling = false;
-                Editor.Focus(FocusState.Programmatic);
+
+                // Die Datei kam erst eben an. Steht unterdessen ein Dialog davor oder wartet eine Anmeldung auf die nächste
+                // Rückfrage, bleibt der Fokus, wo er ist – was für sie getippt wird, stünde sonst in der Datei des Servers.
+                if (!App.Dialogs.IsLocked)
+                {
+                    Editor.Focus(FocusState.Programmatic);
+                }
+
                 break;
 
             case ViewerMode.Image when viewer.LocalPath is { } path:
-                ShowImage(path);
+                _ = ShowImageAsync(viewer, path);
                 break;
 
             case ViewerMode.Pdf when viewer.LocalPath is { } path:
@@ -182,12 +196,60 @@ public sealed partial class FileViewerView : UserControl
         _ => null,
     };
 
-    private void ShowImage(string path)
+    // Erst den Kopf lesen (Breite und Höhe, ohne zu dekodieren): Über den Grenzen aus Core wird das Bild nicht dekodiert.
+    private async Task ShowImageAsync(FileViewerViewModel viewer, string path)
     {
-        var bitmap = new BitmapImage();
-        bitmap.ImageFailed += (_, _) => StatusText.Text = L.Get("PreviewNotText");
-        bitmap.UriSource = new Uri(path);
-        ImageView.Source = bitmap;
+        var load = ++_imageLoads;
+        _imageProblem = null;
+        ImageView.Source = null;
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            using var stream = await file.OpenReadAsync();
+            var decoder = await BitmapDecoder.CreateAsync(stream);
+            if (load != _imageLoads || !ReferenceEquals(_viewer, viewer) || viewer.Mode != ViewerMode.Image)
+            {
+                return;
+            }
+
+            if (ViewerImageLimits.Problem(decoder.PixelWidth, decoder.PixelHeight) is { } problem)
+            {
+                ShowImageProblem(problem);
+                return;
+            }
+
+            stream.Seek(0);
+            var bitmap = new BitmapImage();
+            bitmap.ImageFailed += (_, _) =>
+            {
+                if (load == _imageLoads && ReferenceEquals(_viewer, viewer) && viewer.Mode == ViewerMode.Image)
+                {
+                    ShowImageProblem(L.Get("PreviewNotText"));
+                }
+            };
+            await bitmap.SetSourceAsync(stream);
+            if (load != _imageLoads || !ReferenceEquals(_viewer, viewer) || viewer.Mode != ViewerMode.Image)
+            {
+                return;
+            }
+
+            ImageView.Source = bitmap;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or ArgumentException or NotSupportedException or OutOfMemoryException)
+        {
+            if (load == _imageLoads && ReferenceEquals(_viewer, viewer) && viewer.Mode == ViewerMode.Image)
+            {
+                ShowImageProblem(L.Get("PreviewNotText"));
+            }
+        }
+    }
+
+    private void ShowImageProblem(string problem)
+    {
+        _imageProblem = problem;
+        ImageView.Source = null;
+        ImagePane.Visibility = Visibility.Collapsed;
+        StatusText.Text = problem;
     }
 
     // Ein PDF wird Seite für Seite zu einem Bild gerendert (Windows.Data.Pdf) – es läuft nichts aus der Datei.

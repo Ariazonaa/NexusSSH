@@ -93,7 +93,8 @@ public sealed class SshConfigImportTests
         Assert.Equal(@"Servers from C:\Users\me\.ssh\config. Checked ones are created as profiles.", import.Intro);
         Assert.Equal([false, true], import.Candidates.Select(candidate => candidate.IsSelected));
         Assert.Equal("ops@bastion.example.org  ·  already present", import.Candidates[0].Summary);
-        Assert.Equal("app@10.0.0.5:2222  ·  via bastion  ·  id_inner", import.Candidates[1].Summary);
+        // Agent Forwarding aus der Datei wird übernommen und steht deshalb da.
+        Assert.Equal("app@10.0.0.5:2222  ·  via bastion  ·  id_inner  ·  agent forwarding", import.Candidates[1].Summary);
         Assert.Equal(["inner"], import.SelectedAliases);
         Assert.True(import.CanImport);
     }

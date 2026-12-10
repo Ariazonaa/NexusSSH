@@ -13,10 +13,10 @@ public sealed class AppDataLocationTests
     {
         Assert.Equal(
             Path.Combine(@"C:\Users\x\AppData\Local", "NexusSSH"),
-            AppDataLocation.Resolve(null, @"C:\Users\x\AppData\Local"));
+            AppDataLocation.Resolve(null, @"C:\Users\x\AppData\Local", SystemKind.Windows));
         Assert.Equal(
             Path.Combine(@"C:\Users\x\AppData\Local", "NexusSSH"),
-            AppDataLocation.Resolve(string.Empty, @"C:\Users\x\AppData\Local"));
+            AppDataLocation.Resolve(string.Empty, @"C:\Users\x\AppData\Local", SystemKind.Windows));
     }
 
     [Fact]

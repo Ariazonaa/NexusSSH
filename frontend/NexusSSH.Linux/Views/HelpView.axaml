@@ -1,0 +1,167 @@
+<!--
+    Die Hilfe als eigene Seite über den Bereichen, wie unter Windows (ShellViewModel.IsHelpOpen): was die laufende Version neu kann, die
+    wichtigsten Handgriffe und die Tastenkürzel, wie sie gerade gelten (HelpContent in Core). Geöffnet über die Palette, mit dem Kürzel
+    der Tastenkürzel (dann bei ihnen) oder von selbst nach einem Update; geschlossen mit × oder Esc. Jeder Abschnitt ist eine Liste: Die
+    Pfeiltasten gehen Zeile für Zeile, eine Sprachausgabe liest jede ganz vor, Strg+C kopiert sie.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.HelpView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:services="using:NexusSSH.Core.Services"
+    xmlns:sys="using:System"
+    Background="{DynamicResource CardBackgroundBrush}">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.title">
+            <Setter Property="Margin" Value="0,8,0,0" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.secondary">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style Selector="Border.section">
+            <Setter Property="Padding" Value="8" />
+            <Setter Property="Background" Value="{DynamicResource RaisedBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
+        </Style>
+        <Style Selector="Border.section ListBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+        </Style>
+        <Style Selector="Border.section ListBoxItem">
+            <Setter Property="Padding" Value="8,6" />
+        </Style>
+    </UserControl.Styles>
+    <DockPanel>
+        <!--  Kopf: Titel, rechts schließen  -->
+        <Border
+            Padding="24,8,8,8"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="0,0,0,1"
+            DockPanel.Dock="Top">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock
+                    VerticalAlignment="Center"
+                    AutomationProperties.HeadingLevel="1"
+                    FontSize="20"
+                    FontWeight="SemiBold"
+                    Text="{loc:Loc Key=HelpTitle}" />
+                <Button
+                    x:Name="HelpCloseButton"
+                    Grid.Column="1"
+                    Width="32"
+                    Height="32"
+                    AutomationProperties.Name="{loc:Loc Key=CloseHelp}"
+                    Theme="{StaticResource TitleButtonStyle}"
+                    ToolTip.Tip="{loc:Loc Key=CloseHelp}">
+                    <Path
+                        Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"
+                        Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1.2" />
+                </Button>
+            </Grid>
+        </Border>
+
+        <ScrollViewer x:Name="HelpScroll">
+            <StackPanel
+                MaxWidth="760"
+                Margin="24,12,24,24"
+                HorizontalAlignment="Left"
+                Spacing="10">
+
+                <!--  Was die laufende Version neu kann; unter Linux steht dort nur, was es hier gibt – ist es nichts, fehlt der Abschnitt  -->
+                <TextBlock
+                    x:Name="NewsTitle"
+                    AutomationProperties.HeadingLevel="2"
+                    Classes="title" />
+                <Border x:Name="NewsSection" Classes="section">
+                    <ListBox x:Name="NewsList">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel />
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="sys:String">
+                                <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
+
+                <!--  Die wichtigsten Handgriffe  -->
+                <TextBlock
+                    AutomationProperties.HeadingLevel="2"
+                    Classes="title"
+                    Text="{loc:Loc Key=HelpTopicsTitle}" />
+                <Border Classes="section">
+                    <ListBox x:Name="TopicList" AutomationProperties.Name="{loc:Loc Key=HelpTopicsTitle}">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel />
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="services:HelpTopic">
+                                <StackPanel Spacing="2">
+                                    <TextBlock
+                                        FontWeight="SemiBold"
+                                        Text="{Binding Title}"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Classes="secondary"
+                                        Text="{Binding Text}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Border>
+
+                <!--  Die Tastenkürzel, wie sie gerade gelten  -->
+                <TextBlock
+                    x:Name="ShortcutsTitle"
+                    AutomationProperties.HeadingLevel="2"
+                    Classes="title"
+                    Text="{loc:Loc Key=HelpShortcutsTitle}" />
+                <Border Classes="section">
+                    <StackPanel Spacing="8">
+                        <TextBlock
+                            Margin="8,4,8,0"
+                            Classes="secondary"
+                            FontSize="12"
+                            Text="{loc:Loc Key=HelpShortcutsHint}"
+                            TextWrapping="Wrap" />
+                        <Button
+                            x:Name="SaveShortcutsButton"
+                            Margin="8,0"
+                            Content="{loc:Loc Key=HelpShortcutsSave}" />
+                        <ListBox x:Name="ShortcutList" AutomationProperties.Name="{loc:Loc Key=HelpShortcutsTitle}">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="services:HelpShortcut">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                                        <TextBlock
+                                            Grid.Column="1"
+                                            Classes="secondary"
+                                            FontFamily="{StaticResource MonoFont}"
+                                            Text="{Binding Keys}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

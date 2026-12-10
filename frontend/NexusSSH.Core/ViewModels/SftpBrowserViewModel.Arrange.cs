@@ -37,27 +37,27 @@ public sealed partial class SftpBrowserViewModel
     }
 
     /// <summary>Die Namen des Vorgemerkten, die es im angezeigten Verzeichnis schon gibt – danach fragt die Oberfläche.</summary>
-    public IReadOnlyList<string> PasteConflicts()
-        => SameFolder() ? [] : ExistingNames(_held.Select(RemotePath.Name));
+    public IReadOnlyList<string> PasteConflicts(FilesPlace? at = null)
+        => SameFolder(at) ? [] : ExistingNames(_held.Select(RemotePath.Name), at);
 
     /// <summary>
     /// Fügt das Vorgemerkte ins angezeigte Verzeichnis ein. Im selben Verzeichnis entsteht beim Kopieren eine
     /// Kopie mit eigenem Namen; Verschieben an Ort und Stelle tut nichts. Was am Ziel schon liegt, wird nur mit
     /// <paramref name="replace"/> ersetzt – sonst bleibt es, und der Eintrag wird ausgelassen.
     /// </summary>
-    public async Task<bool> PasteAsync(bool replace = false)
+    public async Task<bool> PasteAsync(bool replace = false, FilesPlace? at = null)
     {
-        if (_held.Count == 0 || (HeldIsCut && SameFolder()))
+        if (_held.Count == 0 || (HeldIsCut && SameFolder(at)))
         {
             return false;
         }
 
-        var taken = _all.Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
+        var (folder, taken) = (FolderOf(at), TakenNames(at));
         var pairs = new List<(string From, string To)>();
         foreach (var source in _held)
         {
             var name = RemotePath.Name(source);
-            if (SameFolder())
+            if (SameFolder(at))
             {
                 name = RenamePlan.CopyName(name, taken);
                 taken.Add(name);
@@ -67,7 +67,7 @@ public sealed partial class SftpBrowserViewModel
                 continue;
             }
 
-            pairs.Add((source, RemotePath.Combine(CurrentPath, name)));
+            pairs.Add((source, RemotePath.Combine(folder, name)));
         }
 
         var moving = HeldIsCut;
@@ -100,8 +100,9 @@ public sealed partial class SftpBrowserViewModel
     /// Benennt mehrere Einträge um, wie <see cref="RenamePlan"/> es errechnet hat. Tauschen Einträge ihre Namen
     /// (a→b, b→a), geht es über Zwischennamen – sonst stünde der zweite dem ersten im Weg.
     /// </summary>
-    public async Task<bool> RenameManyAsync(IReadOnlyList<(string From, string To)> names)
+    public async Task<bool> RenameManyAsync(IReadOnlyList<(string From, string To)> names, FilesPlace? at = null)
     {
+        var folder = FolderOf(at);
         var changes = names.Where(pair => pair.From != pair.To).ToList();
         if (changes.Count == 0)
         {
@@ -122,7 +123,7 @@ public sealed partial class SftpBrowserViewModel
             steps.AddRange(changes);
         }
 
-        var pairs = steps.Select(step => (RemotePath.Combine(CurrentPath, step.From), RemotePath.Combine(CurrentPath, step.To))).ToList();
+        var pairs = steps.Select(step => (RemotePath.Combine(folder, step.From), RemotePath.Combine(folder, step.To))).ToList();
         var completed = new List<(string From, string To)>();
         var done = await ChangeAsync(async files =>
         {
@@ -235,7 +236,7 @@ public sealed partial class SftpBrowserViewModel
         }
     }
 
-    private bool SameFolder() => _held.Count > 0 && _held.All(path => RemotePath.Parent(path) == CurrentPath);
+    private bool SameFolder(FilesPlace? at) => _held.Count > 0 && _held.All(path => RemotePath.Parent(path) == FolderOf(at));
 
     private void Remember(IReadOnlyList<(string From, string To)> pairs)
     {

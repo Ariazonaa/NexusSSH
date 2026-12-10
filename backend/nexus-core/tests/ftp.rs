@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use common::Fixture;
 use nexus_core::secrets::{SecretStore, password_key};
-use nexus_testserver::{FtpOptions, Options, start_ftp};
+use nexus_testserver::{FtpOptions, Options, TimeSetting, start_ftp};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
@@ -74,6 +74,11 @@ impl Ftp {
             latin1,
             forgets_restart,
             ipv6,
+            mfmt: TimeSetting::Sets,
+            dated_list: false,
+            silent_feat: false,
+            undated_mlsd: false,
+            ..FtpOptions::default()
         })
     }
 
@@ -362,6 +367,71 @@ fn ftp_reads_parts_writes_files_and_transfers_folders() {
         std::fs::read(here.join("down").join("up").join("b.bin")).unwrap(),
         content
     );
+}
+
+/// Mit `preserve` behält eine Datei über FTP ihre Zeit: hinauf über `MFMT` (der Testserver kennt es wie ProFTPD),
+/// herunter aus der Liste (`MLSD` nennt die Sekunde). Ohne den Wunsch schickt der Kern kein `MFMT`.
+#[test]
+fn over_ftp_a_preserved_time_goes_up_with_mfmt_and_comes_down_from_the_list() {
+    const THEN: u64 = 1_700_000_000;
+    let ftp = Ftp::start(None, false);
+    ftp.fixture
+        .secrets
+        .set(&password_key(&ftp.profile), "demo", "geheim")
+        .unwrap();
+    ftp.open(1);
+    assert_eq!(ftp.connected()["state"], "connected");
+    let time_of = |path: &std::path::Path| {
+        std::fs::metadata(path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let aged = |path: &std::path::Path, seconds: u64| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
+    };
+    let finished = |transfer: u64| {
+        ftp.fixture.recorder.find("the end of the transfer", |event| {
+            event["event"] == "transfer.state"
+                && event["transfer"] == transfer
+                && matches!(event["state"].as_str(), Some("completed" | "failed" | "cancelled"))
+        })
+    };
+
+    let here = ftp.fixture.directory.join("local");
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::write(here.join("kept.txt"), "kept").unwrap();
+    aged(&here.join("kept.txt"), THEN);
+    std::fs::write(here.join("plain.txt"), "plain").unwrap();
+    aged(&here.join("plain.txt"), THEN);
+    for (transfer, name, preserve) in [(1, "kept.txt", true), (2, "plain.txt", false)] {
+        ftp.fixture.ok(json!({
+            "op": "transfer.start", "transfer": transfer, "session": 1, "direction": "upload",
+            "local": here.join(name).display().to_string(), "remote": "/", "preserve": preserve,
+        }));
+        assert_eq!(finished(transfer)["state"], "completed");
+    }
+    assert_eq!(time_of(&ftp.remote.join("kept.txt")), THEN);
+    assert!(time_of(&ftp.remote.join("plain.txt")) > THEN + 1_000_000);
+
+    // Herunter: Die Zeit nennt die Liste des Servers.
+    aged(&ftp.remote.join("readme.txt"), THEN + 3_600);
+    let down = here.join("down");
+    std::fs::create_dir_all(&down).unwrap();
+    ftp.fixture.ok(json!({
+        "op": "transfer.start", "transfer": 3, "session": 1, "direction": "download",
+        "local": down.display().to_string(), "remote": "/readme.txt", "preserve": true,
+    }));
+    assert_eq!(finished(3)["state"], "completed");
+    assert_eq!(time_of(&down.join("readme.txt")), THEN + 3_600);
 }
 
 /// Über IPv6 gibt es kein `PASV` (RFC 2428) – IIS lehnt es ab, und jede Liste scheiterte (gefunden 2026-10-15).
@@ -856,6 +926,11 @@ fn a_firewall_that_drops_the_active_data_connection_is_named_as_the_reason() {
         latin1: false,
         forgets_restart: false,
         ipv6: false,
+        mfmt: TimeSetting::Sets,
+        dated_list: false,
+        silent_feat: false,
+        undated_mlsd: false,
+        ..FtpOptions::default()
     });
     ftp.fixture
         .secrets
@@ -984,11 +1059,14 @@ fn a_real_ftp_server_lists_takes_and_returns_files() {
     };
     let names = |path: &str| -> Vec<String> { entries(path).into_iter().map(|entry| entry.0).collect() };
     let finished = |transfer: u64| {
-        fixture.recorder.find("the end of the transfer", |event| {
-            event["event"] == "transfer.state"
-                && event["transfer"] == transfer
-                && matches!(event["state"].as_str(), Some("completed" | "failed" | "cancelled"))
-        })
+        let patience = common::patience().max(std::time::Duration::from_secs(120));
+        fixture
+            .recorder
+            .find_within(patience, "the end of the transfer", |event| {
+                event["event"] == "transfer.state"
+                    && event["transfer"] == transfer
+                    && matches!(event["state"].as_str(), Some("completed" | "failed" | "cancelled"))
+            })
     };
 
     // Was im Ordner des Benutzers liegt – zum Ansehen, wie der Server Namen, Größen und Arten nennt.
@@ -1060,6 +1138,28 @@ fn a_real_ftp_server_lists_takes_and_returns_files() {
     assert_eq!(listed[0].1["size"], 2_500_000, "{}", listed[0].1);
     assert_eq!(names(&format!("{work}/up/sub dir")), ["größe.txt"]);
 
+    // Die Zeit erhalten (`preserve`): Der Transfer wird überall fertig – auch wo der Server `MFMT` nicht kennt
+    // (vsftpd). Mit `NEXUS_REAL_FTP_MFMT` muss die Liste danach die Zeit der Quelle nennen.
+    const THEN: u64 = 1_700_000_000;
+    std::fs::write(here.join("alt.txt"), "alt").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(here.join("alt.txt"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(THEN))
+        .unwrap();
+    fixture.ok(json!({
+        "op": "transfer.start", "transfer": 9, "session": 1, "direction": "upload",
+        "local": here.join("alt.txt").display().to_string(), "remote": work, "preserve": true,
+    }));
+    assert_eq!(finished(9)["state"], "completed");
+    let alt = entries(&work).into_iter().find(|entry| entry.0 == "alt.txt").unwrap().1;
+    println!("Mit erhaltener Zeit: {alt}");
+    if variable("NEXUS_REAL_FTP_MFMT").is_some() {
+        assert_eq!(alt["modified"], THEN, "{alt}");
+    }
+    done(json!({ "op": "sftp.delete", "path": format!("{work}/alt.txt") }));
+
     std::fs::create_dir_all(here.join("down")).unwrap();
     fixture.ok(json!({
         "op": "transfer.start", "transfer": 2, "session": 1, "direction": "download",
@@ -1083,8 +1183,142 @@ fn a_real_ftp_server_lists_takes_and_returns_files() {
         b""
     );
 
+    // Zwanzig Dateien verschiedenen Alters, dreimal mit erhaltener Zeit und „gleich groß überspringen“ – das dritte
+    // Mal in einer neuen Verbindung, die noch nichts gemessen hat: Nach dem ersten Lauf geht keine mehr.
+    let site = here.join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    for index in 0..20 {
+        let path = site.join(format!("{index:02}.txt"));
+        std::fs::write(&path, "x".repeat(1_000)).unwrap();
+        let age = (600.0 * 1.85_f64.powi(index)).min(260_000_000.0) as u64 + 37;
+        let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+    let run = |transfer: u64, session: u64, direction: &str, local: &std::path::Path, remote: &str| {
+        fixture.ok(json!({
+            "op": "transfer.start", "transfer": transfer, "session": session, "direction": direction,
+            "local": local.display().to_string(), "remote": remote, "keep": "same", "preserve": true,
+        }));
+        let end = finished(transfer);
+        assert_eq!(end["state"], "completed", "{end}");
+        (end["total"].as_u64().unwrap() - end["resumed"].as_u64().unwrap_or(0)) / 1_000
+    };
+    let again = here.join("again");
+    std::fs::create_dir_all(&again).unwrap();
+    let there = format!("{work}/site");
+    let (first, second) = (run(20, 1, "upload", &site, &work), run(21, 1, "upload", &site, &work));
+    let (down, down_again) = (
+        run(22, 1, "download", &again, &there),
+        run(23, 1, "download", &again, &there),
+    );
+    fixture.ok(json!({ "op": "session.open", "session": 2, "profile_id": profile, "cols": 80, "rows": 24 }));
+    fixture.recorder.find("the second connection", |event| {
+        event["event"] == "session.state" && event["session"] == 2 && event["state"] == "connected"
+    });
+    let third = run(24, 2, "upload", &site, &work);
+    let tree = sftp(json!({ "op": "sftp.tree", "path": there, "exact_times": true }));
+    println!("Wie die Zeiten verglichen werden: {}", tree["tree"][1]);
+    println!(
+        "Dateien je Lauf: hinauf {first}, zweiter {second}, neue Verbindung {third}; herunter {down}, zweiter {down_again}"
+    );
+
+    // Ein Download wird mittendrin angehalten und geht weiter: Ob die Datei dort noch dieselbe ist, sagt `MLSD` oder, wo es
+    // nur `LIST` gibt, `MDTM`.
+    let content: Vec<u8> = (0..8 * 1024 * 1024u32).map(|index| (index % 251) as u8).collect();
+    std::fs::write(here.join("big.bin"), &content).unwrap();
+    let transfer = |transfer: u64, direction: &str, local: &std::path::Path, remote: &str, resume: Option<u64>| {
+        let mut request = json!({
+            "op": "transfer.start", "transfer": transfer, "session": 1, "direction": direction,
+            "local": local.display().to_string(), "remote": remote,
+        });
+        if let Some(resume) = resume {
+            request["resume"] = json!(resume);
+        }
+        fixture.ok(request);
+    };
+    let big = format!("{work}/big.bin");
+    transfer(30, "upload", &here.join("big.bin"), &work, None);
+    assert_eq!(finished(30)["state"], "completed");
+    let resumed = here.join("resumed");
+    std::fs::create_dir_all(&resumed).unwrap();
+    fixture.ok(json!({ "op": "transfer.limit", "bytes_per_second": 3 * 1024 * 1024 }));
+    transfer(31, "download", &resumed, &big, None);
+    fixture.recorder.find("so many bytes", |event| {
+        event["event"] == "transfer.state"
+            && event["transfer"] == 31
+            && event["bytes"].as_u64().is_some_and(|bytes| bytes > 2 * 1024 * 1024)
+    });
+    fixture.ok(json!({ "op": "transfer.suspend" }));
+    let halted = finished(31);
+    assert_eq!(halted["state"], "failed", "{halted}");
+    fixture.ok(json!({ "op": "transfer.limit", "bytes_per_second": 0 }));
+    transfer(32, "download", &resumed, &big, halted["bytes"].as_u64());
+    let end = finished(32);
+    assert_eq!(
+        end["state"],
+        "completed",
+        "{end} {:?}",
+        fixture.recorder.all("core.warning")
+    );
+    println!("Fortgesetzt ab: {}", end["resumed"]);
+    assert!(std::fs::read(resumed.join("big.bin")).unwrap() == content);
+
+    // Kopieren am Server: die Zeit der Quelle, wo der Server Zeiten annimmt, sonst die von jetzt – nie 1970.
+    done(json!({ "op": "sftp.copy", "pairs": [{ "from": big, "to": format!("{work}/copy.bin") }] }));
+    let copied = entries(&work)
+        .into_iter()
+        .find(|entry| entry.0 == "copy.bin")
+        .unwrap()
+        .1;
+    println!("Kopie: {copied}");
+    assert!(copied["modified"].as_u64().unwrap() > 1_700_000_000, "{copied}");
+
+    // Mit `NEXUS_REAL_FTP_MANY`: was ein Ordner mit so vielen Dateien kostet, hinauf, herunter und beides noch einmal.
+    if let Some(many) = variable("NEXUS_REAL_FTP_MANY").and_then(|many| many.parse::<u64>().ok()) {
+        let folder = here.join("many");
+        std::fs::create_dir_all(&folder).unwrap();
+        for index in 0..many {
+            let path = folder.join(format!("{index:03}.txt"));
+            std::fs::write(&path, "x".repeat(1_000)).unwrap();
+            let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(7_200 + index * 26_000);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        }
+        let (into, there) = (here.join("many-down"), format!("{work}/many"));
+        std::fs::create_dir_all(&into).unwrap();
+        for (number, direction, local, remote) in [
+            (40, "upload", &folder, &work),
+            (41, "upload", &folder, &work),
+            (42, "download", &into, &there),
+            (43, "download", &into, &there),
+        ] {
+            eprintln!("== {direction} {number}");
+            let started = std::time::Instant::now();
+            let files = run(number, 1, direction, local, remote);
+            println!(
+                "{many} Dateien, {direction}: {files} übertragen, {:?}",
+                started.elapsed()
+            );
+        }
+    }
+
     // Aufräumen: der ganze Ordner samt Inhalt.
     done(json!({ "op": "sftp.delete", "path": work }));
     let own = work.rsplit('/').next().unwrap().to_owned();
     assert!(!names(&directory).contains(&own));
+
+    assert_eq!((first, second, third, down, down_again), (20, 0, 0, 20, 0));
+    assert!(
+        end["resumed"].as_u64().is_some_and(|from| from > 2 * 1024 * 1024),
+        "{end}"
+    );
 }

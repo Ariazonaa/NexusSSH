@@ -45,8 +45,8 @@ public static class RouteTrace
             && host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':' or '_' or '%' || (c > 127 && char.IsLetterOrDigit(c)));
 
     /// <summary>Programm und Argumente für diesen Rechner. Ohne Namensauflösung der Stationen – das wäre langsam.</summary>
-    public static (string Program, IReadOnlyList<string> Arguments) Command(string host)
-        => OperatingSystem.IsWindows()
+    public static (string Program, IReadOnlyList<string> Arguments) Command(string host, SystemKind? system = null)
+        => (system ?? HostSystem.Current) == SystemKind.Windows
             ? ("tracert", ["-d", "-h", MaxHops.ToString(System.Globalization.CultureInfo.InvariantCulture), "-w", "1000", host])
             : ("traceroute", ["-n", "-m", MaxHops.ToString(System.Globalization.CultureInfo.InvariantCulture), "-w", "1", host]);
 
@@ -55,7 +55,9 @@ public static class RouteTrace
     /// <paramref name="ended"/> das Ende – mit <c>null</c>, wenn das Programm lief, sonst mit dem Grund, warum es
     /// nicht startete. Liefert etwas zum Abbrechen.
     /// </summary>
-    public static IDisposable Start(string host, Action<string> line, Action<string?> ended)
+    /// <param name="system">Das System, dessen Werkzeug gestartet wird; sonst das laufende.</param>
+    /// <param name="find">Findet unter Linux das Programm; sonst <see cref="ProgramFinder.Find"/>.</param>
+    public static IDisposable Start(string host, Action<string> line, Action<string?> ended, SystemKind? system = null, Func<string, string?>? find = null)
     {
         if (!IsHostName(host))
         {
@@ -63,7 +65,19 @@ public static class RouteTrace
             return new Running(null);
         }
 
-        var (program, arguments) = Command(host);
+        var (program, arguments) = Command(host, system);
+        if ((system ?? HostSystem.Current) != SystemKind.Windows)
+        {
+            // Ein bloßer Name käme zuerst aus dem aktuellen Ordner.
+            if ((find ?? ProgramFinder.Find)(program) is not { } found)
+            {
+                ended($"{program} is not installed");
+                return new Running(null);
+            }
+
+            program = found;
+        }
+
         var start = new ProcessStartInfo(program)
         {
             UseShellExecute = false,

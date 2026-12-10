@@ -22,6 +22,8 @@ use russh_sftp::client::SftpSession;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::Notify;
 
+use crate::times::Times;
+
 /// Die Art einer Antwort mit Namen im SFTP-Protokoll.
 const FXP_NAME: u8 = 104;
 
@@ -46,6 +48,10 @@ pub(crate) struct Meter {
     grew: Notify,
     few: std::sync::atomic::AtomicBool,
     by_commands: std::sync::atomic::AtomicBool,
+    /// Was die Sitzung über die Zeiten ihrer Dateien weiß.
+    times: Arc<Times>,
+    /// Hinter einem Dateizugriff über Befehle: die Verbindung, die sie ausführt.
+    link: OnceLock<Weak<crate::session::Link>>,
     /// Wie viele gerade Inhalte über die Sitzung bewegen ([`patient`]).
     moving: Mutex<usize>,
 }
@@ -162,6 +168,19 @@ impl Meter {
     /// kostet einen Befehl auf dem Server, und die Befehle laufen einer nach dem anderen.
     pub(crate) fn mark_by_commands(&self) {
         self.by_commands.store(true, Ordering::Relaxed);
+    }
+
+    /// Die Verbindung hinter einem Dateizugriff über Befehle ([`crate::shellfs`]).
+    pub(crate) fn link(&self) -> Option<Arc<crate::session::Link>> {
+        self.link.get()?.upgrade()
+    }
+
+    pub(crate) fn set_link(&self, link: &Arc<crate::session::Link>) {
+        let _ = self.link.set(Arc::downgrade(link));
+    }
+
+    pub(crate) fn times(&self) -> &Arc<Times> {
+        &self.times
     }
 
     /// Ob [`Meter::mark_by_commands`] gilt.
@@ -388,7 +407,15 @@ pub(crate) struct Counted<S> {
 /// Hängt den Zähler unter einen Strom, auf dem gleich eine SFTP-Sitzung entsteht. Den Zähler bekommt die Sitzung
 /// danach mit [`attach`].
 pub(crate) fn counted<S>(inner: S) -> (Counted<S>, Arc<Meter>) {
-    let meter = Arc::new(Meter::default());
+    counted_with(inner, Arc::default())
+}
+
+/// Wie [`counted`], und die Sitzung weiß über die Zeiten ihrer Dateien, was `times` weiß.
+pub(crate) fn counted_with<S>(inner: S, times: Arc<Times>) -> (Counted<S>, Arc<Meter>) {
+    let meter = Arc::new(Meter {
+        times,
+        ..Meter::default()
+    });
     let stream = Counted {
         inner,
         scan: Scan::Length { got: [0; 4], have: 0 },

@@ -81,4 +81,21 @@ public sealed class SettingsDefaultsTests
     [InlineData(null, "x", false)]
     public void The_search_wants_every_word_and_ignores_case_and_accents(string? text, string query, bool expected)
         => Assert.Equal(expected, SettingsSearch.Matches(text, query));
+
+    // Hell/dunkel und die Titelleiste des Systems gibt es nur unter Linux; ihre Zeilen dort brauchen den Weg zurück wie jede andere.
+    [Fact]
+    public void The_look_and_the_title_bar_of_linux_are_marked_and_go_back()
+    {
+        var shell = TestShell.Create(out _, system: SystemKind.Linux);
+
+        shell.Settings.Theme = AppearanceChoice.Light;
+        shell.SystemTitleBar = true;
+
+        Assert.False(shell.IsDefaultSetting("Theme"));
+        Assert.False(shell.IsDefaultSetting("SystemTitleBar"));
+        Assert.True(shell.ResetSetting("Theme"));
+        Assert.True(shell.ResetSetting("SystemTitleBar"));
+        Assert.Equal(AppearanceChoice.Dark, shell.Settings.Theme);
+        Assert.False(shell.SystemTitleBar);
+    }
 }

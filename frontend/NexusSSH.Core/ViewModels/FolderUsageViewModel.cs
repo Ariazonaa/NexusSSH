@@ -35,7 +35,7 @@ public sealed partial class FolderUsageViewModel(IRemoteFileSystem files, string
     public bool CanGoUp => RemotePath.Parent(Path) is not null;
 
     [ObservableProperty]
-    public partial IReadOnlyList<UsageRow> Rows { get; private set; } = [];
+    public partial IReadOnlyList<UsageRow> Rows { get; private set; } = BindableList.Of<UsageRow>([]);
 
     [ObservableProperty]
     public partial bool IsBusy { get; private set; }
@@ -68,14 +68,11 @@ public sealed partial class FolderUsageViewModel(IRemoteFileSystem files, string
 
             // Ohne Zeile für das Verzeichnis selbst (der Server brach ab) gilt die Summe dessen, was er nannte.
             var total = Math.Max(own?.Bytes ?? 0, below.Sum(entry => entry.Bytes));
-            Rows =
-            [
-                .. below.Take(MaxRows).Select(entry =>
-                {
-                    var name = RemotePath.Name(entry.Path);
-                    return new UsageRow(entry.Path, Format.Visible(name), folders.Contains(name), entry.Bytes, total > 0 ? (double)entry.Bytes / total : 0);
-                }),
-            ];
+            Rows = BindableList.Of(below.Take(MaxRows).Select(entry =>
+            {
+                var name = RemotePath.Name(entry.Path);
+                return new UsageRow(entry.Path, Format.Visible(name), folders.Contains(name), entry.Bytes, total > 0 ? (double)entry.Bytes / total : 0);
+            }));
             Path = target;
             Summary = below.Count == 0 && own is null
                 ? L.Get("UsageNone")

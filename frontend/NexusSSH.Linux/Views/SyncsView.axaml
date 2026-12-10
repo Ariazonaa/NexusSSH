@@ -1,0 +1,71 @@
+<!--  Gemerkte Abgleiche – eine Seite der Startseite: lokaler Ordner und Ordner am Server, mit einem Klick erneut abgleichen.  -->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.SyncsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:settings="using:NexusSSH.Core.Settings"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <DockPanel>
+        <TextBlock
+            Margin="0,0,0,8"
+            AutomationProperties.HeadingLevel="1"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=SyncsTitle}"
+            Theme="{StaticResource PageTitleStyle}" />
+        <TextBlock
+            Margin="0,0,0,12"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=SyncsHint}"
+            Theme="{StaticResource PageHintStyle}" />
+        <ScrollViewer>
+            <ItemsControl
+                x:Name="SyncList"
+                MaxWidth="760"
+                HorizontalAlignment="Left"
+                AutomationProperties.Name="{loc:Loc Key=SyncsTitle}"
+                ItemsSource="{Binding SavedSyncs}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="settings:SavedSync">
+                        <Border MinWidth="520" Theme="{StaticResource RowStyle}">
+                            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                                <StackPanel VerticalAlignment="Center" Spacing="1">
+                                    <TextBlock Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                        Text="{Binding Summary, Converter={x:Static views:TabLooks.Visible}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="SyncRun"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.RunSyncName}}"
+                                    Content="{loc:Loc Key=SyncRun}"
+                                    Tag="{Binding}"
+                                    Theme="{StaticResource DraftButtonStyle}" />
+                                <Button
+                                    x:Name="SyncRename"
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.RenameName}}"
+                                    Content="{loc:Loc Key=Rename}"
+                                    Tag="{Binding}" />
+                                <Button
+                                    x:Name="SyncDelete"
+                                    Grid.Column="3"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.DeleteName}}"
+                                    Content="{loc:Loc Key=Delete}"
+                                    Tag="{Binding}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -60,6 +61,8 @@ public sealed class GitHubUpdateService(HttpClient http, string repository) : IU
 /// <summary>Der reine Teil: aus der Release-Antwort von GitHub ein <see cref="UpdateInfo"/> machen, wenn sie neuer ist.</summary>
 public static class UpdateCheck
 {
+    /// <summary>Öffentliches GitHub-Repo, dessen Releases die App auf eine neuere Version prüft. Einzige Stelle zum Ändern.</summary>
+    public const string Repository = "Ariazonaa/NexusSSH";
     /// <summary>
     /// <c>null</c>, wenn das JSON unlesbar ist, es ein Entwurf oder eine Vorabversion ist, oder die Version nicht
     /// neuer als <paramref name="current"/> ist.
@@ -111,6 +114,18 @@ public static class UpdateCheck
         return sha.Length == 64 && sha.All(char.IsAsciiHexDigitLower) ? new UpdateAsset(name, asset.Size, sha, url) : null;
     }
 
+    /// <summary>
+    /// Die Seite des Releases, die der Hinweis öffnet. Die Adresse stand in einer Antwort aus dem Netz: nur eine Seite unter den Releases
+    /// von <paramref name="repository"/> bei GitHub, über https am gewöhnlichen Port, ohne Anmeldedaten darin; sonst <c>null</c>.
+    /// </summary>
+    public static Uri? ReleasePage(UpdateInfo? update, string repository)
+        => update?.Url is { Length: > 0 } url
+            && Uri.TryCreate(url, UriKind.Absolute, out var page)
+            && page is { Scheme: "https", Host: "github.com", IsDefaultPort: true, UserInfo.Length: 0 }
+            && page.AbsolutePath.StartsWith($"/{repository}/releases/", StringComparison.Ordinal)
+                ? page
+                : null;
+
     /// <summary>Liest die Version aus einem Tag wie <c>v0.21.0</c> oder <c>0.21</c>; <c>null</c> ohne <c>X.Y</c> davor.</summary>
     public static Version? ParseVersion(string tag)
     {
@@ -132,6 +147,51 @@ public static class UpdateCheck
 
     // Auf drei Stellen bringen, damit der Vergleich nicht an einer gesetzten/nicht gesetzten Revision hängt.
     private static Version Normalize(Version v) => new(v.Major, v.Minor, Math.Max(v.Build, 0), 0);
+}
+
+/// <summary>
+/// Meldet ein Update von <paramref name="inner"/> nur, wenn <paramref name="hasPackage"/> am Release etwas für diese Fassung
+/// findet – ein Release ohne ihr Paket ist für sie kein Update (der Hinweis führte sonst zu einer Seite ohne Datei für sie).
+/// </summary>
+public sealed class PackagedUpdateService(IUpdateService inner, Func<UpdateInfo, bool> hasPackage) : IUpdateService
+{
+    public async Task<UpdateInfo?> CheckAsync(Version current, CancellationToken cancellationToken = default)
+        => await inner.CheckAsync(current, cancellationToken).ConfigureAwait(false) is { } update && hasPackage(update) ? update : null;
+}
+
+/// <summary>
+/// Die Archiv-, DEB- und RPM-Pakete aus <c>tools/package-linux.sh</c> für die jeweilige Architektur, mit Adresse
+/// unter <c>github.com/&lt;Repo&gt;/releases/download/&lt;Tag&gt;/</c>. Die Linux-Fassung
+/// installiert sich nicht selbst: Ihr Hinweis führt zur Seite des Releases, und das nur, wenn dort ein Paket für sie liegt. Das Setup
+/// für Windows (<see cref="UpdateSetup.Choose"/>) ist keins davon, und keins davon ist ein Setup.
+/// </summary>
+public static class LinuxPackages
+{
+    public static IReadOnlyList<UpdateAsset> In(UpdateInfo update, string repository, Architecture architecture)
+    {
+        (string Tar, string Deb, string Rpm)? names = architecture switch
+        {
+            Architecture.X64 => ("x64", "amd64", "x86_64"),
+            Architecture.Arm64 => ("arm64", "arm64", "aarch64"),
+            _ => null,
+        };
+        if (names is not { } arch || repository.Length == 0 || update.Tag.Length == 0 || update.Version.Length == 0)
+        {
+            return [];
+        }
+
+        var tarball = $"NexusSSH-{update.Version}-linux-{arch.Tar}.tar.gz";
+        var deb = $"nexusssh_{update.Version}_{arch.Deb}.deb";
+        var rpm = $"nexusssh-{update.Version}-1.{arch.Rpm}.rpm";
+        var prefix = $"https://github.com/{repository}/releases/download/{Uri.EscapeDataString(update.Tag)}/";
+        return
+        [
+            .. update.Assets.Where(asset =>
+                (asset.Name == tarball || asset.Name == deb || asset.Name == rpm)
+                && asset.Url.AbsoluteUri == prefix + asset.Name
+                && asset.Size is > 0 and <= UpdateSetup.MaxSize),
+        ];
+    }
 }
 
 /// <summary>Die Felder von <c>releases/latest</c>, die wir brauchen.</summary>

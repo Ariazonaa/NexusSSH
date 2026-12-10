@@ -277,6 +277,48 @@ fn without_sftp_whole_files_and_folders_are_transferred() {
     );
 }
 
+/// Ohne SFTP setzt `preserve` die Zeit über `touch -t` (in UTC). Herunter nennt `ls -l` bei alten Dateien nur den
+/// Tag – das prüft dieser Test nicht.
+#[test]
+fn without_sftp_a_preserved_time_is_set_with_touch() {
+    const THEN: u64 = 1_700_000_000;
+    let Some(shell) = Shell::connected() else {
+        return;
+    };
+    let here = shell.fixture.directory.join("local");
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::write(here.join("aged.txt"), "aged").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(here.join("aged.txt"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(THEN))
+        .unwrap();
+
+    shell.fixture.ok(json!({
+        "op": "transfer.start", "transfer": 1, "session": 1, "direction": "upload",
+        "local": here.join("aged.txt").display().to_string(), "remote": shell.home, "preserve": true,
+    }));
+    let up = shell.fixture.recorder.find_within(
+        common::patience().max(std::time::Duration::from_secs(120)),
+        "the end of the transfer",
+        |event| {
+            event["event"] == "transfer.state"
+                && event["transfer"] == 1
+                && matches!(event["state"].as_str(), Some("completed" | "failed" | "cancelled"))
+        },
+    );
+    assert_eq!(up["state"], "completed", "{up}");
+    let kept = std::fs::metadata(shell.local.join("aged.txt"))
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert_eq!(kept, THEN);
+}
+
 #[test]
 fn the_last_lines_of_a_log_file_come_oldest_first_and_only_from_a_plain_file() {
     let Some(shell) = Shell::connected() else {

@@ -92,7 +92,11 @@ public sealed record KeyChord(string Code, bool Shift = true)
 
 /// <summary>Ein Befehl der App, erreichbar über die Befehlspalette und – wenn er eines hat – sein Tastenkürzel.</summary>
 /// <param name="Listed">Ob er in der Palette steht (das Öffnen der Palette selbst steht dort nicht).</param>
-public sealed record ShellCommand(string Id, string Title, Action Run, KeyChord? Shortcut = null, Func<bool>? CanRun = null, bool Listed = true)
+/// <param name="Anywhere">
+/// Er hat mit der aktiven Sitzung nichts zu tun. Ohne das gilt er ihr, und ist sie unterdessen eine andere, führt die Palette
+/// ihn nicht aus (<see cref="CommandPalette"/>) – wer es bei einem neuen Befehl vergisst, ist auf der sicheren Seite.
+/// </param>
+public sealed record ShellCommand(string Id, string Title, Action Run, KeyChord? Shortcut = null, Func<bool>? CanRun = null, bool Listed = true, bool Anywhere = false)
 {
     public bool IsAvailable => CanRun?.Invoke() ?? true;
 }
@@ -103,10 +107,15 @@ public enum PaletteKind
     Tab,
     Command,
     Snippet,
+
+    /// <summary>Keine Zeile zum Ausführen: Die Palette sagt, warum eben nichts geschah.</summary>
+    Notice,
 }
 
 /// <summary>Eine Zeile der Befehlspalette (Spec §13, „Command Palette“).</summary>
-public sealed record PaletteItem(PaletteKind Kind, string Title, string Detail, string Shortcut, Action Run)
+/// <param name="ForSession">Sie gilt der Sitzung, für die die Palette aufging, und keiner anderen.</param>
+/// <param name="Id">Die Kennung des Befehls (<see cref="ShellCommand.Id"/>), wenn die Zeile einer ist; sonst <c>null</c>.</param>
+public sealed record PaletteItem(PaletteKind Kind, string Title, string Detail, string Shortcut, Action Run, bool ForSession = false, string? Id = null)
 {
     /// <summary>Titel und Einzelheit – Vorschlagslisten lesen das Screenreadern vor.</summary>
     public override string ToString() => Detail.Length > 0 ? $"{Title}, {Detail}" : Title;
@@ -165,14 +174,14 @@ public sealed partial class ShellViewModel
             {
                 foreach (var session in Sessions.Where(session => !ReferenceEquals(session, ActiveSession)))
                 {
-                    items.Add(new PaletteItem(PaletteKind.Tab, L.Get("CmdSwitchTo", session.Title), session.Profile.Address, string.Empty, () => ActiveSession = session));
+                    items.Add(new PaletteItem(PaletteKind.Tab, L.Get("CmdSwitchTo", session.Title), session.Profile.Address, string.Empty, () => ActiveSession = Sessions.Contains(session) ? session : ActiveSession));
                 }
             }
         }
 
         items.AddRange(Commands
             .Where(command => command is { Listed: true, IsAvailable: true })
-            .Select(command => new PaletteItem(PaletteKind.Command, command.Title, string.Empty, command.Shortcut?.Display ?? string.Empty, command.Run)));
+            .Select(command => new PaletteItem(PaletteKind.Command, command.Title, string.Empty, command.Shortcut?.Display ?? string.Empty, command.Run, ForSession: !command.Anywhere, Id: command.Id)));
 
         // Jede Shell, die der Kern fand, hat ihren eigenen Eintrag – sonst gäbe es nur die eine aus den Einstellungen.
         items.AddRange(LocalShells.Select(shell => new PaletteItem(
@@ -186,7 +195,7 @@ public sealed partial class ShellViewModel
         {
             foreach (var session in Sessions.Where(session => !ReferenceEquals(session, ActiveSession)))
             {
-                items.Add(new PaletteItem(PaletteKind.Command, L.Get("CmdSplitWith", session.Title), session.Profile.Address, string.Empty, () => SplitWith(session, sideBySide: true)));
+                items.Add(new PaletteItem(PaletteKind.Command, L.Get("CmdSplitWith", session.Title), session.Profile.Address, string.Empty, () => SplitWith(session, sideBySide: true), ForSession: true));
             }
         }
 
@@ -209,7 +218,8 @@ public sealed partial class ShellViewModel
                 L.Get("CmdSnippet", snippet.Name),
                 FirstLine(snippet.Text),
                 string.Empty,
-                () => RunSnippet(snippet))));
+                () => RunSnippet(snippet),
+                ForSession: true)));
         }
 
         var found = items.Where(item => words.All(word => Contains(item.Title, word) || Contains(item.Detail, word)));
@@ -265,16 +275,15 @@ public sealed partial class ShellViewModel
 
         var commands = new List<ShellCommand>
         {
-            new("view.palette", L.Get("CmdPalette"), () => Ask(UiRequest.FocusCommandBar), new KeyChord("KeyP"), Listed: false),
-            new("server.add", L.Get("CmdAddServer"), () => Ask(UiRequest.AddServer)),
-            new("server.import", L.Get("CmdImportSshConfig"), () => Ask(UiRequest.ImportSshConfig)),
-            new("server.refreshLinked", L.Get("CmdRefreshLinked"), () => RefreshLinkedProfiles()),
-            new("server.importSessions", L.Get("CmdImportSessions"), () => Ask(UiRequest.ImportSessions)),
-            new("server.importSessionFile", L.Get("CmdImportSessionFile"), () => Ask(UiRequest.ImportSessionFile)),
-            new("data.export", L.Get("CmdExportData"), () => Ask(UiRequest.ExportData)),
-            new("data.import", L.Get("CmdImportData"), () => Ask(UiRequest.ImportData)),
-            new("app.diagnostics", L.Get("CmdSaveDiagnostics"), () => Ask(UiRequest.SaveDiagnostics)),
-            new("transfers.log", L.Get("CmdTransferLog"), () => Ask(UiRequest.ShowTransferLog)),
+            new("view.palette", L.Get("CmdPalette"), () => Ask(UiRequest.FocusCommandBar), new KeyChord("KeyP"), Listed: false, Anywhere: true),
+            new("server.add", L.Get("CmdAddServer"), () => Ask(UiRequest.AddServer), Anywhere: true),
+            new("server.import", L.Get("CmdImportSshConfig"), () => Ask(UiRequest.ImportSshConfig), Anywhere: true),
+            new("server.refreshLinked", L.Get("CmdRefreshLinked"), () => RefreshLinkedProfiles(), Anywhere: true),
+            new("server.importSessionFile", L.Get("CmdImportSessionFile"), () => Ask(UiRequest.ImportSessionFile), Anywhere: true),
+            new("data.export", L.Get("CmdExportData"), () => Ask(UiRequest.ExportData), Anywhere: true),
+            new("data.import", L.Get("CmdImportData"), () => Ask(UiRequest.ImportData), Anywhere: true),
+            new("app.diagnostics", L.Get("CmdSaveDiagnostics"), () => Ask(UiRequest.SaveDiagnostics), Anywhere: true),
+            new("transfers.log", L.Get("CmdTransferLog"), () => Ask(UiRequest.ShowTransferLog), Anywhere: true),
             new("terminal.splitRight", L.Get("CmdSplitRight"), () => Split(sideBySide: true), new KeyChord("KeyE"), () => CanSplit),
             new("terminal.splitDown", L.Get("CmdSplitDown"), () => Split(sideBySide: false), new KeyChord("KeyO"), () => CanSplit),
             new("terminal.unsplit", L.Get("CmdUnsplit"), Unsplit, CanRun: () => ActiveSession is { IsSplit: true }),
@@ -295,17 +304,23 @@ public sealed partial class ShellViewModel
             new("terminal.save", L.Get("CmdSaveTerminal"), () => Ask(UiRequest.SaveTerminal), CanRun: HasSession),
             new("terminal.copyFormatted", L.Get("CmdCopyFormatted"), () => Ask(UiRequest.CopyFormatted), CanRun: HasSession),
             new("terminal.copyOneLine", L.Get("CmdCopyOneLine"), () => Ask(UiRequest.CopyOneLine), CanRun: HasSession),
+
+            // Shell-Integration: Die Shell markiert ihre Befehle (OSC 133). Strg+Bild↑/↓ ohne Umschalt – mit Umschalt
+            // verschieben sie den Tab; in einem Vollbildprogramm (mc, vim) lässt die Terminal-Seite sie durch.
+            new("terminal.previousCommand", L.Get("CmdPreviousCommand"), () => Ask(UiRequest.PreviousCommand), new KeyChord("PageUp", Shift: false), HasSession),
+            new("terminal.nextCommand", L.Get("CmdNextCommand"), () => Ask(UiRequest.NextCommand), new KeyChord("PageDown", Shift: false), HasSession),
+            new("terminal.copyLastOutput", L.Get("CmdCopyLastOutput"), () => Ask(UiRequest.CopyLastOutput), CanRun: HasSession),
             new("server.loadHistory", L.Get("CmdLoadHistory"), () => Ask(UiRequest.ShowLoadHistory), CanRun: HasSession),
             new("session.rename", L.Get("CmdRenameTab"), () => Ask(UiRequest.RenameTab), CanRun: HasSession),
-            new("terminal.zoomIn", L.Get("CmdZoomIn"), () => ZoomTerminal(+1), new KeyChord("Equal", Shift: false)),
-            new("terminal.zoomOut", L.Get("CmdZoomOut"), () => ZoomTerminal(-1), new KeyChord("Minus", Shift: false)),
-            new("terminal.zoomReset", L.Get("CmdZoomReset"), () => TerminalFontSize = TerminalThemes.DefaultFontSize, new KeyChord("Digit0", Shift: false)),
-            new("view.zoomIn", L.Get("CmdUiZoomIn"), () => ZoomUi(+1), new KeyChord("Equal")),
-            new("view.zoomOut", L.Get("CmdUiZoomOut"), () => ZoomUi(-1), new KeyChord("Minus")),
-            new("view.zoomReset", L.Get("CmdUiZoomReset"), () => UiZoom = AppSettings.DefaultUiZoom, new KeyChord("Digit0")),
+            new("terminal.zoomIn", L.Get("CmdZoomIn"), () => ZoomTerminal(+1), new KeyChord("Equal", Shift: false), Anywhere: true),
+            new("terminal.zoomOut", L.Get("CmdZoomOut"), () => ZoomTerminal(-1), new KeyChord("Minus", Shift: false), Anywhere: true),
+            new("terminal.zoomReset", L.Get("CmdZoomReset"), () => TerminalFontSize = TerminalThemes.DefaultFontSize, new KeyChord("Digit0", Shift: false), Anywhere: true),
+            new("view.zoomIn", L.Get("CmdUiZoomIn"), () => ZoomUi(+1), new KeyChord("Equal"), Anywhere: true),
+            new("view.zoomOut", L.Get("CmdUiZoomOut"), () => ZoomUi(-1), new KeyChord("Minus"), Anywhere: true),
+            new("view.zoomReset", L.Get("CmdUiZoomReset"), () => UiZoom = AppSettings.DefaultUiZoom, new KeyChord("Digit0"), Anywhere: true),
             new("session.reconnect", L.Get("CmdReconnect"), () => ActiveSession?.Reconnect(), CanRun: () => ActiveSession is { IsClosed: true }),
             new("session.reconnectVerbose", L.Get("CmdReconnectVerbose"), ReconnectVerbose, CanRun: HasSession),
-            new("session.newLocal", L.Get("CmdNewLocal"), () => OpenLocalTerminal(), new KeyChord("KeyT")),
+            new("session.newLocal", L.Get("CmdNewLocal"), () => OpenLocalTerminal(), new KeyChord("KeyT"), Anywhere: true),
             new("session.attachMux", L.Get("CmdAttachMux"), () => _ = FindMuxAsync(), CanRun: () => ActiveSession is { State: ConnectionState.Connected, IsFilesOnly: false, Profile.IsLocal: false }),
             new("tmux.newWindow", L.Get("CmdTmuxNewWindow"), NewTmuxWindow, CanRun: () => IsInTmux),
             new("session.disconnect", L.Get("CmdDisconnect"), () => ActiveSession?.Disconnect(), CanRun: () => ActiveSession is { State: not (ConnectionState.Idle or ConnectionState.Closed) }),
@@ -321,46 +336,60 @@ public sealed partial class ShellViewModel
             new("session.keep", L.Get("CmdKeepQuick"), () => KeepQuick(ActiveSession!), CanRun: () => CanKeepQuick),
             new("session.detach", L.Get("CmdDetachTab"), () => Detach(ActiveSession!), CanRun: () => CanDetach(ActiveSession)),
             new("session.reattach", L.Get("CmdReattachTab"), () => Reattach(ActiveSession!), CanRun: () => ActiveSession is { IsDetached: true }),
-            new("session.disconnectAll", L.Get("CmdDisconnectAll"), DisconnectAll, CanRun: () => HasConnected),
-            new("session.reconnectAll", L.Get("CmdReconnectAll"), ReconnectAll, CanRun: () => HasClosed),
-            new("session.next", L.Get("CmdNextTab"), () => ActivateRelative(+1), new KeyChord("Tab", Shift: false), CanSwitchTab),
-            new("session.previous", L.Get("CmdPreviousTab"), () => ActivateRelative(-1), new KeyChord("Tab"), CanSwitchTab),
+            new("session.disconnectAll", L.Get("CmdDisconnectAll"), DisconnectAll, CanRun: () => HasConnected, Anywhere: true),
+            new("session.reconnectAll", L.Get("CmdReconnectAll"), ReconnectAll, CanRun: () => HasClosed, Anywhere: true),
+            new("session.next", L.Get("CmdNextTab"), () => ActivateRelative(+1), new KeyChord("Tab", Shift: false), CanSwitchTab, Anywhere: true),
+            new("session.previous", L.Get("CmdPreviousTab"), () => ActivateRelative(-1), new KeyChord("Tab"), CanSwitchTab, Anywhere: true),
             new("session.moveLeft", L.Get("CmdMoveTabLeft"), () => MoveActiveTab(-1), new KeyChord("PageUp"), () => CanMove(-1)),
             new("session.moveRight", L.Get("CmdMoveTabRight"), () => MoveActiveTab(+1), new KeyChord("PageDown"), () => CanMove(+1)),
             new("files.refresh", L.Get("CmdRefreshFiles"), () => _ = ActiveSession!.Files.RefreshCommand.ExecuteAsync(null), CanRun: () => ActiveSession is { Files.IsAvailable: true }),
-            new("files.hidden", L.Get("CmdToggleHidden"), () => ShowHiddenFiles = !ShowHiddenFiles),
-            new("files.tree", L.Get("CmdToggleTree"), () => ShowDirectoryTree = !ShowDirectoryTree),
-            new("snippets.manage", L.Get("CmdManageSnippets"), () => ShowHome(HomePage.Snippets)),
-            new("home.syncs", L.Get("CmdManageSyncs"), () => ShowHome(HomePage.Syncs)),
-            new("home.identities", L.Get("CmdManageIdentities"), () => ShowHome(HomePage.Identities)),
-            new("home.keys", L.Get("CmdManageKeys"), () => ShowHome(HomePage.Keys)),
-            new("home.knownHosts", L.Get("CmdShowKnownHosts"), () => ShowHome(HomePage.KnownHosts)),
-            new("home.tunnels", L.Get("CmdTunnels"), () => ShowHome(HomePage.Tunnels)),
-            new("home.overview", L.Get("CmdShowOverview"), () => ShowHome(HomePage.Overview)),
-            new("app.checkUpdates", L.Get("CmdCheckUpdates"), () => _ = CheckForUpdatesAsync(manual: true)),
-            new("keys.forget", L.Get("CmdForgetKeys"), ForgetUnlockedKeys),
-            new("view.home", L.Get("CmdHome"), () => ShowHome(HomePage.Servers), CanRun: () => HasSession() || HomePage != HomePage.Servers),
-            new("view.settings", L.Get("Settings"), () => IsSettingsOpen = !IsSettingsOpen),
-            new("view.help", L.Get("CmdHelp"), () => IsHelpOpen = !IsHelpOpen),
+            new("files.hidden", L.Get("CmdToggleHidden"), () => ShowHiddenFiles = !ShowHiddenFiles, Anywhere: true),
+            new("files.tree", L.Get("CmdToggleTree"), () => ShowDirectoryTree = !ShowDirectoryTree, Anywhere: true),
+            new("snippets.manage", L.Get("CmdManageSnippets"), () => ShowHome(HomePage.Snippets), Anywhere: true),
+            new("home.syncs", L.Get("CmdManageSyncs"), () => ShowHome(HomePage.Syncs), Anywhere: true),
+            new("home.identities", L.Get("CmdManageIdentities"), () => ShowHome(HomePage.Identities), Anywhere: true),
+            new("home.keys", L.Get("CmdManageKeys"), () => ShowHome(HomePage.Keys), Anywhere: true),
+            new("home.knownHosts", L.Get("CmdShowKnownHosts"), () => ShowHome(HomePage.KnownHosts), Anywhere: true),
+            new("home.tunnels", L.Get("CmdTunnels"), () => ShowHome(HomePage.Tunnels), Anywhere: true),
+            new("home.overview", L.Get("CmdShowOverview"), () => ShowHome(HomePage.Overview), Anywhere: true),
+            new("app.checkUpdates", L.Get("CmdCheckUpdates"), () => _ = CheckForUpdatesAsync(manual: true), Anywhere: true),
+            new("keys.forget", L.Get("CmdForgetKeys"), ForgetUnlockedKeys, Anywhere: true),
+            new("view.home", L.Get("CmdHome"), () => ShowHome(HomePage.Servers), CanRun: () => HasSession() || HomePage != HomePage.Servers, Anywhere: true),
+            new("view.settings", L.Get("Settings"), () => IsSettingsOpen = !IsSettingsOpen, Anywhere: true),
+            new("view.help", L.Get("CmdHelp"), () => IsHelpOpen = !IsHelpOpen, Anywhere: true),
             new("server.logs", L.Get("CmdServerLogs"), () => ShowLogs(), CanRun: () => CanShowLogs),
             new("server.details", L.Get("CmdServerDetails"), ShowDetails, CanRun: () => CanShowDetails),
 
             // Strg+F1: F1 allein gehört dem Programm im Terminal (mc, htop), und „?“ liegt je nach Tastatur woanders.
-            new("view.shortcuts", L.Get("CmdShortcuts"), ShowShortcuts, new KeyChord("F1", Shift: false)),
-            new("view.sftp", L.Get("ToggleSftp"), () => IsSftpVisible = !IsSftpVisible),
-            new("view.dualFiles", L.Get("ToggleDualFiles"), () => IsDualFiles = !IsDualFiles),
+            new("view.shortcuts", L.Get("CmdShortcuts"), ShowShortcuts, new KeyChord("F1", Shift: false), Anywhere: true),
+            new("view.sftp", L.Get("ToggleSftp"), () => IsSftpVisible = !IsSftpVisible, Anywhere: true),
+            new("view.dualFiles", L.Get("ToggleDualFiles"), () => IsDualFiles = !IsDualFiles, Anywhere: true),
             new("view.terminalOnly", L.Get("CmdTerminalOnly"), ToggleTerminalOnly, CanRun: () => IsTerminalOnly || CanBeTerminalOnly),
-            new("view.snippets", L.Get("ToggleSnippets"), () => IsSnippetsVisible = !IsSnippetsVisible),
-            new("view.monitorBar", L.Get("CmdMonitorBar"), ToggleMonitorBar),
-            new("view.bottom", L.Get("ToggleBottomPanel"), () => IsBottomPanelVisible = !IsBottomPanelVisible),
+            new("view.snippets", L.Get("ToggleSnippets"), () => IsSnippetsVisible = !IsSnippetsVisible, Anywhere: true),
+            new("view.monitorBar", L.Get("CmdMonitorBar"), ToggleMonitorBar, Anywhere: true),
+            new("view.bottom", L.Get("ToggleBottomPanel"), () => IsBottomPanelVisible = !IsBottomPanelVisible, Anywhere: true),
 
             // Der Weg aus dem Terminal heraus: Tab gehört dort der Shell. F6 allein auch (mc, htop) – deshalb mit Strg.
-            new("view.nextPane", L.Get("CmdNextPane"), () => Ask(UiRequest.FocusNextPane), new KeyChord("F6", Shift: false)),
-            new("view.previousPane", L.Get("CmdPreviousPane"), () => Ask(UiRequest.FocusPreviousPane), new KeyChord("F6")),
+            new("view.nextPane", L.Get("CmdNextPane"), () => Ask(UiRequest.FocusNextPane), new KeyChord("F6", Shift: false), Anywhere: true),
+            new("view.previousPane", L.Get("CmdPreviousPane"), () => Ask(UiRequest.FocusPreviousPane), new KeyChord("F6"), Anywhere: true),
         };
 
+        // Die Sitzungen von PuTTY und WinSCP stehen in der Registry, die gibt es nur unter Windows. Dateien anderer Programme
+        // (server.importSessionFile) liest die App überall.
+        if (_system == SystemKind.Windows)
+        {
+            commands.Insert(
+                commands.FindIndex(command => command.Id == "server.importSessionFile"),
+                new("server.importSessions", L.Get("CmdImportSessions"), () => Ask(UiRequest.ImportSessions), Anywhere: true));
+        }
+        else
+        {
+            // Eine eigene Skalierung der App gibt es nur unter Windows; sonst gilt die des Systems.
+            commands.RemoveAll(command => command.Id is "view.zoomIn" or "view.zoomOut" or "view.zoomReset");
+        }
+
         commands.AddRange(Themes.Select(theme =>
-            new ShellCommand($"theme.{theme.Id}", L.Get("CmdTheme", theme.Name), () => TerminalTheme = theme)));
+            new ShellCommand($"theme.{theme.Id}", L.Get("CmdTheme", theme.Name), () => TerminalTheme = theme, Anywhere: true)));
 
         // Die Befehle der eingeschalteten Plugins: „<Plugin>: <Befehl>“.
         commands.AddRange(Plugins.Where(plugin => !plugin.IsDisabled).SelectMany(plugin => plugin.Manifest.Commands.Select(command =>

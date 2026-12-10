@@ -160,4 +160,68 @@ public sealed class DirectoryTreeTests
         Assert.Equal("/srv", browser.CurrentNode?.Path);
         Assert.Equal(["data"], Names(browser.CurrentNode!));
     }
+
+    // Unter Linux ist der Baum eine Liste: jede Zeile ein Knoten, der zu sehen ist (alles darüber aufgeklappt), eingerückt nach seiner Tiefe.
+    [Fact]
+    public async Task The_rows_are_what_is_expanded_in_order_and_indented_by_depth()
+    {
+        var browser = await OpenAsync();
+
+        var rows = DirectoryTreeRows.Of(browser.TreeRoots);
+
+        // Das angezeigte Verzeichnis ist gewählt, nicht aufgeklappt.
+        Assert.Equal(["/ 0", "etc 1", "var 1", "log 2", "www 2"], rows.Select(row => $"{row.Node.DisplayName} {row.Depth}"));
+        Assert.IsType<List<DirectoryTreeRow>>(rows);
+        Assert.Equal("etc", rows[1].ToString());
+        Child(Child(Root(browser), "var"), "www").IsExpanded = true;
+        rows = DirectoryTreeRows.Of(browser.TreeRoots);
+        Assert.Equal(["/ 0", "etc 1", "var 1", "log 2", "www 2", ".git 3", "html 3"], rows.Select(row => $"{row.Node.DisplayName} {row.Depth}"));
+
+        // Ein Pfeil, solange Unbekanntes darunter liegen kann; ein geladener Ordner ohne Unterordner hat keinen.
+        Assert.Equal([true, true, true, true, true, true, true], rows.Select(row => row.HasArrow));
+        await browser.ExpandAsync(Child(Child(Child(Root(browser), "var"), "www"), "html"));
+        Assert.False(DirectoryTreeRows.Of(browser.TreeRoots)[6].HasArrow);
+
+        // Zugeklappt verschwindet, was darunter liegt.
+        Child(Root(browser), "var").IsExpanded = false;
+        Assert.Equal(["/", "etc", "var"], DirectoryTreeRows.Of(browser.TreeRoots).Select(row => row.Node.DisplayName));
+    }
+
+    // Die Pfeiltasten wie in jedem Baum: rechts klappt auf und geht dann hinein, links klappt zu und geht dann zum Elternknoten.
+    [Fact]
+    public async Task The_arrow_keys_expand_enter_collapse_and_leave()
+    {
+        var browser = await OpenAsync();
+        var rows = DirectoryTreeRows.Of(browser.TreeRoots);
+        int Index(string name) => rows.ToList().FindIndex(row => row.Node.DisplayName == name);
+
+        Assert.Equal(TreeStep.Expand, DirectoryTreeRows.Step(rows, Index("etc"), right: true));
+        Assert.Equal(TreeStep.Child, DirectoryTreeRows.Step(rows, Index("var"), right: true));
+        Assert.Equal(TreeStep.Collapse, DirectoryTreeRows.Step(rows, Index("var"), right: false));
+        Assert.Equal(TreeStep.Parent, DirectoryTreeRows.Step(rows, Index("etc"), right: false));
+        Assert.Equal(TreeStep.None, DirectoryTreeRows.Step(rows, -1, right: true));
+
+        // Aufgeklappt, aber noch nicht geladen: Darunter steht noch nichts, rechts geht nicht in den nächsten Ordner daneben.
+        Child(Root(browser), "etc").IsExpanded = true;
+        Assert.Equal(TreeStep.None, DirectoryTreeRows.Step(DirectoryTreeRows.Of(browser.TreeRoots), Index("etc"), right: true));
+        Child(Root(browser), "etc").IsExpanded = false;
+        Assert.Equal(TreeStep.None, DirectoryTreeRows.Step(rows, rows.Count, right: false));
+
+        // Die Wurzel hat keinen Elternknoten, ein Knoten ohne Unterordner nichts zum Aufklappen.
+        Root(browser).IsExpanded = false;
+        rows = DirectoryTreeRows.Of(browser.TreeRoots);
+        Assert.Equal(TreeStep.None, DirectoryTreeRows.Step(rows, 0, right: false));
+        await browser.ExpandAsync(Child(Child(Child(Root(browser), "var"), "www"), "html"));
+        Root(browser).IsExpanded = true;
+        Child(Child(Root(browser), "var"), "www").IsExpanded = true;
+        rows = DirectoryTreeRows.Of(browser.TreeRoots);
+        Assert.True(Index("html") > 0);
+        Assert.Equal(TreeStep.None, DirectoryTreeRows.Step(rows, Index("html"), right: true));
+        Assert.Equal(TreeStep.Parent, DirectoryTreeRows.Step(rows, Index("html"), right: false));
+
+        // Der Elternknoten ist die nächste Zeile darüber, die eine Ebene höher steht.
+        Assert.Equal(Index("www"), DirectoryTreeRows.Parent(rows, Index("html")));
+        Assert.Equal(Index("var"), DirectoryTreeRows.Parent(rows, Index("www")));
+        Assert.Null(DirectoryTreeRows.Parent(rows, 0));
+    }
 }

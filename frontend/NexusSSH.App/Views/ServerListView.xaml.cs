@@ -703,7 +703,7 @@ public sealed partial class ServerListView : UserControl
     private async Task ForgetAsync(ServerProfile profile)
     {
         Leaving?.Invoke(this, EventArgs.Empty);
-        if (await App.Dialogs.ConfirmAsync(L.Get("ForgetPasswordTitle", profile.Name), L.Get("ForgetPasswordText"), L.Get("Forget")))
+        if (await App.Dialogs.ConfirmDirectAsync(L.Get("ForgetPasswordTitle", profile.Name), L.Get("ForgetPasswordText"), L.Get("Forget")))
         {
             Shell.ForgetSecrets(profile);
         }

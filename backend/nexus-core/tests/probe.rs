@@ -67,6 +67,16 @@ fn a_server_the_user_trusted_before_is_reported_as_known() {
 }
 
 #[test]
+fn an_unreadable_known_hosts_is_reported_as_such() {
+    // Ein Ordner statt der eigenen Datei: nicht „unbekannt“ (das wäre eine Entwarnung), nicht „geändert“ (das stimmt
+    // nicht), sondern „nicht prüfbar“.
+    let fixture = Fixture::new(with_password());
+    std::fs::create_dir_all(fixture.directory.join("data").join("known_hosts")).unwrap();
+
+    assert_eq!(probe(&fixture, 1, json!({}))["key_state"], "unreadable");
+}
+
+#[test]
 fn the_report_says_how_far_it_got_and_why_it_stopped() {
     let fixture = Fixture::new(with_password());
     let free = std::net::TcpListener::bind(("127.0.0.1", 0))

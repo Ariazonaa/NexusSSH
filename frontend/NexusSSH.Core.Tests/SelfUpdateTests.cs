@@ -121,7 +121,11 @@ public sealed class SelfUpdateTests : IDisposable
         await shell.InstallUpdateAsync();
 
         Assert.Single(prompts.Confirmed);
-        Assert.Equal(Path.Combine(_directory, "NexusSSH-Setup-0.7.0.exe"), installer.Started);
+        // Die App nimmt das Setup ihrer eigenen Architektur (auf Windows on ARM das mit -arm64).
+        var setup = RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? "NexusSSH-Setup-0.7.0-arm64.exe"
+            : "NexusSSH-Setup-0.7.0.exe";
+        Assert.Equal(Path.Combine(_directory, setup), installer.Started);
         Assert.True(ended);
         Assert.False(shell.IsUpdating);
     }

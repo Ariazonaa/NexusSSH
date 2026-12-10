@@ -85,6 +85,28 @@ fn a_local_terminal_opens_answers_and_closes_with_the_exit_code_of_its_shell() {
 }
 
 #[test]
+fn a_paused_local_terminal_is_silent_until_it_goes_on() {
+    let fixture = Fixture::new(Options::default());
+    let id = local(&fixture, json!({}));
+    fixture.open(1, &id);
+    fixture.recorder.state("connected");
+    assert!(fixture.core.write(1, ASK));
+    fixture.recorder.output(1, "4711");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    // Ein Block kann noch unterwegs sein, wenn „anhalten“ kommt – danach keiner mehr.
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": true }));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let before = fixture.recorder.output_len(1);
+    assert!(fixture.core.write(1, ASK));
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    assert_eq!(fixture.recorder.output_len(1), before);
+
+    fixture.ok(json!({ "op": "session.flow", "session": 1, "paused": false }));
+    fixture.recorder.output(1, "4711");
+}
+
+#[test]
 fn closing_the_tab_ends_the_shell() {
     let fixture = Fixture::new(Options::default());
     let id = local(&fixture, json!({}));

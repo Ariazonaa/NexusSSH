@@ -16,6 +16,8 @@ public sealed class FileColumnsTests : IDisposable
 
     public void Dispose()
     {
+        // Ein Test schaltet auf andere Sprachen: Der nächste, auch einer anderer Klassen, findet wieder Englisch vor.
+        L.Init(AppLanguage.English);
         if (Directory.Exists(_directory))
         {
             Directory.Delete(_directory, recursive: true);

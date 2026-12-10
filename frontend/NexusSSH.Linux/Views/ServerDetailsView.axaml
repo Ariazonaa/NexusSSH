@@ -1,0 +1,435 @@
+<!--
+    Server-Details: was über den Server der Sitzung zu wissen ist, für die die Seite aufging (ShellViewModel.Details) – eine Seite über den
+    Bereichen wie die Protokolle. Die Werte liefert ServerInspectorViewModel; gemessen wird, solange die Seite offen ist. Die einzelnen Werte
+    setzt der Code (die Seite kann ohne Sitzung sein), die Listen haben ihre Vorlagen hier. Was vom Server kommt, steht gesäubert da.
+    Esc oder × schließt sie.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.ServerDetailsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:models="using:NexusSSH.Core.Models"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    Background="{DynamicResource CardBackgroundBrush}">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style Selector="SelectableTextBlock.value">
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="SelectableTextBlock.small">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="ProgressBar.critical">
+            <Setter Property="Foreground" Value="{DynamicResource CriticalTextBrush}" />
+        </Style>
+        <Style Selector="ProgressBar.caution">
+            <Setter Property="Foreground" Value="{DynamicResource CautionTextBrush}" />
+        </Style>
+        <Style Selector="Ellipse.dot">
+            <Setter Property="Fill" Value="{DynamicResource StatusOfflineBrush}" />
+        </Style>
+        <Style Selector="Ellipse.dot.online">
+            <Setter Property="Fill" Value="{DynamicResource StatusOnlineBrush}" />
+        </Style>
+        <Style Selector="Ellipse.dot.failed">
+            <Setter Property="Fill" Value="{DynamicResource CriticalTextBrush}" />
+        </Style>
+        <Style Selector="Border.divider">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource CardBorderBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <DockPanel>
+        <!--  Kopf: Name und Zustand, rechts die Protokolle (eine eigene Seite) und schließen  -->
+        <Border
+            Padding="20,8,8,8"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="0,0,0,1"
+            DockPanel.Dock="Top">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <TextBlock
+                        x:Name="DetailsTitleText"
+                        AutomationProperties.HeadingLevel="1"
+                        FontWeight="SemiBold"
+                        TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Ellipse
+                            x:Name="DetailsDot"
+                            Width="8"
+                            Height="8"
+                            VerticalAlignment="Center"
+                            Classes="dot" />
+                        <TextBlock
+                            x:Name="DetailsStatusText"
+                            AutomationProperties.LiveSetting="Polite"
+                            FontSize="12"
+                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button x:Name="DetailsLogsButton" Content="{loc:Loc Key=ServerLogsLink}" />
+                    <Button
+                        x:Name="DetailsCloseButton"
+                        Width="32"
+                        Height="32"
+                        AutomationProperties.Name="{loc:Loc Key=ServerDetailsClose}"
+                        Theme="{StaticResource TitleButtonStyle}"
+                        ToolTip.Tip="{loc:Loc Key=ServerDetailsClose}">
+                        <Path Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <ScrollViewer x:Name="DetailsScroll" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel
+                MaxWidth="760"
+                Margin="24,16,24,24"
+                HorizontalAlignment="Left"
+                Spacing="14">
+                <!--  Die Werte der Zeile unten, ausführlich: Beschriftung und Wert in zwei Spalten  -->
+                <Grid
+                    x:Name="MetricsGrid"
+                    ColumnDefinitions="Auto,*"
+                    RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+                    <TextBlock
+                        Margin="0,2,16,2"
+                        Classes="label"
+                        Text="{loc:Loc Key=Cpu}" />
+                    <SelectableTextBlock
+                        x:Name="CpuValue"
+                        Grid.Column="1"
+                        Classes="value" />
+                    <TextBlock
+                        Grid.Row="1"
+                        Margin="0,2,16,2"
+                        Classes="label"
+                        Text="{loc:Loc Key=Memory}" />
+                    <SelectableTextBlock
+                        x:Name="MemoryValue"
+                        Grid.Row="1"
+                        Grid.Column="1"
+                        Classes="value" />
+                    <TextBlock
+                        Grid.Row="2"
+                        Margin="0,2,16,2"
+                        Classes="label"
+                        Text="{loc:Loc Key=Disk}" />
+                    <SelectableTextBlock
+                        x:Name="DiskValue"
+                        Grid.Row="2"
+                        Grid.Column="1"
+                        Classes="value" />
+                    <TextBlock
+                        Grid.Row="3"
+                        Margin="0,2,16,2"
+                        Classes="label"
+                        Text="{loc:Loc Key=Network}" />
+                    <SelectableTextBlock
+                        x:Name="NetworkValue"
+                        Grid.Row="3"
+                        Grid.Column="1"
+                        Classes="value" />
+                    <TextBlock
+                        x:Name="LoadLabel"
+                        Grid.Row="4"
+                        Margin="0,2,16,2"
+                        Classes="label"
+                        Text="{loc:Loc Key=DetailsLoad}" />
+                    <SelectableTextBlock
+                        x:Name="LoadValue"
+                        Grid.Row="4"
+                        Grid.Column="1"
+                        Classes="value" />
+                    <TextBlock
+                        Grid.Row="5"
+                        Margin="0,2,16,2"
+                        Classes="label"
+                        Text="{loc:Loc Key=DetailsSystem}" />
+                    <SelectableTextBlock
+                        x:Name="SystemValue"
+                        Grid.Row="5"
+                        Grid.Column="1"
+                        Classes="value" />
+                </Grid>
+
+                <!--  Die erste Messung steht noch aus  -->
+                <StackPanel
+                    x:Name="MeasuringPanel"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <ProgressBar
+                        Width="40"
+                        MinWidth="0"
+                        VerticalAlignment="Center"
+                        IsIndeterminate="True" />
+                    <TextBlock Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{loc:Loc Key=InspectorMeasuring}" />
+                </StackPanel>
+
+                <!--  Kein Linux-Server, er lässt keine Befehle zu – oder er verstummte und wird neu versucht  -->
+                <TextBlock
+                    x:Name="UnavailableValue"
+                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+
+                <!--  Einzelheiten der Messung: nur, wenn es eine gibt  -->
+                <StackPanel x:Name="MeasuredPanel" Spacing="14">
+                    <StackPanel x:Name="CpuPanel" Spacing="4">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Cpu}" />
+                        <SelectableTextBlock x:Name="SplitValue" Classes="small" />
+                        <!--  Jeder Kern ein Balken; Nummer und Wert stehen im Tooltip und im Namen  -->
+                        <ItemsControl x:Name="CoresList">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:CoreLoad">
+                                    <Border
+                                        Width="12"
+                                        Height="30"
+                                        Margin="0,0,3,4"
+                                        AutomationProperties.Name="{Binding Text}"
+                                        Background="{DynamicResource BarTrackBrush}"
+                                        BorderBrush="{DynamicResource CardBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="2"
+                                        ToolTip.Tip="{Binding Text}">
+                                        <Border
+                                            Height="{Binding Percent, Converter={x:Static views:ServerLooks.CoreBar}}"
+                                            VerticalAlignment="Bottom"
+                                            Background="{DynamicResource AccentFillColorDefaultBrush}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Memory}" />
+                        <!--  Was der Speicher sonst hält, und die Auslagerung – nur, wenn der Server es nennt  -->
+                        <SelectableTextBlock x:Name="MemorySplitValue" Classes="small" />
+                        <SelectableTextBlock x:Name="SwapValue" Classes="small" />
+                        <!--  Der Verlauf von CPU und Arbeitsspeicher über die ganze Sitzung  -->
+                        <Button
+                            x:Name="LoadHistoryButton"
+                            HorizontalAlignment="Left"
+                            Content="{loc:Loc Key=LoadHistoryShow}" />
+                    </StackPanel>
+                    <!--  Alle Dateisysteme: Balken in Warnfarbe, wenn Platz oder Inodes knapp werden  -->
+                    <StackPanel x:Name="DisksPanel" Spacing="6">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=FileSystems}" />
+                        <ItemsControl x:Name="DisksList" AutomationProperties.Name="{loc:Loc Key=FileSystems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:DiskUsage">
+                                    <StackPanel
+                                        Margin="0,0,0,8"
+                                        Spacing="3"
+                                        ToolTip.Tip="{Binding Device, Converter={x:Static views:TabLooks.Visible}}">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock
+                                                FontSize="12"
+                                                Text="{Binding Mount, Converter={x:Static views:TabLooks.Visible}}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                FontSize="12"
+                                                Text="{Binding PercentText}" />
+                                        </Grid>
+                                        <ProgressBar
+                                            MinWidth="0"
+                                            AutomationProperties.Name="{Binding Summary, Converter={x:Static views:TabLooks.Visible}}"
+                                            Classes.caution="{Binding Level, Converter={x:Static views:ServerLooks.IsCaution}}"
+                                            Classes.critical="{Binding Level, Converter={x:Static views:ServerLooks.IsCritical}}"
+                                            Maximum="100"
+                                            Value="{Binding Percent}" />
+                                        <TextBlock
+                                            FontSize="12"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Detail, Converter={x:Static views:TabLooks.Visible}}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <Border Classes="divider" />
+
+                    <!--  Was der Rechner ist – jede Zeile nur, wenn der Server es nennt  -->
+                    <StackPanel x:Name="MachinePanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Machine}" />
+                        <SelectableTextBlock x:Name="MachineValue" Classes="value" />
+                    </StackPanel>
+                    <StackPanel x:Name="ProcessorPanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Processor}" />
+                        <SelectableTextBlock x:Name="ProcessorValue" Classes="value" />
+                    </StackPanel>
+                    <StackPanel x:Name="VirtualizationPanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Virtualization}" />
+                        <SelectableTextBlock x:Name="VirtualizationValue" Classes="value" />
+                    </StackPanel>
+                    <StackPanel x:Name="ClockPanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=ServerClock}" />
+                        <SelectableTextBlock x:Name="ClockValue" Classes="value" />
+                    </StackPanel>
+                    <!--  Je Netzwerkkarte: Durchsatz und Adressen  -->
+                    <StackPanel x:Name="InterfacesPanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Network}" />
+                        <ItemsControl
+                            x:Name="InterfacesList"
+                            Margin="0,4,0,0"
+                            AutomationProperties.Name="{loc:Loc Key=NetInterfaces}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:NetInterface">
+                                    <StackPanel Margin="0,0,0,6" Spacing="1">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock
+                                                FontSize="12"
+                                                Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                FontSize="12"
+                                                Text="{Binding RateText}" />
+                                        </Grid>
+                                        <SelectableTextBlock
+                                            Classes="small"
+                                            IsVisible="{Binding HasAddresses}"
+                                            Text="{Binding Addresses, Converter={x:Static views:TabLooks.Visible}}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel x:Name="DiskIoPanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=DiskIo}" />
+                        <SelectableTextBlock x:Name="DiskIoValue" Classes="value" />
+                        <!--  Verlauf der letzten Messungen, der jüngste rechts  -->
+                        <Viewbox Height="24" Stretch="Fill">
+                            <Canvas Width="100" Height="24">
+                                <Polyline
+                                    x:Name="DiskIoLine"
+                                    Stroke="{DynamicResource AccentFillColorDefaultBrush}"
+                                    StrokeJoin="Round"
+                                    StrokeThickness="1" />
+                            </Canvas>
+                        </Viewbox>
+                        <ItemsControl
+                            x:Name="DiskIoList"
+                            Margin="0,4,0,0"
+                            AutomationProperties.Name="{loc:Loc Key=DiskIoDevices}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:DiskIoDevice">
+                                    <StackPanel Margin="0,0,0,6" Spacing="1">
+                                        <TextBlock
+                                            FontSize="12"
+                                            Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        <TextBlock
+                                            FontSize="12"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding Text}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+
+                <Border Classes="divider" />
+
+                <!--  Tunnel dieses Servers: Zustand und Schalter. Angelegt werden sie auf der Startseite.  -->
+                <StackPanel x:Name="TunnelsPanel" Spacing="8">
+                    <TextBlock Classes="label" Text="{loc:Loc Key=InspectorTunnels}" />
+                    <ItemsControl x:Name="TunnelsList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TunnelRow">
+                                <Grid Margin="0,0,0,6" ColumnDefinitions="Auto,*,Auto">
+                                    <Ellipse
+                                        Width="8"
+                                        Height="8"
+                                        Margin="0,6,8,0"
+                                        VerticalAlignment="Top"
+                                        Classes="dot"
+                                        Classes.failed="{Binding HasFailed}"
+                                        Classes.online="{Binding IsListening}" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock
+                                            Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}"
+                                            TextTrimming="CharacterEllipsis"
+                                            ToolTip.Tip="{Binding Route, Converter={x:Static views:TabLooks.Visible}}" />
+                                        <TextBlock
+                                            FontSize="12"
+                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                            Text="{Binding StateText}"
+                                            TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch
+                                        Grid.Column="2"
+                                        VerticalAlignment="Top"
+                                        AutomationProperties.Name="{Binding Name, Converter={x:Static views:ServerLooks.TunnelSwitchName}}"
+                                        IsChecked="{Binding IsListening, Mode=OneWay}"
+                                        IsEnabled="{Binding CanSwitch}"
+                                        OffContent="{x:Null}"
+                                        OnContent="{x:Null}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Border Classes="divider" />
+                </StackPanel>
+
+                <!--  Verbindung: Adresse, Antwortzeit auf Knopfdruck (ein eigener kurzer Aufbau ohne Anmeldung), Traceroute, Gruppe, Notiz  -->
+                <StackPanel Spacing="10">
+                    <StackPanel Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Host}" />
+                        <SelectableTextBlock x:Name="HostValue" Classes="value" />
+                    </StackPanel>
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                        <StackPanel Spacing="1">
+                            <TextBlock Classes="label" Text="{loc:Loc Key=InspectorLatency}" />
+                            <SelectableTextBlock
+                                x:Name="LatencyValue"
+                                AutomationProperties.LiveSetting="Polite"
+                                Classes="value" />
+                        </StackPanel>
+                        <Button
+                            x:Name="MeasureButton"
+                            Grid.Column="1"
+                            Margin="4,0,0,0"
+                            VerticalAlignment="Top"
+                            Content="{loc:Loc Key=InspectorMeasure}" />
+                        <Button
+                            x:Name="TraceButton"
+                            Grid.Column="2"
+                            Margin="4,0,0,0"
+                            VerticalAlignment="Top"
+                            Content="{loc:Loc Key=InspectorTrace}" />
+                    </Grid>
+                    <StackPanel x:Name="GroupPanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=Group}" />
+                        <SelectableTextBlock x:Name="GroupValue" Classes="value" />
+                    </StackPanel>
+                    <StackPanel x:Name="NotesPanel" Spacing="1">
+                        <TextBlock Classes="label" Text="{loc:Loc Key=InspectorNotes}" />
+                        <SelectableTextBlock x:Name="NotesValue" Classes="value" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

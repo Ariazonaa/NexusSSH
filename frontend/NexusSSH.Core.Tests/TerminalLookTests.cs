@@ -111,4 +111,67 @@ public sealed class TerminalLookTests
         Assert.Equal(1, told);
         Assert.True(JsonDocument.Parse(TerminalMessages.Options(TerminalThemes.All[0], 14, [], images: shell.TerminalImages)).RootElement.GetProperty("images").GetBoolean());
     }
+
+    [Fact]
+    public void The_scrollback_keeps_ten_thousand_lines_as_before_and_a_hand_edited_file_is_brought_into_range()
+    {
+        Assert.Equal(10_000, new AppSettings().TerminalScrollback);
+
+        var low = new AppSettings { TerminalScrollback = 0 };
+        low.Sanitize();
+        Assert.Equal(Scrollback.Min, low.TerminalScrollback);
+
+        var high = new AppSettings { TerminalScrollback = int.MaxValue };
+        high.Sanitize();
+        Assert.Equal(Scrollback.Max, high.TerminalScrollback);
+
+        // Die Seite bekommt die Zahl immer, und nur in den Grenzen.
+        Assert.Equal(10_000, JsonDocument.Parse(TerminalMessages.Options(TerminalThemes.All[0], 14, [])).RootElement.GetProperty("scrollback").GetInt32());
+        Assert.Equal(Scrollback.Max, JsonDocument.Parse(TerminalMessages.Options(TerminalThemes.All[0], 14, [], scrollback: 600_000)).RootElement.GetProperty("scrollback").GetInt32());
+        Assert.Equal(Scrollback.Min, JsonDocument.Parse(TerminalMessages.Options(TerminalThemes.All[0], 14, [], scrollback: -1)).RootElement.GetProperty("scrollback").GetInt32());
+    }
+
+    [Fact]
+    public void Changing_the_scrollback_reaches_the_page_and_warns_only_about_very_many_lines()
+    {
+        var shell = TestShell.Create(out _);
+        var changed = new List<string?>();
+        shell.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        shell.TerminalScrollback = Scrollback.WarnAbove;
+        Assert.Equal(Scrollback.WarnAbove, shell.Settings.TerminalScrollback);
+        Assert.Equal(string.Empty, shell.ScrollbackWarning);
+        Assert.Equal(1, changed.Count(name => name == nameof(shell.TerminalLook)));
+        Assert.False(shell.IsDefaultSetting("TerminalScrollback"));
+
+        // Darüber sagt die Einstellung, was ein volles Terminal braucht: 12 Bytes je Zelle, 120 Spalten.
+        shell.TerminalScrollback = 100_000;
+        Assert.Equal("When full, each terminal then needs about 140 MB of memory (at 120 columns). With several terminals open, the app can slow down or run short of memory.", shell.ScrollbackWarning);
+        Assert.Contains(nameof(shell.ScrollbackWarning), changed);
+
+        // Mehr als die Grenze geht nicht; dieselbe Zahl noch einmal meldet der Seite nichts.
+        shell.TerminalScrollback = 9_000_000;
+        Assert.Equal(Scrollback.Max, shell.TerminalScrollback);
+        var told = changed.Count(name => name == nameof(shell.TerminalLook));
+        shell.TerminalScrollback = Scrollback.Max;
+        Assert.Equal(told, changed.Count(name => name == nameof(shell.TerminalLook)));
+
+        Assert.True(shell.ResetSetting("TerminalScrollback"));
+        Assert.Equal(Scrollback.Default, shell.TerminalScrollback);
+        Assert.Equal(string.Empty, shell.ScrollbackWarning);
+    }
+
+    [Theory]
+    [InlineData(10_000, 10)]
+    [InlineData(50_000, 70)]
+    [InlineData(500_000, 690)]
+    public void The_memory_of_a_full_scrollback_is_estimated_in_tens_of_megabytes(int lines, int megabytes)
+        => Assert.Equal(megabytes, Scrollback.Megabytes(lines));
+
+    [Fact]
+    public void The_scrollback_is_a_setting_of_this_computer_and_not_for_an_export()
+    {
+        // Wie viel Speicher ein Terminal haben darf, hängt an diesem Rechner: kein Wert für alle.
+        Assert.DoesNotContain(typeof(NexusSSH.Core.Exchange.ExportedSettings).GetProperties(), property => property.Name.Contains("Scrollback", StringComparison.Ordinal));
+    }
 }

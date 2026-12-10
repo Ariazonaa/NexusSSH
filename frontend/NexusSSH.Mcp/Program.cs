@@ -1,12 +1,14 @@
+using System.Runtime.Versioning;
 using System.Text;
 using NexusSSH.Core;
 using NexusSSH.Core.Mcp;
 
 // Ein MCP-Programm (Claude Code …) startet dies und spricht über stdin und stdout. Das Protokoll läuft hier, die App
 // bekommt nur den einzelnen Aufruf; läuft sie nicht, sagt es die Antwort. Auf stdout steht nichts außer Antworten.
-var pipe = McpPipe.Name(AppDataLocation.Root);
+// Zur App geht es unter Windows über eine Named Pipe, unter Linux über einen Unix-Socket (McpSocket) – je Datenordner einer.
+var reach = OperatingSystem.IsLinux() ? BySocket() : ByPipe();
 var server = new McpServer(async (call, cancellation) =>
-    await McpPipe.CallAsync(pipe, call, cancellation)
+    await reach(call, cancellation)
         ?? new McpResult("NexusSSH is not running, or AI access is switched off in its settings", IsError: true));
 
 var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -46,3 +48,15 @@ async Task AnswerAsync(string line)
         writing.Release();
     }
 }
+
+static Func<McpCall, CancellationToken, Task<McpResult?>> ByPipe()
+{
+    var pipe = McpPipe.Name(AppDataLocation.Root);
+    return (call, cancellation) => McpPipe.CallAsync(pipe, call, cancellation);
+}
+
+[SupportedOSPlatform("linux")]
+static Func<McpCall, CancellationToken, Task<McpResult?>> BySocket()
+    => (call, cancellation) => OperatingSystem.IsLinux() && McpSocket.PathFor(AppDataLocation.Root) is { } socket
+        ? McpSocket.CallAsync(socket, call, cancellation)
+        : Task.FromResult<McpResult?>(null);

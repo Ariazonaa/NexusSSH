@@ -31,9 +31,6 @@ public partial class App : Application
     /// </summary>
     private const string NoActivateArgument = "--no-activate";
 
-    /// <summary>Öffentliches GitHub-Repo, dessen Releases die App auf eine neuere Version prüft. Einzige Stelle zum Ändern.</summary>
-    private const string UpdateRepository = "Ariazonaa/NexusSSH";
-
     /// <summary>Ein wiederverwendeter HttpClient für die Update-Prüfung.</summary>
     private static readonly System.Net.Http.HttpClient UpdateHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
@@ -81,6 +78,9 @@ public partial class App : Application
     private static readonly List<DispatcherQueueTimer> SelfTestTimers = [];
 
     private readonly SettingsStore _settingsStore = new(AppDataLocation.SettingsFile);
+
+    // Speichert die Einstellungen, sobald sich etwas ändert; nicht mit Beispieldaten und nicht im Selbsttest.
+    private SettingsSaver? _saver;
     private MainWindow? _window;
 
     public App()
@@ -209,7 +209,7 @@ public partial class App : Application
         RemoteEditor.RemoveStale(AppDataLocation.EditRoot, IsRunning);
         DropFetcher.RemoveStale(AppDataLocation.EditRoot, IsRunning);
         // Update-Prüfung nur im echten Betrieb: nicht mit Beispieldaten und nicht im Selbsttest (kein Netz).
-        var updates = IsDemo || selfTest || live is not null ? null : new GitHubUpdateService(UpdateHttp, UpdateRepository);
+        var updates = IsDemo || selfTest || live is not null ? null : new GitHubUpdateService(UpdateHttp, UpdateCheck.Repository);
         Shell = new ShellViewModel(
             backend,
             new UiDispatcher(DispatcherQueue.GetForCurrentThread()),
@@ -234,7 +234,7 @@ public partial class App : Application
         {
             var updateDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexusSSH.update");
             UpdateDownloader.RemoveStale(updateDirectory);
-            Shell.ConfigureUpdates(new Interop.UpdateInstaller(updateDirectory), new UpdateDownloader(DownloadHttp), UpdateRepository);
+            Shell.ConfigureUpdates(new Interop.UpdateInstaller(updateDirectory), new UpdateDownloader(DownloadHttp), UpdateCheck.Repository);
         }
 
         // Erweiterungspakete (.nxext) im Datenordner – nicht mit Beispieldaten und nicht im Selbsttest.
@@ -319,7 +319,12 @@ public partial class App : Application
                 settings.Snippets = [];
             }
 
-            if (!selfTest)
+            // Nach einem Schreiben, das noch läuft, und danach keines mehr.
+            if (_saver is { } saver)
+            {
+                saver.Finish();
+            }
+            else if (!selfTest)
             {
                 _settingsStore.Save(settings);
             }
@@ -414,6 +419,17 @@ public partial class App : Application
             void ShowJumpList() => Interop.JumpList.Show(Shell.RecentServers(), L.Get("JumpListRecent"));
             Shell.RecentServersChanged += () => queue.TryEnqueue(ShowJumpList);
             ShowJumpList();
+
+            // Von jetzt an steht in den Einstellungen, was sich ändert, sobald es eine Sekunde ruht – nicht erst beim Schließen: Endet
+            // die App anders (Absturz, Abmelden), wäre sonst alles seit dem Start weg. Erst jetzt, mit den Tabs vom letzten Mal und
+            // maximiert, wie es war. Offene Tabs und den Platz des Fensters schreibt jeder Blick hinein (AppWindow.Changed meldet
+            // Platz und Größe nicht, siehe MainWindow.RememberPlace).
+            _saver = new SettingsSaver(_settingsStore, settings, WriteCrashLog);
+            _saver.Start(new UiDispatcher(queue), () =>
+            {
+                Shell.RememberOpenSessions();
+                _window?.RememberPlace();
+            });
         }
     }
 

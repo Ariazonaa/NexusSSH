@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -450,10 +451,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Beim Schließen, nicht bei jeder Änderung: Die Meldung AppWindow.Changed kam für Größe und Platz nicht an (in der
-    // Sandbox gesehen; beim User stand dadurch immer die Vorgabe). Gemerkt wird das normale Fenster, damit „Wiederherstellen“
-    // dorthin zurückführt. Bildschirmfüllend zählt nichts davon, minimiert bleibt „maximiert“, wie es war.
-    private void RememberPlace()
+    // Beim Schließen und bei jedem Blick von SettingsSaver (jede Sekunde), nicht bei jeder Änderung: Die Meldung AppWindow.Changed
+    // kam für Größe und Platz nicht an (in der Sandbox gesehen; beim User stand dadurch immer die Vorgabe). Gemerkt wird das normale
+    // Fenster, damit „Wiederherstellen“ dorthin zurückführt. Bildschirmfüllend zählt nichts davon, minimiert bleibt „maximiert“, wie
+    // es war.
+    internal void RememberPlace()
     {
         if (Ui.Overlapped(AppWindow) is not { State: var state })
         {
@@ -568,9 +570,8 @@ public sealed partial class MainWindow : Window
 
     private void OnOpenReleaseClicked(object sender, RoutedEventArgs e)
     {
-        // Die Adresse kommt aus einer Antwort aus dem Netz: geöffnet wird nur eine Seite bei GitHub, über https.
-        if (Shell.AvailableUpdate?.Url is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            && uri is { Scheme: "https", Host: "github.com", UserInfo.Length: 0 })
+        // Die Adresse kommt aus einer Antwort aus dem Netz: geöffnet wird nur eine Release-Seite dieses Repos bei GitHub (Core).
+        if (Core.Services.UpdateCheck.ReleasePage(Shell.AvailableUpdate, Core.Services.UpdateCheck.Repository) is { } uri)
         {
             _ = Launcher.LaunchUriAsync(uri);
         }
@@ -667,6 +668,7 @@ public sealed partial class MainWindow : Window
             case UiRequest.FocusCommandBar:
                 // Die Palette steht in der Titelleiste – die gibt es „nur mit dem Terminal“ nicht.
                 Shell.IsTerminalOnly = false;
+                Palette.Open();
                 CommandBox.Focus(FocusState.Keyboard);
                 break;
 
@@ -809,12 +811,19 @@ public sealed partial class MainWindow : Window
         view.Focus(FocusState.Keyboard);
     }
 
+    // Für welche Sitzung die Palette aufging.
+    private CommandPalette? _palette;
+
+    private CommandPalette Palette => _palette ??= new CommandPalette(Shell);
+
+    // Der Fokus kommt auch von selbst (ein Dialog ging zu): Solange etwas im Feld steht, gilt die Palette weiter derselben.
     private void OnCommandBoxGotFocus(object sender, RoutedEventArgs e) => ShowSuggestions();
 
     private void OnCommandBoxTextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
         // Das Kürzel weicht dem Getippten.
         PaletteShortcutText.Visibility = Ui.VisibleIf(sender.Text.Length == 0);
+        Palette.NoteText(sender.Text);
 
         // Auch Text, den eine Bedienhilfe einträgt (Spracheingabe, Bildschirmleser), zählt als Eingabe – nur das
         // eigene Leeren des Felds nach einem ausgeführten Befehl nicht.
@@ -834,6 +843,19 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // Die Sitzung, für die die Palette aufging, ist nicht mehr die aktive: Es geschieht nichts, der Text bleibt, und ein
+        // zweites Enter meint die, die jetzt da ist. Erst danach: Die Liste schließt sich mit diesem Ereignis.
+        if (!Palette.Accepts(item))
+        {
+            // Ein Enter, das zu früh kam oder auf den Satz selbst, tut nichts – auch nicht noch einmal ansagen.
+            if (Palette.IsUnseen)
+            {
+                DispatcherQueue.TryEnqueue(ShowNotice);
+            }
+
+            return;
+        }
+
         sender.Text = string.Empty;
         sender.IsSuggestionListOpen = false;
 
@@ -846,7 +868,7 @@ public sealed partial class MainWindow : Window
             Shell.FocusTerminal();
         }
 
-        item.Run();
+        Palette.Run(item);
     }
 
     /// <summary>
@@ -1234,9 +1256,22 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
+    // Warum nichts geschah, steht über den Zeilen und wird angesagt; erst dann zählt ein zweites Enter.
+    private void ShowNotice()
+    {
+        ShowSuggestions();
+        if (Palette.Notice is { } notice)
+        {
+            (FrameworkElementAutomationPeer.FromElement(CommandBox) ?? FrameworkElementAutomationPeer.CreatePeerForElement(CommandBox))
+                ?.RaiseNotificationEvent(AutomationNotificationKind.ActionAborted, AutomationNotificationProcessing.ImportantMostRecent, notice, "PaletteNotice");
+        }
+
+        Palette.Seen();
+    }
+
     private void ShowSuggestions()
     {
-        CommandBox.ItemsSource = Shell.SearchPalette(CommandBox.Text);
+        CommandBox.ItemsSource = Palette.Search(CommandBox.Text);
         CommandBox.IsSuggestionListOpen = true;
     }
 
@@ -1313,7 +1348,7 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         try
         {
-            if (await App.Dialogs.ConfirmAsync(L.Get("CloseAskTitle"), question, L.Get("CloseAskConfirm")))
+            if (await App.Dialogs.ConfirmDirectAsync(L.Get("CloseAskTitle"), question, L.Get("CloseAskConfirm")))
             {
                 _closeConfirmed = true;
                 Close();

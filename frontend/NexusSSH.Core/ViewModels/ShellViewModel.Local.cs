@@ -149,7 +149,6 @@ public sealed partial class ShellViewModel
             return ShellFor(wanted);
         }
 
-        return LocalShellNames.Preferred(LocalShells)
-            ?? new LocalShell(OperatingSystem.IsWindows() ? "powershell" : "login", string.Empty);
+        return LocalShellNames.Preferred(LocalShells) ?? LocalShellNames.Everywhere(_system);
     }
 }

@@ -191,4 +191,27 @@ public sealed class ForeignFileTests
         Assert.DoesNotContain("secret", session.ToString(), StringComparison.Ordinal);
         Assert.Empty(ForeignFiles.Read("big", new byte[ForeignFiles.MaxLength + 1], "me"));
     }
+
+    // Was der Benutzer im Datei-Dialog wählt: gelesen wird nur, was eine gewöhnliche Datei ist und nicht zu groß.
+    [Fact]
+    public void A_chosen_file_is_read_whole_and_a_large_or_missing_one_says_why()
+    {
+        using var folder = new TempFolder();
+        var config = folder.File("config", "Host web\n  HostName web01.example.org\n");
+        var big = folder.File("big");
+        using (var stream = File.OpenWrite(big))
+        {
+            stream.SetLength(ForeignFiles.MaxLength + 1L);
+        }
+
+        var session = Assert.Single(ForeignFiles.ReadFile(config, "me", out var none)!);
+        Assert.Null(none);
+        Assert.Equal(("web", "web01.example.org"), (session.Name, session.Host));
+        Assert.Null(ForeignFiles.ReadFile(big, "me", out var tooLarge));
+        Assert.False(string.IsNullOrEmpty(tooLarge));
+        Assert.Null(ForeignFiles.ReadFile(Path.Combine(folder.Path, "missing"), "me", out var missing));
+        Assert.False(string.IsNullOrEmpty(missing));
+        Assert.Null(ForeignFiles.ReadFile(folder.Path, "me", out var directory));
+        Assert.False(string.IsNullOrEmpty(directory));
+    }
 }

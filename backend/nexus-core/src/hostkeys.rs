@@ -12,11 +12,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use russh::keys::known_hosts::known_host_keys_path;
 use russh::keys::ssh_key::certificate::CertType;
 use russh::keys::{Certificate, HashAlg, PublicKey};
 
-use crate::profiles::write_atomically;
+use crate::profiles::write_bytes_atomically;
 
 /// Ergebnis der Prüfung.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +39,16 @@ pub enum Verdict {
     /// Der Schlüssel ist für diesen Server widerrufen (`@revoked` in `known_hosts`): Mit ihm wird nicht verbunden,
     /// auch nicht auf Nachfrage.
     Revoked,
+    /// Eine der beiden Dateien ließ sich nicht lesen (keine Rechte, ein Ordner statt der Datei). Darin könnte ein
+    /// anderer Schlüssel für den Server stehen oder ein Widerruf – geprüft ist also nichts. Die Rückfrage kommt deshalb
+    /// mit der Warnung eines geänderten Schlüssels, nie wie bei einem ersten Kontakt.
+    Unreadable {
+        /// Die Datei, die sich nicht lesen ließ.
+        file: PathBuf,
+        /// Warum, in den Worten des Systems (z. B. „Permission denied (os error 13)“) – damit die Warnung es sagen
+        /// kann und der Benutzer weiß, was er an der Datei richten muss.
+        reason: String,
+    },
 }
 
 /// Die beiden Dateien.
@@ -55,24 +64,52 @@ impl HostKeys {
         Self { own, openssh }
     }
 
+    /// Der Text der beiden Dateien, die eigene zuerst (mit `true`), dazu die erste, die sich nicht lesen ließ, mit
+    /// dem Grund.
+    #[allow(clippy::type_complexity)]
+    fn texts(&self) -> (Vec<(&Path, bool, String)>, Option<(&Path, io::Error)>) {
+        let mut texts = Vec::new();
+        let mut unreadable = None;
+        for (path, own) in std::iter::once((&self.own, true)).chain(self.openssh.iter().map(|path| (path, false))) {
+            match read(path) {
+                Ok(text) => texts.push((path.as_path(), own, text)),
+                Err(error) => unreadable = unreadable.or(Some((path.as_path(), error))),
+            }
+        }
+
+        (texts, unreadable)
+    }
+
     /// Prüft den Schlüssel, den der Server vorgelegt hat.
     pub fn check(&self, host: &str, port: u16, key: &PublicKey) -> Verdict {
+        let (texts, unreadable) = self.texts();
+
         // Ein widerrufener Schlüssel gilt nicht, gleich was sonst über den Server dasteht.
-        if std::iter::once(&self.own)
-            .chain(self.openssh.as_ref())
-            .any(|path| is_revoked(path, host, port, key))
-        {
+        if texts.iter().any(|(_, _, text)| is_revoked(text, host, port, key)) {
             return Verdict::Revoked;
         }
 
-        match check_file(&self.own, host, port, key, true) {
-            Verdict::Unknown => {}
-            verdict => return verdict,
+        // Was die lesbaren Dateien sagen; die eigene hat Vorrang.
+        let readable = texts
+            .iter()
+            .map(|(path, own, text)| check_text(text, path, host, port, key, *own))
+            .find(|verdict| *verdict != Verdict::Unknown)
+            .unwrap_or(Verdict::Unknown);
+
+        // Ein geänderter Schlüssel bleibt einer, auch wenn eine andere Datei sich nicht lesen lässt: Die Rückfrage nennt
+        // dann den bisherigen Fingerabdruck, statt hinter der gewohnten Frage „nicht prüfbar“ zu verschwinden.
+        if matches!(readable, Verdict::Changed { .. }) {
+            return readable;
         }
 
-        match &self.openssh {
-            Some(path) => check_file(path, host, port, key, false),
-            None => Verdict::Unknown,
+        // Sonst ist, was sich nicht lesen lässt, nicht geprüft – auch nicht, wenn die eigene Datei den Schlüssel kennt:
+        // In der anderen könnte er widerrufen sein.
+        match unreadable {
+            Some((file, error)) => Verdict::Unreadable {
+                file: file.to_owned(),
+                reason: error.to_string(),
+            },
+            None => readable,
         }
     }
 
@@ -82,8 +119,8 @@ impl HostKeys {
     /// unbekannter.
     pub fn known_algorithms(&self, host: &str, port: u16) -> Vec<russh::keys::Algorithm> {
         let mut known = Vec::new();
-        for path in std::iter::once(&self.own).chain(self.openssh.as_ref()) {
-            for (_, key) in recorded(path, host, port) {
+        for (_, _, text) in self.texts().0 {
+            for (_, key) in recorded(&text, host, port) {
                 if !known.contains(&key.algorithm()) {
                     known.push(key.algorithm());
                 }
@@ -93,56 +130,58 @@ impl HostKeys {
         known
     }
 
+    /// Die Arten von Schlüsseln, die für diesen Server hinterlegt sind, ohne die des vorgelegten: Kennt der Benutzer den
+    /// Server unter einem anderen Schlüssel, ist er nicht einfach „unbekannt“.
+    pub fn other_types(&self, host: &str, port: u16, key: &PublicKey) -> Vec<String> {
+        let shown = key.algorithm();
+        self.known_algorithms(host, port)
+            .iter()
+            .filter(|known| !same_type(known, &shown))
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    /// Stellt die Arten nach vorn, die für diesen Server hinterlegt sind.
+    pub fn known_first(&self, host: &str, port: u16, offered: &mut [russh::keys::Algorithm]) {
+        let known = self.known_algorithms(host, port);
+        offered.sort_by_key(|algorithm| !known.iter().any(|known| same_type(known, algorithm)));
+    }
+
     /// Vertraut dem Schlüssel dauerhaft: entfernt ältere Einträge für diesen Server aus der eigenen Datei und
     /// trägt den neuen ein.
     pub fn trust(&self, host: &str, port: u16, key: &PublicKey) -> io::Result<()> {
-        let text = match fs::read_to_string(&self.own) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error),
-        };
+        // Rohe Bytes statt Text: Eine Zeile, die kein UTF-8 ist, verhindert das Zustimmen nicht und bleibt byte-genau.
+        let bytes = read_bytes(&self.own)?;
 
         // Die eigene Datei enthält nur Zeilen, die hier geschrieben wurden: „host schlüssel“ bzw.
         // „[host]:port schlüssel“, nie gehashte Namen oder Listen. Deshalb genügt der Vergleich des ersten Worts.
         let name = entry_name(host, port);
-        let mut rewritten = String::new();
-        for line in text.lines() {
-            if !line.trim().is_empty() && line.split(' ').next() != Some(name.as_str()) {
-                rewritten.push_str(line);
-                rewritten.push('\n');
+        let mut rewritten = Vec::new();
+        for line in raw_lines(&bytes) {
+            if !is_blank(line) && line.split(|byte| *byte == b' ').next() != Some(name.as_bytes()) {
+                rewritten.extend_from_slice(line);
+                rewritten.push(b'\n');
             }
         }
 
-        rewritten.push_str(&format!("{name} {}\n", key.to_openssh().map_err(io::Error::other)?));
-        write_atomically(&self.own, &rewritten)
+        rewritten.extend_from_slice(format!("{name} {}\n", key.to_openssh().map_err(io::Error::other)?).as_bytes());
+        write_bytes_atomically(&self.own, &rewritten)
     }
 
     /// Die Zertifizierungsstellen, die für diesen Server gelten: Zeilen `@cert-authority muster schlüssel` in der
     /// eigenen Datei oder in der des Benutzers. Ohne eine solche Zeile ändert sich nichts – dann bittet der Kern
     /// den Server gar nicht erst um ein Zertifikat.
     pub fn authorities(&self, host: &str, port: u16) -> Vec<PublicKey> {
+        // Lässt sich eine der Dateien nicht lesen, gilt keine Stelle: Ein Widerruf könnte gerade dort stehen.
+        let (texts, unreadable) = self.texts();
+        if unreadable.is_some() {
+            return Vec::new();
+        }
+
         let mut found = Vec::new();
-        for path in std::iter::once(&self.own).chain(self.openssh.iter()) {
-            let Ok(text) = fs::read_to_string(path) else {
-                continue;
-            };
-
-            for line in text.lines() {
-                let mut fields = line.split_whitespace();
-                if fields.next() != Some("@cert-authority") {
-                    continue;
-                }
-
-                let (Some(patterns), Some(kind), Some(data)) = (fields.next(), fields.next(), fields.next()) else {
-                    continue;
-                };
-                if !authority_applies(patterns, host, port) {
-                    continue;
-                }
-
-                if let Ok(key) = PublicKey::from_openssh(&format!("{kind} {data}"))
-                    && !found.contains(&key)
-                {
+        for (_, _, text) in &texts {
+            for key in authorities_in(text, host, port) {
+                if !found.contains(&key) {
                     found.push(key);
                 }
             }
@@ -150,11 +189,7 @@ impl HostKeys {
 
         // Eine widerrufene Stelle beglaubigt nichts mehr (`@revoked` mit ihrem Schlüssel) – gleich in welcher der
         // beiden Dateien der Widerruf steht (Hinweis von Codex).
-        found.retain(|key| {
-            !std::iter::once(&self.own)
-                .chain(self.openssh.as_ref())
-                .any(|path| is_revoked(path, host, port, key))
-        });
+        found.retain(|key| !texts.iter().any(|(_, _, text)| is_revoked(text, host, port, key)));
 
         found
     }
@@ -195,22 +230,21 @@ impl HostKeys {
             key.to_openssh().map_err(|_| AuthorityError::Key)?
         );
 
-        let text = match fs::read_to_string(&self.own) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(AuthorityError::File(error)),
-        };
+        // Rohe Bytes statt Text: Eine Zeile, die kein UTF-8 ist, verhindert das Eintragen nicht und bleibt byte-genau.
+        let bytes = read_bytes(&self.own).map_err(AuthorityError::File)?;
 
         // Dieselbe Stelle für dieselben Muster steht nur einmal da.
-        if !text.lines().any(|existing| existing.trim() == line) {
-            let mut rewritten = text;
-            if !rewritten.is_empty() && !rewritten.ends_with('\n') {
-                rewritten.push('\n');
+        let present = raw_lines(&bytes)
+            .any(|existing| std::str::from_utf8(existing).is_ok_and(|existing| existing.trim() == line));
+        if !present {
+            let mut rewritten = bytes;
+            if !rewritten.is_empty() && !rewritten.ends_with(b"\n") {
+                rewritten.push(b'\n');
             }
 
-            rewritten.push_str(&line);
-            rewritten.push('\n');
-            write_atomically(&self.own, &rewritten).map_err(AuthorityError::File)?;
+            rewritten.extend_from_slice(line.as_bytes());
+            rewritten.push(b'\n');
+            write_bytes_atomically(&self.own, &rewritten).map_err(AuthorityError::File)?;
         }
 
         Ok(KnownHost {
@@ -224,25 +258,23 @@ impl HostKeys {
     /// Nimmt eine Zertifizierungsstelle wieder aus der eigenen Datei: die Zeile mit genau diesen Mustern und dem
     /// Schlüssel mit diesem Fingerabdruck. `false`, wenn es sie nicht gab.
     pub fn forget_authority(&self, patterns: &str, print: &str) -> io::Result<bool> {
-        let text = match fs::read_to_string(&self.own) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
-        };
+        // Eine fehlende Datei ist leer: Dann gibt es nichts zu entfernen.
+        let bytes = read_bytes(&self.own)?;
 
-        let mut rewritten = String::new();
+        let mut rewritten = Vec::new();
         let mut found = false;
-        for line in text.lines() {
-            if authority_line(line).is_some_and(|(named, key)| named == patterns && fingerprint(&key) == print) {
+        for line in raw_lines(&bytes) {
+            let text = String::from_utf8_lossy(line);
+            if authority_line(&text).is_some_and(|(named, key)| named == patterns && fingerprint(&key) == print) {
                 found = true;
-            } else if !line.trim().is_empty() {
-                rewritten.push_str(line);
-                rewritten.push('\n');
+            } else if !is_blank(line) {
+                rewritten.extend_from_slice(line);
+                rewritten.push(b'\n');
             }
         }
 
         if found {
-            write_atomically(&self.own, &rewritten)?;
+            write_bytes_atomically(&self.own, &rewritten)?;
         }
 
         Ok(found)
@@ -253,7 +285,7 @@ impl HostKeys {
     /// wird nur gelesen, und hier ließe sich nichts daraus entfernen. Eine Zeile, die sich nicht lesen lässt, fehlt
     /// in der Liste.
     pub fn list(&self) -> Vec<KnownHost> {
-        let Ok(text) = fs::read_to_string(&self.own) else {
+        let Ok(text) = read(&self.own) else {
             return Vec::new();
         };
 
@@ -288,25 +320,21 @@ impl HostKeys {
             return Ok(false);
         }
 
-        let text = match fs::read_to_string(&self.own) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(error),
-        };
+        let bytes = read_bytes(&self.own)?;
 
-        let mut rewritten = String::new();
+        let mut rewritten = Vec::new();
         let mut found = false;
-        for line in text.lines() {
-            if line.split(' ').next() == Some(name) {
+        for line in raw_lines(&bytes) {
+            if line.split(|byte| *byte == b' ').next() == Some(name.as_bytes()) {
                 found = true;
-            } else if !line.trim().is_empty() {
-                rewritten.push_str(line);
-                rewritten.push('\n');
+            } else if !is_blank(line) {
+                rewritten.extend_from_slice(line);
+                rewritten.push(b'\n');
             }
         }
 
         if found {
-            write_atomically(&self.own, &rewritten)?;
+            write_bytes_atomically(&self.own, &rewritten)?;
         }
 
         Ok(found)
@@ -396,6 +424,13 @@ pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+// Ein Schlüssel nennt sich „ssh-rsa“, ausgehandelt wird „rsa-sha2-512“: Es ist derselbe.
+fn same_type(one: &russh::keys::Algorithm, other: &russh::keys::Algorithm) -> bool {
+    use russh::keys::Algorithm::Rsa;
+
+    one == other || matches!((one, other), (Rsa { .. }, Rsa { .. }))
+}
+
 fn entry_name(host: &str, port: u16) -> String {
     if port == 22 {
         host.to_owned()
@@ -429,23 +464,89 @@ fn authority_applies(patterns: &str, host: &str, port: u16) -> bool {
 }
 
 /// `*` für beliebig viele Zeichen, `?` für eines; Groß- und Kleinschreibung zählt bei Hostnamen nicht.
+///
+/// Ohne Rekursion und mit nur einem Punkt zum Zurückgehen: dem letzten `*`. Passt es danach nicht, schluckt er ein Zeichen mehr;
+/// ein früherer `*` muss es nie, denn was der spätere nicht deckt, deckte auch er nicht. So bleibt es bei Länge mal Länge – vorher
+/// wuchs es mit vielen `*` (eine eigene Datei, nur des Benutzers) über jede Grenze.
 fn glob(pattern: &[u8], name: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => name.is_empty(),
-        Some((b'*', rest)) => (0..=name.len()).any(|skip| glob(rest, &name[skip..])),
-        Some((wanted, rest)) => name
-            .split_first()
-            .is_some_and(|(found, tail)| (*wanted == b'?' || wanted.eq_ignore_ascii_case(found)) && glob(rest, tail)),
+    let (mut at, mut on) = (0, 0);
+    // Wo der letzte `*` stand und ab welchem Zeichen des Namens er zuletzt versucht wurde.
+    let mut star: Option<(usize, usize)> = None;
+    while on < name.len() {
+        match pattern.get(at) {
+            Some(b'*') => {
+                star = Some((at, on));
+                at += 1;
+            }
+            Some(wanted) if *wanted == b'?' || wanted.eq_ignore_ascii_case(&name[on]) => {
+                at += 1;
+                on += 1;
+            }
+            _ => match star {
+                Some((star_at, from)) => {
+                    star = Some((star_at, from + 1));
+                    (at, on) = (star_at + 1, from + 1);
+                }
+                None => return false,
+            },
+        }
+    }
+
+    pattern[at..].iter().all(|&rest| rest == b'*')
+}
+
+/// Die rohen Bytes einer `known_hosts`. Eine fehlende Datei ist leer; was sich sonst nicht lesen lässt, ist ein Fehler.
+fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
 }
 
-/// Ob der Schlüssel in dieser Datei für den Server widerrufen ist: eine Zeile `@revoked <Muster> <Art> <Schlüssel>`,
-/// deren Muster auf den Server passen (auch `*`) und deren Schlüssel der vorgelegte ist.
-fn is_revoked(path: &Path, host: &str, port: u16, key: &PublicKey) -> bool {
-    let Ok(text) = fs::read_to_string(path) else {
-        return false;
-    };
+/// Die Zeilen einer Datei als rohe Bytes, ohne ihr Zeilenende (`\n` oder `\r\n`) – wie `str::lines`, nur ohne
+/// Nicht-UTF-8 zu verändern.
+fn raw_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let trimmed = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    trimmed
+        .split(|byte| *byte == b'\n')
+        .skip(usize::from(bytes.is_empty()))
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+}
 
+/// Ob eine rohe Zeile nur aus Leerraum besteht; Bytes, die kein UTF-8 sind, sind nie leer.
+fn is_blank(line: &[u8]) -> bool {
+    std::str::from_utf8(line).is_ok_and(|text| text.trim().is_empty())
+}
+
+/// Der Text einer `known_hosts`. Eine fehlende Datei ist leer; was sich sonst nicht lesen lässt, ist ein Fehler, nie
+/// eine leere Datei. Bytes, die kein UTF-8 sind (ein Kommentar in Latin-1), verderben nur ihre eigene Zeile – vorher
+/// sah deshalb die ganze Datei leer aus.
+fn read(path: &Path) -> io::Result<String> {
+    Ok(String::from_utf8_lossy(&read_bytes(path)?).into_owned())
+}
+
+/// Die Stellen in diesem Text, deren Zeile `@cert-authority muster art schlüssel` auf den Server passt – ohne Rücksicht auf einen
+/// Widerruf (den prüft [`HostKeys::authorities`] über beide Dateien).
+fn authorities_in<'a>(text: &'a str, host: &'a str, port: u16) -> impl Iterator<Item = PublicKey> + 'a {
+    text.lines().filter_map(move |line| {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some("@cert-authority") {
+            return None;
+        }
+
+        let (patterns, kind, data) = (fields.next()?, fields.next()?, fields.next()?);
+        if !authority_applies(patterns, host, port) {
+            return None;
+        }
+
+        PublicKey::from_openssh(&format!("{kind} {data}")).ok()
+    })
+}
+
+/// Ob der Schlüssel in diesem Text für den Server widerrufen ist: eine Zeile `@revoked <Muster> <Art> <Schlüssel>`,
+/// deren Muster auf den Server passen (auch `*`) und deren Schlüssel der vorgelegte ist.
+fn is_revoked(text: &str, host: &str, port: u16, key: &PublicKey) -> bool {
     text.lines().any(|line| {
         let mut fields = line.split_whitespace();
         if fields.next() != Some("@revoked") {
@@ -455,68 +556,95 @@ fn is_revoked(path: &Path, host: &str, port: u16, key: &PublicKey) -> bool {
         let (Some(patterns), Some(kind), Some(data)) = (fields.next(), fields.next(), fields.next()) else {
             return false;
         };
-        authority_applies(patterns, host, port)
-            && PublicKey::from_openssh(&format!("{kind} {data}"))
-                .is_ok_and(|revoked| revoked.key_data() == key.key_data())
+        // Erst der Schlüssel, dann die Muster: Das Lesen des Schlüssels ist billiger als der Vergleich der Muster.
+        PublicKey::from_openssh(&format!("{kind} {data}")).is_ok_and(|revoked| revoked.key_data() == key.key_data())
+            && authority_applies(patterns, host, port)
     })
 }
 
-/// Die Schlüssel, die in dieser Datei für den Server stehen, mit ihrer Zeile.
+/// Die Schlüssel, die in diesem Text für den Server stehen, mit ihrer Zeile (ab 1, jede Zeile zählt).
 ///
-/// Die Bibliothek übergeht eine Zeile, die sie nicht lesen kann (zwei Leerzeichen oder ein Tabulator zwischen den
-/// Feldern), oder gibt gleich die ganze Datei auf (eine Art von Schlüssel, die sie nicht kennt) – der Server gälte
-/// dann als unbekannt, und ein ausgetauschter Schlüssel sähe aus wie ein erster Kontakt. Steht so eine Zeile in
-/// der Datei, liest der Kern deshalb eine bereinigte Fassung: jede Zeile an ihrer Stelle (die Zeilennummern stimmen so weiter), mit einfachen
-/// Leerzeichen, und leer, wenn sie kein Eintrag ist, den der Kern lesen kann.
-fn recorded(path: &Path, host: &str, port: u16) -> Vec<(usize, PublicKey)> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
-
-    // Jede Zeile, wie die Bibliothek sie braucht – und ob dafür etwas zu ändern war. Kommentare, Leerzeilen und
-    // Zeilen mit Vermerk (`@cert-authority`, `@revoked`) sind keine Einträge; sie zählen dabei nicht.
-    let mut differs = false;
-    let cleaned: String = text
-        .lines()
-        .map(|line| {
+/// So wie `known_host_keys_path` von russh sie fände, nur ohne Datei und ohne deren Schwächen: Die Bibliothek
+/// übergeht eine Zeile mit zwei Leerzeichen oder einem Tabulator zwischen den Feldern und gibt bei einer Art von
+/// Schlüssel, die sie nicht kennt, gleich die ganze Datei auf – der Server gälte dann als unbekannt, und ein
+/// ausgetauschter Schlüssel sähe aus wie ein erster Kontakt. Früher las der Kern deshalb eine bereinigte Kopie aus
+/// dem Temp-Ordner; deren Name ließ sich vorhersagen, und wer ihn unter Linux in /tmp zuerst belegte, machte aus
+/// „geändert“ wieder „unbekannt“. Jetzt geschieht alles im Speicher. Dass es dasselbe ergibt wie die Bibliothek auf
+/// der bereinigten Fassung, prüft ein Zufallstest (`the_entries_are_what_russh_finds`).
+///
+/// Kommentare, Leerzeilen, Zeilen mit Vermerk (`@cert-authority`, `@revoked`) und Zeilen ohne lesbaren Schlüssel
+/// sind keine Einträge. Namen vergleicht russh genau (auch Groß und Klein), ohne Muster und ohne Verneinung –
+/// gehasht (`|1|salz|hash`) oder im Klartext, `[host]:port` für einen anderen Port als 22. Der Kern sucht dazu den
+/// kleingeschriebenen Namen, wie OpenSSH; der Zufallstest vergleicht mit russh für beide Namen.
+fn recorded(text: &str, host: &str, port: u16) -> Vec<(usize, PublicKey)> {
+    // Wie geschrieben und klein: OpenSSH schreibt und sucht den Namen klein, die App trug ihn früher auch mit
+    // Großbuchstaben ein. Nie weniger Treffer als mit dem Namen allein.
+    let name = entry_name(host, port);
+    let lower = entry_name(&host.to_ascii_lowercase(), port);
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            match fields.as_slice() {
-                [] => "\n".to_owned(),
-                [first, ..] if first.starts_with(['#', '@']) => "\n".to_owned(),
-                [hosts, kind, data, ..] if PublicKey::from_openssh(&format!("{kind} {data}")).is_ok() => {
-                    let entry = format!("{hosts} {kind} {data}");
-                    differs |= !line.starts_with(&entry);
-                    entry + "\n"
-                }
-                _ => {
-                    differs = true;
-                    "\n".to_owned()
-                }
+            let [hosts, kind, data, ..] = fields.as_slice() else {
+                return None;
+            };
+            if hosts.starts_with(['#', '@']) || !(listed(&name, hosts) || (lower != name && listed(&lower, hosts))) {
+                return None;
             }
+
+            Some((index + 1, PublicKey::from_openssh(&format!("{kind} {data}")).ok()?))
         })
-        .collect();
-
-    // Der gewöhnliche Fall: Die Datei ist, wie die Bibliothek sie liest.
-    if !differs {
-        return known_host_keys_path(host, port, path).unwrap_or_default();
-    }
-    // Die Bibliothek liest nur Dateien: eine Kopie neben der Datei der App, die gleich wieder verschwindet.
-    static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let scratch = std::env::temp_dir().join(format!("nexusssh-known-hosts-{}-{number}", std::process::id()));
-    if fs::write(&scratch, cleaned).is_err() {
-        return Vec::new();
-    }
-
-    let known = known_host_keys_path(host, port, &scratch).unwrap_or_default();
-    let _ = fs::remove_file(&scratch);
-    known
+        .collect()
 }
 
-fn check_file(path: &Path, host: &str, port: u16, key: &PublicKey, own: bool) -> Verdict {
-    // Eine fehlende Datei ist leer. Was sich auch bereinigt nicht lesen lässt, gibt die Verbindung nicht frei –
-    // dann gilt der Server als unbekannt und der Benutzer wird gefragt.
-    let known = recorded(path, host, port);
+/// Für die Zufallstests (`fuzzing::known_hosts`): eine `known_hosts` lesen wie beim Verbinden – Einträge, Stellen
+/// (`@cert-authority`) und Widerrufe (`@revoked`, mit einem festen Schlüssel und mit jeder gefundenen Stelle). Was gefunden
+/// wird, steht auf einer Zeile, die es gibt.
+pub(crate) fn exercise(text: &str) {
+    let lines = text.lines().count();
+    let fixed = PublicKey::from(russh::keys::ssh_key::public::Ed25519PublicKey([7; 32]));
+    for (host, port) in [
+        ("example.org", 22),
+        ("example.org", 2222),
+        ("localhost", 13265),
+        ("", 22),
+    ] {
+        for (line, _) in recorded(text, host, port) {
+            assert!((1..=lines).contains(&line), "line {line} of {lines}");
+        }
+
+        let _ = is_revoked(text, host, port, &fixed);
+        for authority in authorities_in(text, host, port) {
+            let _ = is_revoked(text, host, port, &authority);
+        }
+    }
+}
+
+/// Ob `name` (`host` oder `[host]:port`) in der Liste der Namen einer Zeile steht – genau wie `match_hostname` in
+/// russh 0.65: jeder Eintrag durch Komma getrennt, gehasht als `|1|salz|hash` (HMAC-SHA1 über den Namen, Base64 wie
+/// dort), sonst Zeichen für Zeichen gleich.
+fn listed(name: &str, hosts: &str) -> bool {
+    use data_encoding::BASE64_MIME;
+    use hmac::{Hmac, KeyInit, Mac};
+
+    hosts.split(',').any(|entry| match entry.strip_prefix("|1|") {
+        Some(hashed) => {
+            let mut parts = hashed.split('|');
+            let (Some(Ok(salt)), Some(Ok(hash))) = (
+                parts.next().map(|part| BASE64_MIME.decode(part.as_bytes())),
+                parts.next().map(|part| BASE64_MIME.decode(part.as_bytes())),
+            ) else {
+                return false;
+            };
+            Hmac::<sha1::Sha1>::new_from_slice(&salt)
+                .is_ok_and(|mac| mac.chain_update(name).verify_slice(&hash).is_ok())
+        }
+        None => entry == name,
+    })
+}
+
+fn check_text(text: &str, path: &Path, host: &str, port: u16, key: &PublicKey, own: bool) -> Verdict {
+    let known = recorded(text, host, port);
 
     if known.iter().any(|(_, recorded)| recorded.key_data() == key.key_data()) {
         return Verdict::Trusted;
@@ -595,6 +723,306 @@ mod tests {
     }
 
     #[test]
+    fn a_file_planted_in_the_temp_folder_does_not_make_a_changed_key_unknown() {
+        // Früher las der Kern eine bereinigte Kopie aus dem Temp-Ordner, unter einem Namen, den jeder vorhersagen
+        // konnte (`nexusssh-known-hosts-<pid>-<n>`). Unter Linux gehört /tmp allen: Lag dort schon etwas unter dem
+        // Namen, gab es keine Kopie – und ein ausgetauschter Schlüssel sah aus wie ein erster Kontakt.
+        let (hosts, _, openssh) = files("planted");
+        fs::write(&openssh, format!("example.org  {}\n", key(1).to_openssh().unwrap())).unwrap();
+        let planted: Vec<PathBuf> = (0..256)
+            .map(|number| std::env::temp_dir().join(format!("nexusssh-known-hosts-{}-{number}", std::process::id())))
+            .filter(|path| fs::create_dir(path).is_ok())
+            .collect();
+
+        let verdict = hosts.check("example.org", 22, &key(2));
+        for path in &planted {
+            let _ = fs::remove_dir(path);
+        }
+
+        assert!(
+            matches!(
+                verdict,
+                Verdict::Changed {
+                    line: 1,
+                    own: false,
+                    ..
+                }
+            ),
+            "{verdict:?}"
+        );
+    }
+
+    #[test]
+    fn a_known_hosts_file_that_cannot_be_read_never_looks_empty() {
+        // Ein Ordner statt der Datei: lesen geht nicht – unter Windows wie unter Linux. Darin könnte ein anderer
+        // Schlüssel für den Server stehen; „unbekannt“ wäre eine Entwarnung, die niemand geprüft hat.
+        let (hosts, own, openssh) = files("unreadable-file");
+        fs::create_dir_all(&openssh).unwrap();
+        let unreadable = |verdict: Verdict| matches!(verdict, Verdict::Unreadable { file, reason } if file == openssh && !reason.is_empty());
+        assert!(unreadable(hosts.check("example.org", 22, &key(2))));
+
+        // Auch ein Schlüssel, dem die App vertraut, ist dann nicht geprüft: In der anderen Datei könnte er
+        // widerrufen sein. Ein Widerruf, der sich lesen lässt, gilt trotzdem.
+        hosts.trust("example.org", 22, &key(1)).unwrap();
+        assert!(unreadable(hosts.check("example.org", 22, &key(1))));
+        let mut text = fs::read_to_string(&own).unwrap();
+        text.push_str(&format!("@revoked * {}\n", key(7).to_openssh().unwrap()));
+        text.push_str(&format!(
+            "@cert-authority *.example.org {}\n",
+            key(8).to_openssh().unwrap()
+        ));
+        fs::write(&own, text).unwrap();
+        assert_eq!(hosts.check("example.org", 22, &key(7)), Verdict::Revoked);
+
+        // Keine Zertifizierungsstelle gilt, solange ein Widerruf ungelesen bleibt.
+        assert!(hosts.authorities("web.example.org", 22).is_empty());
+        fs::remove_dir(&openssh).unwrap();
+        assert_eq!(hosts.authorities("web.example.org", 22), [key(8)]);
+        assert_eq!(hosts.check("example.org", 22, &key(1)), Verdict::Trusted);
+
+        // Die eigene Datei genauso – ohne Datei des Benutzers.
+        let alone = HostKeys::new(openssh.clone(), None);
+        fs::create_dir_all(&openssh).unwrap();
+        assert!(unreadable(alone.check("example.org", 22, &key(2))));
+    }
+
+    /// Zufall mit festem Anfang, ohne weitere Abhängigkeit (xorshift).
+    struct Dice(u64);
+
+    impl Dice {
+        fn pick<'a, T>(&mut self, choices: &'a [T]) -> &'a T {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            &choices[(self.0 % choices.len() as u64) as usize]
+        }
+    }
+
+    /// Wie der Kern eine Datei früher bereinigte, bevor er sie russh als Kopie zu lesen gab: jede Zeile an ihrer
+    /// Stelle, mit einfachen Leerzeichen, leer, wenn sie kein Eintrag mit lesbarem Schlüssel ist.
+    fn cleaned(text: &str) -> String {
+        text.lines()
+            .map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                match fields.as_slice() {
+                    [first, ..] if first.starts_with(['#', '@']) => "\n".to_owned(),
+                    [hosts, kind, data, ..] if PublicKey::from_openssh(&format!("{kind} {data}")).is_ok() => {
+                        format!("{hosts} {kind} {data}\n")
+                    }
+                    _ => "\n".to_owned(),
+                }
+            })
+            .collect()
+    }
+
+    /// Ein gehashter Name, wie `ssh-keygen -H` ihn schreibt.
+    fn hashed(name: &str, salt: &[u8]) -> String {
+        use data_encoding::BASE64;
+        use hmac::{Hmac, KeyInit, Mac};
+
+        let hash = Hmac::<sha1::Sha1>::new_from_slice(salt)
+            .unwrap()
+            .chain_update(name)
+            .finalize()
+            .into_bytes();
+        format!("|1|{}|{}", BASE64.encode(salt), BASE64.encode(&hash))
+    }
+
+    #[test]
+    fn the_entries_are_what_russh_finds() {
+        // Was der Kern im Speicher findet, ist genau, was `known_host_keys_path` in der bereinigten Kopie fand –
+        // Zeile, Schlüssel, Reihenfolge –, über viele zufällige Dateien: Namen genau, gehasht (richtig, falsches
+        // Salz, kaputt), mit Port, Groß und Klein, Muster und Verneinung (die russh nicht kennt), Listen,
+        // Kommentare, Vermerke, Tabulatoren, doppelte Leerzeichen, CRLF, unlesbare und fremde Schlüssel.
+        let (_, _, path) = files("differential");
+        let rsa = PublicKey::from_openssh(RSA).unwrap();
+        let ed = key(3).to_openssh().unwrap();
+        let ed_blob = ed.split(' ').nth(1).unwrap().to_owned();
+        let keys = [
+            key(1).to_openssh().unwrap(),
+            key(2).to_openssh().unwrap(),
+            rsa.to_openssh().unwrap(),
+            "ssh-ed25519 AAAA".to_owned(),
+            "ssh-future AAAAB3NzaC1yc2E=".to_owned(),
+            format!("ssh-rsa {ed_blob}"),
+            "ssh-ed25519".to_owned(),
+        ];
+        let targets = [
+            ("example.org", 22),
+            ("example.org", 2222),
+            ("Example.org", 22),
+            ("10.0.0.1", 22),
+        ];
+        let names = [
+            "example.org".to_owned(),
+            "Example.org".to_owned(),
+            "EXAMPLE.ORG".to_owned(),
+            "[example.org]:2222".to_owned(),
+            "[example.org]:22".to_owned(),
+            "example.org:2222".to_owned(),
+            "10.0.0.1".to_owned(),
+            "other.org".to_owned(),
+            "*.org".to_owned(),
+            "*".to_owned(),
+            "!example.org".to_owned(),
+            "exam?le.org".to_owned(),
+            String::new(),
+            hashed("example.org", b"salt-one-20-bytes!!!"),
+            hashed("[example.org]:2222", b"another salt"),
+            hashed("10.0.0.1", b"s"),
+            hashed("other.org", b"salt-one-20-bytes!!!"),
+            "|1|bm90IHRoZSBzYWx0|AAAA".to_owned(),
+            "|1|***|***".to_owned(),
+            "|1|".to_owned(),
+            "|2|abc|def".to_owned(),
+            format!("{}|extra", hashed("example.org", b"x")),
+        ];
+        let gaps = [" ", " ", " ", "  ", "\t", " \t "];
+        let ends = ["\n", "\n", "\n", "\r\n", " comment\n", "\tcomment words\n"];
+
+        let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+        let mut found = 0;
+        for _ in 0..3000 {
+            let mut text = String::new();
+            for _ in 0..*dice.pick(&[0, 1, 3, 6, 9]) {
+                match *dice.pick(&[0, 0, 0, 0, 1, 2, 3, 4, 5]) {
+                    0 => {
+                        let count = *dice.pick(&[1, 1, 2, 3]);
+                        let hosts: Vec<&str> = (0..count).map(|_| dice.pick(&names).as_str()).collect();
+                        let key = dice.pick(&keys);
+                        let gap = dice.pick(&gaps);
+                        let lead = dice.pick(&["", "", "", " "]);
+                        text.push_str(&format!(
+                            "{lead}{}{gap}{}{}",
+                            hosts.join(","),
+                            key.replacen(' ', gap, 1),
+                            dice.pick(&ends)
+                        ));
+                    }
+                    1 => text.push_str(&format!("# {} {}\n", dice.pick(&names), dice.pick(&keys))),
+                    2 => text.push_str(&format!("@revoked {} {}\n", dice.pick(&names), dice.pick(&keys))),
+                    3 => text.push_str(&format!("@cert-authority {} {}\n", dice.pick(&names), dice.pick(&keys))),
+                    4 => text.push_str(dice.pick(&["\n", "   \n", "\t\n", "broken\n", "a b\n"])),
+                    _ => text.push_str(dice.pick(&names)),
+                }
+            }
+
+            fs::write(&path, cleaned(&text)).unwrap();
+            for (host, port) in targets {
+                // Was russh für den Namen findet und für den kleingeschriebenen (wie OpenSSH sucht), je Zeile einmal.
+                let mut theirs = Vec::new();
+                for name in [host.to_owned(), host.to_ascii_lowercase()] {
+                    theirs.extend(
+                        russh::keys::known_hosts::known_host_keys_path(&name, port, &path)
+                            .unwrap_or_else(|error| panic!("{error} for {text:?}")),
+                    );
+                }
+                theirs.sort_by_key(|(line, _)| *line);
+                theirs.dedup_by_key(|(line, _)| *line);
+                let ours = recorded(&text, host, port);
+                assert_eq!(ours, theirs, "{host}:{port} in {text:?}");
+                found += ours.len();
+            }
+        }
+
+        // Der Test prüft wirklich Treffer, nicht nur leere Listen.
+        assert!(found > 500, "{found}");
+    }
+
+    #[test]
+    fn a_changed_key_in_a_readable_file_is_not_hidden_behind_an_unreadable_one() {
+        // Die eigene Liste kennt key(1), der Server zeigt key(2), ~/.ssh/known_hosts lässt sich nicht lesen: Das ist ein
+        // geänderter Schlüssel, samt dem bisherigen Fingerabdruck – nicht die gewohnte Frage „nicht prüfbar“, nach der
+        // ein Zustimmen den alten Eintrag stillschweigend ersetzte.
+        let (hosts, own, openssh) = files("changed-over-unreadable");
+        fs::create_dir_all(&openssh).unwrap();
+        hosts.trust("example.org", 22, &key(1)).unwrap();
+        assert_eq!(
+            hosts.check("example.org", 22, &key(2)),
+            Verdict::Changed {
+                file: own,
+                line: 1,
+                previous: fingerprint(&key(1)),
+                own: true,
+            }
+        );
+
+        // Umgekehrt: Die eigene Datei lässt sich nicht lesen, die des Benutzers kennt key(1).
+        let (_, own, openssh) = files("changed-over-unreadable-own");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(&openssh, format!("{}\n", line("example.org", &key(1)))).unwrap();
+        let reverse = HostKeys::new(own, Some(openssh.clone()));
+        assert_eq!(
+            reverse.check("example.org", 22, &key(2)),
+            Verdict::Changed {
+                file: openssh,
+                line: 1,
+                previous: fingerprint(&key(1)),
+                own: false,
+            }
+        );
+    }
+
+    #[test]
+    fn the_host_counts_as_written_and_in_lower_case_like_openssh() {
+        // OpenSSH schreibt und sucht den Namen klein. Ein Profil mit „Example.ORG“ findet den Eintrag trotzdem, gehasht
+        // wie im Klartext; was die App selbst mit Großbuchstaben eingetragen hat, gilt weiter.
+        let (hosts, _, openssh) = files("lower-case");
+        fs::write(
+            &openssh,
+            format!(
+                "{}\n{} {}\n",
+                line("example.org", &key(1)),
+                hashed("[web.example.org]:2222", b"salt"),
+                key(2).to_openssh().unwrap()
+            ),
+        )
+        .unwrap();
+        assert_eq!(hosts.check("Example.ORG", 22, &key(1)), Verdict::Trusted);
+        assert_eq!(hosts.check("WEB.example.org", 2222, &key(2)), Verdict::Trusted);
+        assert!(matches!(
+            hosts.check("Example.ORG", 22, &key(3)),
+            Verdict::Changed { line: 1, .. }
+        ));
+
+        hosts.trust("Mixed.Example.org", 22, &key(3)).unwrap();
+        assert_eq!(hosts.check("Mixed.Example.org", 22, &key(3)), Verdict::Trusted);
+    }
+
+    #[test]
+    fn trusting_works_on_an_own_file_with_a_line_that_is_not_utf8() {
+        let (hosts, own, _) = files("trust-latin1");
+        let mut text = b"# caf\xe9\n".to_vec();
+        text.extend_from_slice(format!("{}\n", line("other.org", &key(4))).as_bytes());
+        fs::write(&own, text).unwrap();
+
+        hosts.trust("example.org", 22, &key(1)).unwrap();
+        assert_eq!(hosts.check("example.org", 22, &key(1)), Verdict::Trusted);
+        assert_eq!(hosts.check("other.org", 22, &key(4)), Verdict::Trusted);
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_spoil_only_their_own_line() {
+        // Ein Kommentar in Latin-1 ließ früher die ganze Datei leer aussehen – samt Widerruf.
+        let (hosts, _, openssh) = files("latin1");
+        let mut text = b"# caf\xe9\n".to_vec();
+        text.extend_from_slice(format!("{}\n", line("example.org", &key(1))).as_bytes());
+        text.extend_from_slice(format!("@revoked * {}\n", key(7).to_openssh().unwrap()).as_bytes());
+        fs::write(&openssh, text).unwrap();
+
+        assert!(
+            matches!(
+                hosts.check("example.org", 22, &key(2)),
+                Verdict::Changed { line: 2, .. }
+            ),
+            "{:?}",
+            hosts.check("example.org", 22, &key(2))
+        );
+        assert_eq!(hosts.check("example.org", 22, &key(1)), Verdict::Trusted);
+        assert_eq!(hosts.check("example.org", 22, &key(7)), Verdict::Revoked);
+    }
+
+    #[test]
     fn a_revoked_key_is_never_accepted() {
         let (hosts, own, openssh) = files("revoked");
         fs::write(
@@ -628,6 +1056,55 @@ mod tests {
         assert_eq!(hosts.known_algorithms("example.org", 22), [key(1).algorithm()]);
         assert_eq!(hosts.known_algorithms("other.org", 22), [key(2).algorithm()]);
         assert!(hosts.known_algorithms("third.org", 22).is_empty());
+    }
+
+    const RSA: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDXRPiQ9QnspNk5KLrUsbaalP+0oMYtl/fSq25IqYjiaIrCFn8qyMktlp7w6VnIZljSiX7PpuMU7Ky7BUpxHZGfJBIJzZxsqF5JsRY9SUOpr9623CVifrAbSe01tvKUU00EclRDRe/Wu1U+e5xEY3m2pM+DHH8wB2JaLHJGHBCI1mZ4RATJE9AvrcaAPws37/TcG87Sy//05CsRzGC2vZGzQi3a8xVzYNAeqtiwucGzP9u5+I/xlGBZ3LRVKlzEl59pCR6tlyteED2CKnJqMIQWWWbfWqjlh3wa6HyadJD36zXwGlshP/ELc01eRabRHkfZmjy5aeOGmz5jG3IzxgMX";
+
+    #[test]
+    fn a_key_of_another_kind_is_told_from_an_unknown_server() {
+        let (hosts, _, _) = files("other-kind");
+        let rsa = PublicKey::from_openssh(RSA).unwrap();
+        assert!(hosts.other_types("example.org", 22, &key(1)).is_empty());
+        hosts.trust("example.org", 22, &rsa).unwrap();
+
+        // Der Server legt Ed25519 vor, bekannt ist er unter RSA: unbekannt ist nur der Schlüssel.
+        assert_eq!(hosts.check("example.org", 22, &key(1)), Verdict::Unknown);
+        assert_eq!(hosts.other_types("example.org", 22, &key(1)), ["ssh-rsa"]);
+        assert!(hosts.other_types("other.org", 22, &key(1)).is_empty());
+        assert!(hosts.other_types("example.org", 22, &rsa).is_empty());
+    }
+
+    #[test]
+    fn the_known_kind_is_asked_for_first_also_rsa() {
+        use russh::keys::Algorithm;
+
+        let (hosts, _, _) = files("known-first");
+        let offered = || {
+            vec![
+                Algorithm::Ed25519,
+                Algorithm::Rsa {
+                    hash: Some(HashAlg::Sha512),
+                },
+                Algorithm::Rsa {
+                    hash: Some(HashAlg::Sha256),
+                },
+            ]
+        };
+        let mut order = offered();
+        hosts.known_first("example.org", 22, &mut order);
+        assert_eq!(order, offered());
+
+        hosts
+            .trust("example.org", 22, &PublicKey::from_openssh(RSA).unwrap())
+            .unwrap();
+        hosts.known_first("example.org", 22, &mut order);
+        assert_eq!(order[2], Algorithm::Ed25519);
+        assert_eq!(
+            order[0],
+            Algorithm::Rsa {
+                hash: Some(HashAlg::Sha512)
+            }
+        );
     }
 
     #[test]
@@ -904,5 +1381,102 @@ mod tests {
             );
         }
         assert!(!own.exists());
+    }
+
+    /// Das `glob` von vorher, rekursiv: Wogegen das neue über viele zufällige Muster verglichen wird.
+    fn glob_by_recursion(pattern: &[u8], name: &[u8]) -> bool {
+        match pattern.split_first() {
+            None => name.is_empty(),
+            Some((b'*', rest)) => (0..=name.len()).any(|skip| glob_by_recursion(rest, &name[skip..])),
+            Some((wanted, rest)) => name.split_first().is_some_and(|(found, tail)| {
+                (*wanted == b'?' || wanted.eq_ignore_ascii_case(found)) && glob_by_recursion(rest, tail)
+            }),
+        }
+    }
+
+    #[test]
+    fn glob_matches_as_before() {
+        let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
+        let (pieces, letters) = (["a", "b", "A", "*", "?", "**", "."], ["a", "b", "B", ".", "c"]);
+        for round in 0..20_000 {
+            let pattern: String = (0..*dice.pick(&[0, 1, 2, 3, 4, 5, 6, 7]))
+                .map(|_| *dice.pick(&pieces))
+                .collect();
+            let name: String = (0..*dice.pick(&[0, 1, 2, 3, 5, 8]))
+                .map(|_| *dice.pick(&letters))
+                .collect();
+            assert_eq!(
+                glob(pattern.as_bytes(), name.as_bytes()),
+                glob_by_recursion(pattern.as_bytes(), name.as_bytes()),
+                "{round}: {pattern:?} {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn many_stars_take_no_longer_than_the_name_times_the_pattern() {
+        // Rekursiv waren das C(80, 30) Wege, bis feststand, dass es nicht passt.
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let pattern = format!("{}b", "*a".repeat(30));
+            let _ = sender.send(glob(pattern.as_bytes(), "a".repeat(80).as_bytes()));
+        });
+        assert_eq!(receiver.recv_timeout(std::time::Duration::from_secs(10)), Ok(false));
+    }
+
+    #[test]
+    fn forgetting_listing_and_authorities_work_on_an_own_file_with_a_line_that_is_not_utf8() {
+        let (hosts, own, _) = files("own-latin1");
+        let mut text = b"# caf\xe9\n".to_vec();
+        text.extend_from_slice(format!("{}\n", line("example.org", &key(1))).as_bytes());
+        text.extend_from_slice(format!("{}\n", line("other.org", &key(4))).as_bytes());
+        fs::write(&own, text).unwrap();
+
+        assert_eq!(
+            hosts.list().iter().map(|host| host.name.as_str()).collect::<Vec<_>>(),
+            ["example.org", "other.org"]
+        );
+        assert!(hosts.forget("example.org").unwrap());
+        assert_eq!(hosts.check("example.org", 22, &key(1)), Verdict::Unknown);
+        assert_eq!(hosts.check("other.org", 22, &key(4)), Verdict::Trusted);
+
+        let authority = key(7).to_openssh().unwrap();
+        hosts.trust_authority("*.example.org", &authority).unwrap();
+        assert_eq!(hosts.authorities("web.example.org", 22), [key(7)]);
+        assert!(hosts.forget_authority("*.example.org", &fingerprint(&key(7))).unwrap());
+        assert!(hosts.authorities("web.example.org", 22).is_empty());
+        assert_eq!(hosts.check("other.org", 22, &key(4)), Verdict::Trusted);
+    }
+
+    #[test]
+    fn non_utf8_lines_stay_byte_for_byte_across_all_writes() {
+        let (hosts, own, _) = files("own-latin1-exact");
+        let comment = b"# caf\xe9\n";
+        let replacement = "\u{FFFD}".as_bytes();
+        let has = |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).any(|window| window == needle);
+
+        let mut initial = comment.to_vec();
+        initial.extend_from_slice(format!("{}\n", line("example.org", &key(1))).as_bytes());
+        initial.extend_from_slice(format!("{}\n", line("other.org", &key(4))).as_bytes());
+        fs::write(&own, initial).unwrap();
+
+        let assert_preserved = |step: &str| {
+            let content = fs::read(&own).unwrap();
+            assert!(has(&content, comment), "{step}: Latin-1-Zeile verändert: {content:?}");
+            assert!(!has(&content, replacement), "{step}: U+FFFD geschrieben: {content:?}");
+        };
+
+        hosts.trust("third.org", 22, &key(2)).unwrap();
+        assert_preserved("trust");
+
+        assert!(hosts.forget("example.org").unwrap());
+        assert_preserved("forget");
+
+        let authority = key(7).to_openssh().unwrap();
+        hosts.trust_authority("*.example.org", &authority).unwrap();
+        assert_preserved("trust_authority");
+
+        assert!(hosts.forget_authority("*.example.org", &fingerprint(&key(7))).unwrap());
+        assert_preserved("forget_authority");
     }
 }

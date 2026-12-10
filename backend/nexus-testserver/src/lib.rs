@@ -7,9 +7,11 @@
 //! die Auslastung eines Linux-Servers vor.
 
 mod ftp;
+mod gate;
 mod sftp;
 
-pub use ftp::{FtpOptions, start_ftp};
+pub use ftp::{CommandHook, FtpOptions, MdtmAnswer, MdtmPlay, TimeSetting, start_ftp};
+pub use gate::Gate;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -35,6 +37,8 @@ pub const PROMPT: &str = "$ ";
 pub struct Options {
     /// Benutzer und Passwort für die Passwort-Anmeldung; `None` schaltet sie ab.
     pub password: Option<(String, String)>,
+    /// Weitere Konten (Benutzer, Passwort), jedes in seinem eigenen Ordner eingesperrt – wie bei einem Hoster.
+    pub accounts: Vec<(String, String, PathBuf)>,
     /// Öffentliche Schlüssel, die für jeden Benutzer gelten.
     pub authorized_keys: Vec<PublicKey>,
     /// Verzeichnis, das per SFTP als `/` erscheint; `None` lehnt das SFTP-Subsystem ab.
@@ -63,15 +67,67 @@ pub struct Options {
     /// Befehle wirklich ausführen, mit `sh` in diesem Verzeichnis – statt sie nachzuspielen. Für den Dateizugriff
     /// ohne SFTP, der aus lauter Befehlen besteht. Braucht ein `sh` auf diesem Rechner (unter Windows das von Git).
     pub real_shell: Option<PathBuf>,
+    /// Mit `real_shell`: die Zeitzone des Servers (`TZ`, etwa `EST5`); ohne Angabe die dieses Rechners.
+    pub zone: Option<String>,
+    /// Was aus einer Änderungszeit in `setstat` wird (nur über das SFTP-Subsystem).
+    pub times: TimeSetting,
     /// Mit `real_shell`: Jede ausgeführte Zeile wird an diese Datei angehängt – für Tests, die prüfen, was der
     /// Kern am Server fragt (und was nicht).
     pub command_log: Option<PathBuf>,
     /// Die Anmelde-Shell liest Befehle nicht wie eine POSIX-Shell (wie `cmd.exe` bei OpenSSH unter Windows): Auf
     /// die Probe des Kerns antwortet der Server dann so, wie eine solche Shell es täte.
     pub foreign_shell: bool,
+    /// Wird gerufen, wenn der Client über SFTP eine Datei öffnet, um sie zu lesen – davor, mit ihrem Pfad auf der Platte.
+    /// So ändert ein Test eine Datei zwischen dem Auflisten und dem Öffnen.
+    pub on_open: Option<OpenHook>,
+    /// Hält Dateien über SFTP mitten im Inhalt an.
+    pub gate: Gate,
+    /// `realpath` antwortet auf jeden Pfad mit diesem.
+    pub one_realpath: Option<&'static str>,
+    /// Wonach der Client über SFTP mit `stat` und `lstat` fragte, die Pfade geordnet.
+    pub looked_at: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Was der SFTP-Server gerade ablehnt (`open`, `create`, `update` – öffnen zum Schreiben, ohne zu kürzen –, `read`, `write`,
+    /// `stat`, `stat <Pfad>` – nur für diesen –, `fstat`, `rename`; `space`: Die Platte ist voll) und ob es aussieht wie ein Abriss (`true`) – die Verbindung steht in
+    /// jedem Fall weiter.
+    pub refuses: Arc<std::sync::Mutex<Vec<(&'static str, bool)>>>,
+    /// Mit `real_shell`: Ein Befehl, in dem dieser Text steht, endet nach der ersten Zeile seiner Ausgabe und ohne
+    /// Rückgabewert – wie einer, dem die Verbindung wegbricht.
+    pub breaks_command: Arc<std::sync::Mutex<Option<String>>>,
     /// Was der Start von `mosh-server` ausgibt. Ohne Antworten gibt es kein `mosh-server`.
     pub mosh: MoshServer,
+    /// Die Fragen der Anmeldung (`keyboard-interactive`), Runde für Runde. Leer: Diese Anmeldung gibt es nicht.
+    pub questions: Vec<Questions>,
 }
+
+/// Eine Runde von Fragen, wie ein Server sie stellt – seine Texte kommen so an, wie sie hier stehen.
+#[derive(Clone, Debug, Default)]
+pub struct Questions {
+    /// Überschrift.
+    pub name: String,
+    /// Hinweis darunter.
+    pub instructions: String,
+    /// Die Fragen, und ob die Antwort zu sehen sein darf.
+    pub prompts: Vec<(String, bool)>,
+    /// Was richtig ist; leer: jede Antwort.
+    pub answers: Vec<String>,
+}
+
+impl Questions {
+    fn ask(&self) -> Auth {
+        Auth::Partial {
+            name: self.name.clone().into(),
+            instructions: self.instructions.clone().into(),
+            prompts: self
+                .prompts
+                .iter()
+                .map(|(text, echo)| (text.clone().into(), *echo))
+                .collect(),
+        }
+    }
+}
+
+/// Siehe [`Options::on_open`].
+pub type OpenHook = Arc<dyn Fn(&std::path::Path) + Send + Sync>;
 
 /// Die Antworten auf den Start von `mosh-server`, der Reihe nach – eine je Versuch des Kerns. Sind sie aufgebraucht
 /// (oder gibt es keine), antwortet der Server wie einer ohne `mosh-server`: Die Anfangszeile des Kerns gibt dann
@@ -209,6 +265,9 @@ pub fn start(listener: TcpListener, key: PrivateKey, options: Options) -> std::i
     if !options.authorized_keys.is_empty() {
         methods.push(MethodKind::PublicKey);
     }
+    if !options.questions.is_empty() {
+        methods.push(MethodKind::KeyboardInteractive);
+    }
 
     let config = Arc::new(russh::server::Config {
         methods: methods.clone(),
@@ -264,9 +323,11 @@ impl Server for TestServer {
             shells: HashMap::new(),
             closed: HashMap::new(),
             follows: HashSet::new(),
+            marked: HashMap::new(),
             hushed_until: Arc::new(AtomicU64::new(0)),
             x11: None,
             forwards: HashMap::new(),
+            round: 0,
         }
     }
 }
@@ -318,11 +379,17 @@ struct Connection {
     closed: HashMap<ChannelId, Arc<AtomicBool>>,
     /// Kanäle, auf denen eine Datei mitgelesen wird (`tail -f`): Das Ende ihrer Eingabe beendet sie.
     follows: HashSet<ChannelId>,
+    /// Shells, die ihre Befehle markieren (OSC 133, wie eine eingerichtete bash) – der Befehl `marks` schaltet es
+    /// ein: vor der Eingabeaufforderung `A`, nach ihr `B`, vor der Ausgabe `C`, danach `D;<Rückgabewert>`. Dazu je
+    /// Shell der Rückgabewert des letzten Befehls.
+    marked: HashMap<ChannelId, u8>,
     /// Das Geheimnis, das der Client für X11-Forwarding genannt hat (hexadezimal); `None`, solange er keines
     /// verlangt hat. Der Befehl `x11` der Shell öffnet damit eine X11-Verbindung zum Client.
     x11: Option<String>,
     /// Die Ports, an denen dieser Server für den Client lauscht (`ssh -R`), samt der Aufgabe, die dort annimmt.
     forwards: HashMap<u32, tokio::task::JoinHandle<()>>,
+    /// Die wievielte Runde von [`Options::questions`] gerade gefragt ist.
+    round: usize,
     /// Bis wann (Sekunden seit 1970) die vorgespielte Auslastung dieser Verbindung schweigt – wie ein Server, auf
     /// dem `df` an einem hängenden Dateisystem steht. Der Befehl `hush <sekunden>` der Shell setzt es.
     hushed_until: Arc<AtomicU64>,
@@ -355,7 +422,15 @@ impl Connection {
             None => (line, String::new()),
         };
 
+        // Der Rückgabewert, den eine markierende Shell nach dem Befehl nennt.
+        let mut status = 0;
         let reply = if line.is_empty() {
+            String::new()
+        } else if line == "marks" {
+            self.marked.insert(channel, 0);
+            "marks on\r\n".to_owned()
+        } else if line == "false" {
+            status = 1;
             String::new()
         } else if let Some(text) = line.strip_prefix("echo ") {
             format!("{text}\r\n")
@@ -454,10 +529,25 @@ impl Connection {
             session.close(channel)?;
             return Ok(());
         } else {
+            status = 127;
             format!("{line}: command not found\r\n")
         };
 
-        session.data(channel, format!("{reply}{marker}{PROMPT}").into_bytes())?;
+        // Wie bash mit `PS0` und `PROMPT_COMMAND`: Eine leere Zeile führt nichts aus, hat also kein `C` – und ihr `D`
+        // nennt noch einmal den Wert des Befehls davor (`$?` ist ja derselbe). Daran darf keine Marke hängen.
+        let text = if let Some(last) = self.marked.get_mut(&channel) {
+            let ran = if line.is_empty() {
+                ""
+            } else {
+                *last = status;
+                "\u{1b}]133;C\u{7}"
+            };
+            let shown = *last;
+            format!("{ran}{reply}{marker}\u{1b}]133;D;{shown}\u{7}\u{1b}]133;A\u{7}{PROMPT}\u{1b}]133;B\u{7}")
+        } else {
+            format!("{reply}{marker}{PROMPT}")
+        };
+        session.data(channel, text.into_bytes())?;
         Ok(())
     }
 }
@@ -470,11 +560,47 @@ impl Handler for Connection {
     }
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        let mut accounts = self.options.accounts.iter();
+        if let Some((_, _, root)) = accounts.find(|(name, word, _)| name == user && word == password) {
+            self.options.sftp_root = Some(root.clone());
+            return Ok(Auth::Accept);
+        }
+
         Ok(match &self.options.password {
             Some((expected_user, expected_password)) if user == expected_user && password == expected_password => {
                 Auth::Accept
             }
             _ => self.reject(),
+        })
+    }
+
+    async fn auth_keyboard_interactive<'a>(
+        &'a mut self,
+        _user: &str,
+        _submethods: &str,
+        response: Option<russh::server::Response<'a>>,
+    ) -> Result<Auth, Self::Error> {
+        let given: Option<Vec<String>> = response.map(|response| {
+            response
+                .map(|answer| String::from_utf8_lossy(&answer).into_owned())
+                .collect()
+        });
+        match given {
+            None => self.round = 0,
+            Some(given) => {
+                let expected = self.options.questions.get(self.round).map(|round| &round.answers);
+                if expected.is_some_and(|expected| !expected.is_empty() && *expected != given) {
+                    return Ok(self.reject());
+                }
+
+                self.round += 1;
+            }
+        }
+
+        Ok(match self.options.questions.get(self.round) {
+            Some(next) => next.ask(),
+            None if self.options.questions.is_empty() => self.reject(),
+            None => Auth::Accept,
         })
     }
 
@@ -682,12 +808,37 @@ impl Handler for Connection {
                 }
             }
 
+            let broken = self
+                .options
+                .breaks_command
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            if broken.is_some_and(|text| line.contains(&text)) {
+                let (handle, open) = (session.handle(), self.open.clone());
+                tokio::spawn(async move {
+                    // Die erste Zeile kam noch an.
+                    let ran = tokio::process::Command::new("sh").arg("-c").arg(&line).output().await;
+                    let said = ran.map(|ran| ran.stdout).unwrap_or_default();
+                    let first: Vec<u8> = said
+                        .split_inclusive(|byte| *byte == b'\n')
+                        .next()
+                        .unwrap_or_default()
+                        .to_vec();
+                    let _ = handle.data(channel, first).await;
+                    open.remove(channel);
+                    let _ = handle.close(channel).await;
+                });
+                return Ok(());
+            }
+
             tokio::spawn(run_shell(
                 (session.handle(), self.open.clone()),
                 channel,
                 stream,
                 line,
                 directory,
+                self.options.zone.clone(),
             ));
             return Ok(());
         }
@@ -912,7 +1063,19 @@ impl Handler for Connection {
         match (name, self.options.sftp_root.clone(), self.pending.remove(&channel)) {
             ("sftp", Some(root), Some(stream)) => {
                 session.channel_success(channel)?;
-                russh_sftp::server::run(stream.into_stream(), sftp::Sftp::new(root)).await;
+                russh_sftp::server::run(
+                    stream.into_stream(),
+                    sftp::Sftp::new(
+                        root,
+                        self.options.times,
+                        self.options.on_open.clone(),
+                        Arc::clone(&self.options.refuses),
+                    )
+                    .behind(self.options.gate.clone())
+                    .answering(self.options.one_realpath)
+                    .noting(Arc::clone(&self.options.looked_at)),
+                )
+                .await;
             }
             _ => session.channel_failure(channel)?,
         }
@@ -1035,6 +1198,10 @@ impl Handler for Connection {
 /// Spielt die Ausgabe der Auslastungs-Schleife des Kerns nach, bis der Client den Kanal schließt. Die ersten
 /// beiden Messungen kommen sofort hintereinander (ein Client braucht zwei für die CPU-Auslastung), danach eine
 /// je Sekunde.
+/// So lange braucht ein Befehl über ein Verzeichnis namens `crawling` (mit `real_shell`) – länger, als eine Sitzung
+/// gewöhnlich auf eine Antwort wartet.
+const CRAWL: Duration = Duration::from_secs(12);
+
 /// Führt einen Befehl mit `sh` aus: Was über den Kanal kommt, ist seine Eingabe; seine Ausgabe geht zurück.
 async fn run_shell(
     (handle, open): (Handle, OpenChannels),
@@ -1042,10 +1209,16 @@ async fn run_shell(
     stream: Channel<Msg>,
     line: String,
     directory: PathBuf,
+    zone: Option<String>,
 ) {
     use std::process::Stdio;
 
+    if line.contains("/crawling/") {
+        tokio::time::sleep(CRAWL).await;
+    }
+
     let spawned = tokio::process::Command::new("sh")
+        .envs(zone.map(|zone| ("TZ", zone)))
         .arg("-c")
         .arg(&line)
         .current_dir(&directory)
@@ -1158,7 +1331,11 @@ async fn play_sudo(
         return finish(0, "").await;
     }
 
-    russh_sftp::server::run(stream, sftp::Sftp::new(sudo.root)).await;
+    russh_sftp::server::run(
+        stream,
+        sftp::Sftp::new(sudo.root, TimeSetting::Sets, None, Arc::default()),
+    )
+    .await;
 }
 
 /// Schickt den Inhalt einer Datei und danach alles, was an ihrem Ende dazukommt – bis der Kanal endet. Gibt es

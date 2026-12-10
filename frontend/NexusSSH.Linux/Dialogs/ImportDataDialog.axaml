@@ -1,0 +1,49 @@
+<!--
+    Was ein Import täte, bevor er etwas ändert: Profile, gespeicherte Befehle, Einstellungen – je ein Kästchen; was nichts ändern würde,
+    lässt sich nicht ankreuzen. Darunter, was sonst auffällt (Profile, die woandershin zeigen, fehlende Schlüssel). Die Datei ist fremd:
+    Ihre Texte stehen nur gesäubert da (ShellViewModel.DescribeImport).
+-->
+<dialogs:AppDialog
+    x:Class="NexusSSH.Linux.Dialogs.ImportDataDialog"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dialogs="using:NexusSSH.Linux.Dialogs"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    Background="{DynamicResource CardBackgroundBrush}"
+    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+    Icon="/Assets/NexusSSH.png">
+    <Grid
+        Width="480"
+        Margin="24"
+        RowDefinitions="*,Auto"
+        RowSpacing="12">
+        <ScrollViewer x:Name="Scroller">
+            <StackPanel Margin="0,0,12,0" Spacing="8">
+                <CheckBox x:Name="ProfilesBox">
+                    <TextBlock x:Name="ProfilesText" TextWrapping="Wrap" />
+                </CheckBox>
+                <CheckBox x:Name="SnippetsBox">
+                    <TextBlock x:Name="SnippetsText" TextWrapping="Wrap" />
+                </CheckBox>
+                <CheckBox x:Name="SettingsBox">
+                    <TextBlock x:Name="SettingsText" TextWrapping="Wrap" />
+                </CheckBox>
+                <StackPanel x:Name="Lines" Spacing="6" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel
+            Grid.Row="1"
+            HorizontalAlignment="Right"
+            Orientation="Horizontal"
+            Spacing="8">
+            <Button
+                x:Name="ImportButton"
+                Content="{loc:Loc Key=DataImportAction}"
+                IsDefault="True" />
+            <Button
+                x:Name="CancelButton"
+                Content="{loc:Loc Key=Cancel}"
+                IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</dialogs:AppDialog>

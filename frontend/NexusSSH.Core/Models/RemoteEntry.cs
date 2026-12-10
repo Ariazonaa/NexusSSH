@@ -17,6 +17,7 @@ namespace NexusSSH.Core.Models;
 /// Der Link zeigt ins Leere: Sein Ziel gibt es nicht (<see cref="IsSpecial"/> ist dann auch wahr). Nur <c>true</c> ist
 /// eine Aussage des Servers – <c>false</c> heißt „nicht bekannt“, nicht „zeigt auf etwas“.
 /// </param>
+/// <param name="Grain">So viel lässt <paramref name="Modified"/> weg, weil die Liste des Servers keine Sekunden nennt; null, wenn die Zeit genau ist.</param>
 public sealed record RemoteEntry(
     string Name,
     bool IsDirectory,
@@ -28,8 +29,15 @@ public sealed record RemoteEntry(
     string? Group = null,
     bool IsSpecial = false,
     string? LinkTarget = null,
-    bool IsDangling = false)
+    bool IsDangling = false,
+    TimeSpan Grain = default)
 {
+    /// <summary>
+    /// Ob <see cref="Modified"/> sagt, dass sich die Datei nicht geändert hat: Nur eine genaue Zeit tut das. 1970 ist keine –
+    /// so steht es da, wo der Server keine nennt.
+    /// </summary>
+    public bool TimeTells => Grain <= TimeSpan.Zero && Modified > DateTimeOffset.UnixEpoch;
+
     /// <summary>Versteckt nach Unix-Brauch: Der Name beginnt mit einem Punkt.</summary>
     public bool IsHidden => Name.StartsWith('.');
 

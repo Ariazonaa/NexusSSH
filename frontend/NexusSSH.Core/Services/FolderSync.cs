@@ -62,12 +62,18 @@ public static class FolderSync
     /// Muster, die der Abgleich auslässt (<see cref="TransferExcludes"/>) – auf beiden Seiten: Was ausgelassen wird,
     /// gilt weder als fehlend noch als „nur am Ziel“, wird also weder übertragen noch gelöscht.
     /// </param>
-    public static async Task<SyncPlan> PlanAsync(IRemoteFileSystem files, string localFolder, string remoteFolder, SyncDirection direction, bool byContent = false, IReadOnlyList<string>? exclude = null)
+    /// <param name="exactTimes">
+    /// Transfers behalten die Zeit der Quelle (<see cref="Settings.AppSettings.TransferPreserve"/>): Gleich ist dann,
+    /// was gleich groß und gleich alt ist – wo die Zeit am Ziel ankommt und der Server sie sekundengenau nennt (beides
+    /// sagt der Kern zu jeder Datei). Sonst und ohne den Schalter ist das Ziel nach einem Transfer jünger, und „nicht
+    /// älter“ genügt.
+    /// </param>
+    public static async Task<SyncPlan> PlanAsync(IRemoteFileSystem files, string localFolder, string remoteFolder, SyncDirection direction, bool byContent = false, IReadOnlyList<string>? exclude = null, bool exactTimes = false)
     {
         var rules = new TransferExcludes(exclude);
         // Der ganze Baum, gefiltert wird hier: Beide Seiten müssen nach derselben Regel ausgelassen werden – sagte
         // der Kern bei einem Namen etwas anderes als die App, gälte eine Datei als „nur am Ziel“ und würde gelöscht.
-        var remote = Remote(await files.TreeAsync(remoteFolder), remoteFolder, rules);
+        var remote = Remote(await files.TreeAsync(remoteFolder, exactTimes: exactTimes), remoteFolder, rules);
         var local = await Task.Run(() => Local(localFolder, rules));
         var same = byContent ? await SameContentAsync(files, local, remote) : null;
 
@@ -79,7 +85,7 @@ public static class FolderSync
             foreach (var (path, file) in local)
             {
                 var known = remote.TryGetValue(path, out var there);
-                if (same is not null ? same.Contains(path) : known && there!.Size == file.Length && file.LastWriteTimeUtc <= there.Modified.UtcDateTime + Tolerance)
+                if (same is not null ? same.Contains(path) : known && there!.Size == file.Length && SameAge(direction, file.LastWriteTimeUtc, there.Modified.UtcDateTime, there, exactTimes))
                 {
                     unchanged++;
                     continue;
@@ -95,7 +101,7 @@ public static class FolderSync
             foreach (var (path, entry) in remote)
             {
                 var known = local.TryGetValue(path, out var here);
-                if (same is not null ? same.Contains(path) : known && here!.Length == entry.Size && entry.Modified.UtcDateTime <= here.LastWriteTimeUtc + Tolerance)
+                if (same is not null ? same.Contains(path) : known && here!.Length == entry.Size && SameAge(direction, entry.Modified.UtcDateTime, here.LastWriteTimeUtc, entry, exactTimes))
                 {
                     unchanged++;
                     continue;
@@ -186,6 +192,33 @@ public static class FolderSync
 
             files.Upload(item.LocalPath, directory);
         }
+    }
+
+    // Die Regel des Kerns für „gleich groß überspringen“ (`times.rs`), hier für den Abgleich.
+    private static bool SameAge(SyncDirection direction, DateTime source, DateTime target, RemoteTreeEntry there, bool exactTimes)
+    {
+        // Fehlt eine Zeit, gilt nichts als gleich: Der Server nennt keine (dann steht hier `MinValue`), oder sie liegt vor
+        // 1970, und der Kern kennt sie nicht.
+        if (exactTimes && (source < DateTime.UnixEpoch || target < DateTime.UnixEpoch))
+        {
+            return false;
+        }
+
+        var up = direction == SyncDirection.Upload;
+        var kept = exactTimes && (up ? !there.TimeNotKept : !there.TimeNotKeptHere);
+        if (kept && there.Grain == TimeSpan.Zero)
+        {
+            return (source - target).Duration() <= Tolerance;
+        }
+
+        // Nennt der Server eine erhaltene Zeit nur grob, zählt auch die der Quelle nur so genau.
+        if (kept && up)
+        {
+            var named = source - Tolerance;
+            return named - TimeSpan.FromTicks(named.Ticks % there.Grain.Ticks) <= target;
+        }
+
+        return source <= target + Tolerance;
     }
 
     // Die Pfade, deren Inhalt auf beiden Seiten derselbe ist. Verglichen wird nur, was gleich groß ist – alles

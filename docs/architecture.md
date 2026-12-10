@@ -24,17 +24,19 @@ Farbschemata und Befehlspalette.
 
 | Teil | Sprache | Aufgabe |
 | --- | --- | --- |
-| `frontend/NexusSSH.App` | C#, WinUI 3 | Fenster, XAML-Ansichten, Dialoge, WebView2-Hülle |
-| `frontend/NexusSSH.Core` | C#, `net10.0` ohne Windows | Modelle, Dienst-Schnittstellen, `CoreBackend` samt Anbindung der Rust-Bibliothek, Mock-Backend, ViewModels, Befehle, Einstellungen, Übersetzungen |
+| `frontend/NexusSSH.App` | C#, WinUI 3 | Windows-Oberfläche: Fenster, XAML-Ansichten, Dialoge, WebView2-Hülle |
+| `frontend/NexusSSH.Linux` | C#, Avalonia 12.1 | Linux-Oberfläche (`nexusssh`): Fenster, AXAML-Ansichten, Dialoge, WebKitGTK-Hülle, Desktop-Anschlüsse (§9) |
+| `frontend/NexusSSH.Core` | C#, `net10.0` plattformfrei | Modelle, Dienst-Schnittstellen, `CoreBackend` samt Anbindung der Rust-Bibliothek, Mock-Backend, ViewModels, `TerminalHostCore`, Befehle, Einstellungen, Übersetzungen |
 | `frontend/NexusSSH.Core.Tests` | C#, xunit.v3 | Tests für alles in Core |
-| `backend/nexus-core` | Rust | Der Kern. Alles mit Netz und Geheimnissen. |
+| `frontend/NexusSSH.Linux.Tests` | C#, Avalonia Headless + xunit.v3 | Oberflächentests der Linux-Fassung ohne Bildschirm |
+| `backend/nexus-core` | Rust | Der Kern (`nexus_core.dll` / `libnexus_core.so`). Alles mit Netz und Geheimnissen. |
 | `backend/nexus-testserver` | Rust | Kleiner SSH-Server mit nachgespielter Shell – Gegenstelle für Tests und zum Ausprobieren |
 | `backend/plugin-sdk` | Rust | Baukasten `nexus-plugin` für Plugins (WebAssembly ohne Imports), Anleitung in [`plugins.md`](plugins.md) |
 | `backend/plugin-example` | Rust | Beispiel-Plugin (Plattenbelegung), baut für `wasm32-unknown-unknown` |
 
-**Warum diese Teilung:** WinUI 3 gibt es nur für Windows, eine Linux-Version ist aber denkbar (§9). Deshalb
-liegt so wenig wie möglich im WinUI-Projekt: Protokolle und Geheimnisse in Rust, Bedienlogik im plattformfreien
-`NexusSSH.Core`, im App-Projekt nur XAML, Dialoge und die WebView2-Hülle.
+**Warum diese Teilung:** WinUI 3 gibt es nur für Windows, die Linux-Fassung benutzt eine eigene Oberfläche (§9). Deshalb
+liegt so wenig wie möglich in den App-Projekten: Protokolle und Geheimnisse in Rust, Bedienlogik im plattformfreien
+`NexusSSH.Core`, in den App-Projekten nur Oberfläche, Dialoge, Systemanschlüsse und die WebView-Hülle.
 
 ## 2. Die Naht: `INexusBackend`
 
@@ -106,7 +108,7 @@ Anteile und Umstellungen kommen von der Seite zurück (`shares`, `move`, siehe �
 den Baum ändern (`SetShares`, `MovePane`): eine Meldung zu einer Teilung, die nicht mehr die gezeigte ist, ändert
 nichts.
 
-Mit der Einstellung „Tabs beim Start wieder öffnen“ merkt sich die App beim Beenden die offenen Tabs, ihre
+Mit der Einstellung „Tabs beim Start wieder öffnen“ merkt sich die App laufend und beim Beenden die offenen Tabs, ihre
 Teilungen samt Anordnung und Anteilen und den aktiven Tab (`RememberOpenSessions`, in `settings.json` nur
 Profil-Kennungen; `SavedSplit` trägt die Nummern der Tabs und den Baum) und öffnet sie beim nächsten Start wieder.
 Eine ältere Datei ohne Baum öffnet sich in der Anordnung von früher (`SplitTree.FromFlat`), ein Baum, der nicht zu
@@ -130,10 +132,10 @@ Sitzung bekäme sonst eine Shell auf dem alten Server unter dem Namen des neuen.
 ### Dateien bearbeiten, gespeicherte Befehle
 
 - **Bearbeiten** (`Services/RemoteEditor.cs`, wie bei MobaXterm): Ein Doppelklick auf eine Datei holt sie in
-  einen Arbeitsordner im Temp-Verzeichnis (je Prozess einer, je Datei ein Unterordner), öffnet sie im
-  eingestellten Editor und lädt sie nach jedem Speichern wieder hoch. Gestartet wird immer der Editor mit der
-  Datei als Argument, nie die Datei selbst (§6). Beim Beenden verschwindet der Arbeitsordner; was ein
-  abgestürzter Prozess hinterlassen hat, räumt der nächste Start weg.
+  einen Arbeitsordner im Temp-Verzeichnis (unter Linux in `${XDG_CACHE_HOME:-~/.cache}/NexusSSH/work`, weil `/tmp` allen gehört; je
+  Prozess einer, je Datei ein Unterordner), öffnet sie im eingestellten Editor und lädt sie nach jedem Speichern wieder hoch.
+  Gestartet wird immer der Editor mit der Datei als Argument, nie die Datei selbst (§6). Beim Beenden verschwindet
+  der Arbeitsordner; was ein abgestürzter Prozess hinterlassen hat, räumt der nächste Start weg.
 - **Gespeicherte Befehle** (Snippets) stehen in den Einstellungen und in der Palette; sie gehen als Eingabe an
   das aktive Terminal, wahlweise gleich mit Enter. Angeboten werden sie nur einer verbundenen Sitzung – sonst
   landete der Text in einer Passwortabfrage.
@@ -267,6 +269,14 @@ geteilte Ansicht ist eine reine Layoutfrage innerhalb der Seite: Sie baut aus de
 verschachtelte Flex-Container (`.split.row`, `.split.column`) mit einer Trennlinie (`.divider`) zwischen je zwei
 Kindern. Terminals werden dabei umgehängt, nie neu angelegt – der Verlauf bleibt.
 
+Was mit den Nachrichten geschieht, steht in `Core/Terminals/TerminalHostCore.cs` – ohne eine Zeile Oberfläche, damit
+WinUI und die Linux-Oberfläche (§9) dieselbe Logik haben. Das Control stellt nur die Seite
+(`ITerminalPage`: schicken, auswerten, steht sie noch?) und was allein die Oberfläche kann (`ITerminalHostUi`:
+Zwischenablage, Speichern-Dialog, Rückfrage vor dem Einfügen, Fokus, Link öffnen). Stürzt die Seite ab (`PageLost`),
+laufen die Sitzungen weiter und ihre Ausgabe wird aufgehoben, bis die nächste Seite steht. Die Hörer der Ausgabe
+(`TerminalFeeds`, einer je Sitzung) gehören der Shell: Zieht ein Terminal in ein anderes Fenster um, hängt der neue Host
+am selben Hörer.
+
 Nachrichten (JSON über `postMessage`, definiert in `NexusSSH.Core/Terminals/TerminalMessages.cs` und
 `terminal.js` – beide Seiten gemeinsam ändern):
 
@@ -283,6 +293,7 @@ Nachrichten (JSON über `postMessage`, definiert in `NexusSSH.Core/Terminals/Ter
 | App → Seite | `clear {id}` | Bildschirm und Verlauf leeren |
 | App → Seite | `divider {id}` | der Trennlinie neben dem Terminal den Fokus geben (danach schieben sie die Pfeiltasten) |
 | App → Seite | `dump {id}` | den ganzen Text des Terminals anfordern (Verlauf speichern) |
+| App → Seite | `snapshot {id, number}` | den Inhalt des Terminals samt Farben und Modi anfordern: Es zieht in ein anderes Fenster |
 | App → Seite | `close {id}` | Terminal verwerfen |
 | Seite → App | `ready` | Seite geladen |
 | Seite → App | `resize {id, cols, rows}` | Größe in Zeichen |
@@ -292,7 +303,9 @@ Nachrichten (JSON über `postMessage`, definiert in `NexusSSH.Core/Terminals/Ter
 | Seite → App | `unsplit {id}` | das × in der Kopfzeile: dieses Terminal aus der Teilung nehmen (sein Tab bleibt offen) |
 | Seite → App | `shares {id, path, shares}` | eine Trennlinie wurde losgelassen: `path` führt von der Wurzel zum Zweig (Nummern der Kinder), `shares` sind dessen neue Anteile; die App prüft Pfad, Zahl und Summe |
 | Seite → App | `move {id, target, side}` | eine Kopfzeile wurde auf eine Kante (`left`, `right`, `top`, `bottom`) eines anderen Terminals gezogen |
+| Seite → App | `pasteSelection {id}` | Linux: Klick mit der mittleren Taste – die App holt das zuletzt Markierte (PRIMARY), wenn es diesen Klick wirklich gab, und schickt es mit `paste` |
 | Seite → App | `ack {id, count}` | so viele Bytes der Ausgabe sind verarbeitet (Flusskontrolle) |
+| Seite → App | `snapshot {id, number, data}` | Antwort darauf, mit derselben Nummer; gilt nur für den Umzug, zu dem sie gehört |
 | Seite → App | `text {id, data}` | Antwort auf `dump`: Zeilen des Terminals, ohne Farben |
 | Seite → App | `found {id, index, count}` | Stand der Suche im Terminal |
 | Seite → App | `hits {data, items, more}` | Zeilen aller Terminals, in denen der Suchtext vorkommt |
@@ -304,8 +317,9 @@ die richtige Größe schon in die PTY-Anforderung an den Server.
 Terminal zeichnet (`cat` einer großen Datei). Die Pumpe fasst die Blöcke, die zwischen zwei Durchläufen des
 UI-Threads eintreffen, je Sitzung zu einer Nachricht zusammen und zählt, was die Seite noch nicht bestätigt
 hat. Über 1 MiB hält sie die Sitzung an (`ITerminalSession.SetPaused` → `session.flow`): Der Kern liest dann
-nicht mehr vom Kanal, das SSH-Fenster läuft voll, und der Server wartet. Unter 256 KiB geht es weiter. So bleibt
-der Speicher begrenzt, und die anderen Sitzungen laufen ungestört.
+nicht mehr vom Kanal, der Puffer davor läuft voll, und der Server wartet. Unter 256 KiB geht es weiter. So bleibt
+der Speicher begrenzt. Sitzungen auf anderen Verbindungen laufen ungestört; was sich die Verbindung mit ihr teilt,
+wartet mit ihr („Ablauf einer Verbindung“, `session.flow`).
 
 **Verlauf speichern:** `dump` liefert den Text des normalen Puffers (nicht den eines Vollbildprogramms),
 umbrochene Zeilen wieder zusammengesetzt. Die App nimmt höchstens 16 MiB an, entfernt alle Steuerzeichen außer
@@ -330,13 +344,16 @@ Härtung, weil die Seite Ausgabe fremder Server darstellt:
   Kern lässt nur Zeilenenden und druckbare Zeichen durch (höchstens 4000), die Sitzung noch einmal – eine
   Escape-Folge darin kann das Terminal nicht steuern.
 - DevTools und Kontextmenü gibt es nur im Debug-Build.
+- Unter Linux ebenso (WebKitGTK, §9): eigenes Adressschema statt Ordner, dieselbe CSP, keine Navigation, keine neuen
+  Fenster, Downloads, Dialoge, Menüs und Rechte; nichts auf der Platte.
 
 xterm.js liegt eingecheckt unter `Assets/terminal/vendor` (ohne npm, siehe `tools/vendor-xterm.ps1`).
 
 ## 5. Rust-Kern und C-ABI
 
-Der Kern wird als `nexus_core.dll` in den Prozess geladen. `RustCore.targets` ruft vor jedem Build `cargo build`
-und legt die DLL neben die EXE. Die Schnittstelle ist schmal und nachrichtenbasiert (`backend/nexus-core/src/ffi.rs`,
+Der Kern wird als `nexus_core.dll` (unter Linux `libnexus_core.so`) in den Prozess geladen. `build/RustCore.targets` ruft
+vor jedem Build `cargo build` auf und legt die Bibliothek neben die ausführbare Datei. Die Schnittstelle ist schmal und
+nachrichtenbasiert (`backend/nexus-core/src/ffi.rs`,
 Gegenstück `NexusSSH.Core/Backend/Native/NativeCore.cs` + `NativeCoreTransport.cs`):
 
 | Funktion | Zweck |
@@ -387,10 +404,12 @@ Ereignisse (`event`):
 | `transfer.state` | `queued` → `running` → `completed` / `failed` / `cancelled`, mit `bytes` und `total`; bei einem neuen Versuch dazu `resumed` = so viel war vom Versuch davor schon am Ziel und ging nicht noch einmal über die Leitung |
 | `monitor.stats` | Auslastung: `cpu` (0–100), `memory_used`/`_total`, `disk_used`/`_total` (Bytes), `os`, `kernel`, `uptime`, `load` (1, 5, 15 Minuten), `net_rx`/`net_tx` (Bytes je Sekunde) |
 | `monitor.unavailable` | Der Server liefert keine Auslastung |
-| `prompt.host_key` | Unbekannter oder geänderter Host-Schlüssel; Antwort `accept` |
+| `prompt.host_key` | Unbekannter oder geänderter Host-Schlüssel; Antwort `accept`. `other_types` nennt bei einem unbekannten die Arten, unter denen der Server schon bekannt ist |
 | `prompt.secret` | Passwort, Passphrase oder Fragen des Servers; Antwort `values` (+ `save`), ohne `values` = abgebrochen |
+| `prompt.withdrawn` | Diese Rückfrage ist hinfällig: Die Verbindung, für die sie galt, endete, während sie offen war (auch, wenn es der Sprung-Server war). Danach kommt `session.state` mit `connection_lost`. Nicht für das Zertifikat bei FTPS: Dessen Verbindung war schon zu Ende, als gefragt wurde |
+| `secrets.persistent` | Ob gespeicherte Geheimnisse das Programmende überstehen (`persistent`): am Anfang und bei jeder Änderung, nur unter Linux. `profiles.list` nennt es auch (`secrets_persistent`) – was vor der App gemeldet wurde, hat sie nicht gehört |
 | `profiles.changed` | Profile haben sich geändert (z. B. „zuletzt verbunden“) |
-| `core.warning` | Hinweis fürs Protokoll (Schlüsseldatei unlesbar, Geheimnis nicht gespeichert, kein Agent, `local_dir_missing`, bei Mosh `mosh_unavailable`/`mosh_locale`/`mosh_blocked` …) |
+| `core.warning` | Hinweis fürs Protokoll (Schlüsseldatei unlesbar, Geheimnis nicht gespeichert oder nicht gelöscht, kein Agent, `local_dir_missing`, bei Mosh `mosh_unavailable`/`mosh_locale`/`mosh_blocked` …) |
 
 Die Sitzungsnummer vergibt die App. Ein `closed` kommt je Sitzung genau einmal – ob sie von selbst endet oder
 geschlossen wird. `profiles.list` nennt je Profil auch `saved_secret`: ob dazu ein Passwort oder eine
@@ -421,8 +440,16 @@ Nennt `session.open` mit `share` eine Sitzung zum selben Profil, deren Verbindun
 2 bis 5: Die Verbindung (`Link`, samt ihrer Sprung-Server) gehört dann beiden Sitzungen und endet erst mit der
 letzten. Scheitert schon das Öffnen des Kanals, baut die Sitzung ihre eigene Verbindung auf.
 
-`session.flow` hält das Lesen einer Sitzung an oder setzt es fort (Flusskontrolle, §4). Angehalten bleibt die
-Sitzung trotzdem ansprechbar: Eingaben, Größenänderungen und das Schließen gehen weiter durch.
+`session.flow` hält das Lesen einer Sitzung an oder setzt es fort (Flusskontrolle, §4). Es geht nicht durch die
+Schlange der Befehle, sondern setzt einen Wert neben ihr (`watch`): Angehalten kann ein Befehl davor – eine Eingabe,
+eine neue Größe – auf die Verbindung warten, die auf den Leser der Shell und der auf „weiter“; stünde „weiter“ hinter
+ihm, ginge es nie weiter. Nachgeholt wird beides danach, der Reihe nach. Was zuletzt gesagt wurde, gilt. Schließen geht
+immer.
+
+**Angehalten steht mehr als diese Sitzung:** russh verteilt, was ankommt, in einer Schleife je Verbindung. Ist der
+Puffer des Kanals voll (100 Nachrichten), wartet sie – und mit ihr alles auf dieser Verbindung: der Dateibrowser,
+Transfers, geteilte Sitzungen, die Auslastung, Tunnel und die Antworten auf das Keepalive, dazu Eingaben und
+Größenänderungen dieser Sitzung selbst. Es geht weiter, sobald die Sitzung wieder liest.
 
 ### Lokales Terminal (`local/`)
 
@@ -547,11 +574,12 @@ schon mit einem anderen Weg, bleibt es unangetastet, und für die Kette entsteht
   Anfrage gezogen, nicht erst, wenn die Aufgabe des Transfers läuft).
   Bei Verzeichnissen wird erst der Baum erfasst, damit die Gesamtgröße feststeht; Links im Baum werden übersprungen.
 - Ein Download schreibt in `<name>.nexus-part` und benennt erst am Ende um: Ein Abbruch hinterlässt nie eine halbe
-  Datei unter dem richtigen Namen und zerstört keine vorhandene. Die Teil-Datei wird weggeräumt – außer die
-  Verbindung ist schuld (abgerissen, oder der Server antwortet nicht mehr): Dann bleibt sie für den neuen Versuch
-  liegen, solange der Kern sich an sie erinnert (siehe unten).
-- Ein Upload, der eine **neue** Datei anlegt, geht genauso über `<name>.nexus-part` auf dem Server; bei Abbruch
-  oder Fehler wird die Teil-Datei entfernt. Eine **vorhandene** Datei wird an Ort und Stelle überschrieben –
+  Datei unter dem richtigen Namen und zerstört keine vorhandene. Die Teil-Datei bleibt für den neuen Versuch liegen,
+  gleich woran der Download scheiterte, solange der Kern sich an sie erinnert (siehe unten).
+- Ein Upload, der eine **neue** Datei anlegt, geht genauso über `<name>.nexus-part` auf dem Server. Bricht der
+  Benutzer ab, wird die Teil-Datei entfernt; nach einem Fehler bleibt sie (außer sie ist leer). Nimmt der Server an der
+  Stelle zweimal in Folge nichts an, beginnt der Versuch danach von vorn. Liegt in einem Ordner neben `N` eine Datei
+  namens `N.nexus-part`, wird sie nicht mit übertragen, und die App sagt es. Eine **vorhandene** Datei wird an Ort und Stelle überschrieben –
   so bleiben Besitzer, Rechte und feste Links erhalten, und der Upload geht auch dort, wo man im Verzeichnis
   nichts anlegen darf. Ein Abbruch hinterlässt dann die angefangene Datei.
 - Ein gescheiterter oder abgebrochener Transfer lässt sich wiederholen: Die App hebt auf, was zu ihm gehört,
@@ -569,8 +597,8 @@ schon mit einem anderen Weg, bleibt es unangetastet, und für die Kette entsteht
     anderes liegt. Die ganze Datei zu vergleichen hieße, sie zu holen – das kostete, was das Fortsetzen spart.
     Ist die Datei auf dem Server länger als die lokale, stammt sie nicht vom abgebrochenen Versuch.
   Trifft etwas nicht zu oder lässt es sich nicht prüfen, beginnt der Upload von vorn. Fortgesetzt wird in der
-  vorhandenen Datei (ohne sie zu kürzen) oder, bei einer neuen, in der Teil-Datei, die nach einer abgerissenen
-  Verbindung liegen geblieben ist; nach einem Abbruch von Hand ist die Teil-Datei weg, dann geht es von vorn
+  vorhandenen Datei (ohne sie zu kürzen) oder, bei einer neuen, in der Teil-Datei, die nach einem Fehler liegen
+  geblieben ist; nach einem Abbruch von Hand ist die Teil-Datei weg, dann geht es von vorn
   los. Ohne `resume` setzt der Kern nie fort – dass der Anfang zufällig passt, heißt nicht, dass er von dieser
   Datei stammt.
 - **Ordner und Downloads bauen auf dem auf, was der Kern selbst vom Versuch davor weiß** (`transfers::Trail`).
@@ -579,7 +607,8 @@ schon mit einem anderen Weg, bleibt es unangetastet, und für die Kette entsteht
   jeder Transfer je Datei fest, wie weit sie kam, zusammen mit Größe und Änderungszeit ihrer Quelle:
   vollständig übertragen, beim Upload so viele Bytes geschickt, beim Download die Teil-Datei liegt noch hier.
   Endet der Transfer nicht gut, bleibt diese Spur im Kern (`Shared::trails`, höchstens 32 Transfers), benannt
-  nach Richtung, lokalem Pfad, Pfad auf dem Server und Zielnamen – daran erkennt der Kern den neuen Versuch
+  nach Richtung, Server (beim Übertragen von Server zu Server beide), lokalem Pfad, Pfad auf dem Server und
+  Zielnamen – daran erkennt der Kern den neuen Versuch
   wieder. Der nimmt sie heraus und geht Datei für Datei vor:
   - Ist die Quelle nicht mehr dieselbe (andere Größe oder Zeit; nennt der Server keine Zeit, gilt sie nie als
     dieselbe), wird die Datei von vorn übertragen.
@@ -587,15 +616,15 @@ schon mit einem anderen Weg, bleibt es unangetastet, und für die Kette entsteht
     mehr als bisher: Beim Upload fragt der Kern ohnehin, ob es die Datei gibt, beim Download sagt es die
     Liste des Verzeichnisses.
   - War sie unterwegs, geht es in ihr weiter: beim Upload wie bei der einzelnen Datei (`resume_point`, mit der
-    Zahl aus der Spur), beim Download am Ende der Teil-Datei. Dort braucht es keinen Vergleich des Inhalts – die
-    Teil-Datei hat der Kern selbst geschrieben, und er schreibt sie nach einem Fehler zu Ende auf die Platte,
-    bevor er das Ende des Transfers meldet.
+    Zahl aus der Spur), beim Download am Ende der Teil-Datei. Die hat der Kern selbst geschrieben, und er schreibt sie nach
+    einem Fehler zu Ende auf die Platte, bevor er das Ende des Transfers meldet – verglichen wird trotzdem ihr letzter
+    Block: Unter einem anderen Namen desselben Ordners kann ein anderer Transfer in sie geschrieben haben.
   Was die Spur von Dateien noch weiß, die der neue Versuch gar nicht erreicht hat, gilt für den übernächsten
   weiter. Ein Transfer **ohne** `resume` nimmt die Spur ebenfalls heraus und lässt sie fallen: Ein neuer Transfer
   derselben Dateien („überschreiben?“ ist gefragt und beantwortet) macht ungültig, was der alte geschafft hatte.
   Fällt eine Spur – ersetzt, verdrängt, nach einem guten Ende, oder weil die App den Transfer nicht mehr zeigt –,
   verschwinden mit ihr die Teil-Dateien, die nur ihretwegen liegen geblieben sind: Nichts bleibt auf der Platte,
-  was niemand mehr fortsetzen kann.
+  was niemand mehr fortsetzen kann. Das gilt für diesen Rechner; am Server räumt dabei niemand auf.
 - **Über einen Neustart hinweg** gilt dasselbe, auf beide Seiten verteilt:
   - Der Kern schreibt seine Spuren nach `trails.json` im Datenordner – die abgeschlossenen und, während ein
     Transfer läuft, auch dessen Spur (`Trails::start`/`finish`; höchstens einmal je Sekunde neu geschrieben, und
@@ -654,6 +683,28 @@ schon mit einem anderen Weg, bleibt es unangetastet, und für die Kette entsteht
   (`NexusSSH:password:<profil>` bzw. `NexusSSH:passphrase:<profil>`), und nur, wenn der Benutzer „speichern“
   ankreuzt. Die App bekommt gespeicherte Geheimnisse nie zu sehen – der Kern liest sie selbst. Ein gespeichertes
   Passwort, das der Server ablehnt, wird entfernt. Mit dem Profil gehen seine Geheimnisse.
+  **Unter Linux** (`secrets/linux.rs`) liegen sie im Secret Service des Desktops (GNOME Keyring, KWallet), im
+  Standard-Schlüsselbund, über eine verschlüsselte Sitzung. Der Dienst hat einen eigenen Thread; niemand wartet je
+  Auftrag länger als zwei Sekunden auf ihn, und wer geschwiegen hat, wird 30 s nicht gefragt. Ein gesperrter Schlüsselbund wird im
+  Hintergrund entsperrt (höchstens 60 s), aber erst, wenn ein Geheimnis gebraucht wird – ein gespeichertes gelesen, eines gespeichert
+  oder gelöscht, oder eine Frage geht auf, deren Antwort sich speichern ließe –, nie schon beim Start; so lange – und wenn der Dienst
+  später ausfällt – scheitert das Speichern
+  und wird gemeldet. Ohne Dienst oder abgelehnt gelten Geheimnisse bis zum Programmende, wie `secrets.persistent` sagt.
+  Das Schloss der Datei wartet 0,5 s je Zugriff (Löschen greift zweimal zu und kann so bis zu etwa 3 s dauern).
+  Ein Eintrag trägt Kennung, Ziel und Geheimnis zusammen. Welche Kennung gilt und welche Einträge noch zu löschen sind, steht
+  in `keyring.json` im Datenordner (nie ein Geheimnis, Ziel, Host oder Benutzer): Verliehen wird nur, was dort gilt und für
+  dieses Ziel gespeichert ist. Vergessen heißt deshalb, die Kennung dort zurückzuziehen – das wirkt sofort; der Eintrag geht,
+  sobald der Schlüsselbund offen ist (gesperrt seit dem Start erst, wenn wieder ein Geheimnis gebraucht wird), und bis dahin
+  steht es als Warnung da. Ein Profil wird erst gelöscht, wenn
+  seine Kennungen zurückgezogen sind; geht das nicht, bleibt es, und die Antwort sagt es (`secret_not_removed`).
+  Ist die Datei kaputt, gilt darin nichts: Dann geht das Profil trotzdem, mit einer Warnung.
+  `profiles.list` antwortet aus dieser Datei allein; ob das Ziel noch passt, stellt die nächste Verbindung fest.
+  Was das nicht leistet: Kommt der Datenordner aus einer Sicherung zurück, gilt ein gelöschtes Passwort wieder, wenn sein
+  Eintrag noch daliegt. Fehlt `keyring.json`, gilt nichts, und Vergessen meldet Erfolg, auch wenn Einträge liegen bleiben.
+  Ebenso bleibt im bisherigen Schlüsselbund etwas liegen, wenn ein anderer der Standard wird. Zwei Datenordner mit demselben
+  Profil teilen sich einen Eintrag, und ein Schreiben, das verspätet doch noch ankommt, ersetzt, was inzwischen gespeichert
+  wurde: Dann wird wieder nach dem Passwort gefragt.
+  Wer über eine kaputte Datei speichert, verwirft alles, was sie nannte, auch versprochene Löschungen.
 - **Agent Forwarding** ist je Profil abgeschaltet und wird nie stillschweigend eingeschaltet – auch der Import
   übernimmt es nur, wenn `ForwardAgent yes` in der Konfiguration steht. Öffnet ein Server einen Agent-Kanal ohne
   diese Erlaubnis, lehnt der Kern ihn ab. Ein Sprung-Server bekommt den Agenten nie, auch wenn sein eigenes
@@ -697,14 +748,17 @@ schon mit einem anderen Weg, bleibt es unangetastet, und für die Kette entsteht
   Manager, ohne das Profil zu löschen.
 - `settings.json` enthält Fensterlayout, Sprache, Farbschema, Schriftgröße, den Pfad des Editors, den letzten
   Download-Ordner und die gespeicherten Befehle (Snippets) – diese im Klartext; der Dialog sagt dazu, dass
-  Passwörter nicht hineingehören.
+  Passwörter nicht hineingehören. Gespeichert wird, sobald sich etwas geändert hat und eine Sekunde ruht
+  (`SettingsSaver`: jede Sekunde ein Blick auf dem Thread der Oberfläche, samt offenen Tabs und Platz des Fensters;
+  geschrieben nebenher, nie von zweien zugleich), und beim Beenden – endet die App anders (Absturz, Abmelden), ist
+  höchstens, was in den letzten zwei Sekunden geändert wurde. Nicht mit Beispieldaten und nicht im Selbsttest.
 
 Bewusst nicht gebaut: ein **Befehlsverlauf** der App (Spec §5, „Command History“). Dafür müsste die App
 mitschreiben, was getippt wird – und sähe dann auch jedes Passwort, das jemand an einem `sudo`-Prompt eingibt.
 Den Verlauf führt die Shell auf dem Server (Pfeil hoch, Strg+R).
 
 Bekannte Lücken: Geheimnisse werden im Speicher nicht gezielt überschrieben (sie laufen als JSON durch die
-C#-Seite). Außerhalb von Windows gibt es noch keinen Schlüsselbund-Anschluss.
+C#-Seite).
 
 ## 7. Build und Ablage
 
@@ -764,22 +818,244 @@ alle. Native AOT spart beim Speicher kaum etwas (der Großteil ist WinUI selbst)
 Fenster steht nach rund 250 ms. Noch nicht gemessen: viele Sitzungen mit vollem Verlauf (je Terminal bis zu
 10 000 Zeilen).
 
-## 9. Linux später
+## 9. Linux
 
-Eine Linux-Version ist nicht geplant, soll aber möglich bleiben. Was dafür schon gilt und so bleiben muss:
+Die Linux-Fassung (`frontend/NexusSSH.Linux`, Programm `nexusssh`, Ziel `linux-x64`) bringt eine eigene Oberfläche mit
+**Avalonia 12.1** statt WinUI 3 über demselben `NexusSSH.Core` und demselben Rust-Kern (`libnexus_core.so`). Sie deckt
+Startseite samt Verwaltung (Server, Snippets, Schlüssel & Identitäten, Tunnel, Abgleiche, Bekannte Server, Übersicht),
+Dateibrowser und „Zwei Spalten“, unteren Bereich, Snippets-Spalte, Seiten über den Bereichen (Betrachter, Protokolle,
+Server-Details, Hilfe), Einstellungen und abgelöste Terminal-Fenster ab.
 
-- **Der Rust-Kern ist plattformneutral.** Windows-Spezifisches steht hinter `cfg(windows)` (Credential Manager,
-  Agent über Named Pipe/Pageant); die CI baut und testet den Kern unter Linux, einschließlich des Agenten über
-  einen Unix-Socket. Es fehlt ein Schlüsselbund für Linux (Secret Service) – bis dahin hält `MemorySecretStore`
-  Geheimnisse nur bis zum Programmende.
-- **`NexusSSH.Core` ist plattformfrei** (`net10.0`): Modelle, ViewModels, Befehle, Übersetzungen, das Protokoll
-  und die Anbindung der Rust-Bibliothek (`Backend/Native`; der Name `nexus_core` wird zu `libnexus_core.so`).
-  Eine Oberfläche mit einem plattformübergreifenden .NET-Toolkit könnte das alles unverändert übernehmen.
-- **Neu zu bauen wäre nur das App-Projekt:** XAML-Ansichten, Dialoge und der Terminal-Wirt. Die Terminal-Seite
-  (`Assets/terminal`, xterm.js) ist gewöhnliches HTML und läuft in jedem eingebetteten Browser; ihre Brücke zum
-  Wirt steckt in zwei Funktionen am Anfang von `terminal.js` (`post`, `listen`).
-- **Regel daraus:** Logik gehört nach Core oder in den Kern, nie in Code-Behind. Pfade nie von Hand mit `\`
-  zusammensetzen. Nichts Windows-Spezifisches in Core.
+### Was geteilt ist und was nicht
+
+- **Geteilt – Rust-Kern (`backend/nexus-core`, `libnexus_core.so`):** Plattformneutral bis auf `cfg(windows)` und
+  `cfg(target_os = "linux")`. Unter Linux spricht der Kern den SSH-Agenten über `SSH_AUTH_SOCK`, speichert Geheimnisse
+  im **Secret Service** des Desktops (`secrets/linux.rs`, Details in §6) und erreicht X11-Server (auch XWayland) über
+  Unix-Sockets: erst den abstrakten (`@/tmp/.X11-unix/XN`, mit `SO_PEERCRED`-Prüfung auf root oder den eigenen Benutzer),
+  dann den als Datei (`/tmp/.X11-unix/XN`), mit Cookie aus `XAUTHORITY` (Familie „Local“ für diesen Rechner oder „Wild“).
+  TCP gibt es für ein Display dort nur, wenn gar kein Unix-Socket existiert, und nie mit dem eigenen Geheimnis.
+- **Geteilt – `NexusSSH.Core` (`net10.0`, plattformfrei):** Modelle, ViewModels, `TerminalHostCore`, Befehle,
+  Übersetzungen, das Protokoll und die Anbindung der Rust-Bibliothek (`Backend/Native`; der Name `nexus_core` wird zu
+  `libnexus_core.so`). Was je System anders ist, kommt als Wert hinein (`SystemKind`, Vorgabe `HostSystem.Current`):
+  Schriften, Editoren, Orte des lokalen Ordners, was versteckt ist, die Form der Zwischenablage, der Arbeitsordner und
+  einzelne Texte (`L.Platform`, `L.LinuxTexts`). Reine Regeln und Listen stehen dort, Systemaufrufe kommen als Funktion
+  hinein – so prüfen die Tests beide Zweige auf jedem Rechner.
+- **Geteilt – Terminal-Seite (`Assets/terminal`):** xterm.js und die Seite sind gewöhnliches HTML/JS; sie liegen in der
+  Linux-Fassung als eingebettete Ressourcen im Programm (`Interop/TerminalFiles`). Ihre Brücke zum Wirt steckt am Anfang
+  von `terminal.js` (`post`, `listen`).
+- **Nicht geteilt – Oberfläche (`frontend/NexusSSH.Linux` und `NexusSSH.Linux.Tests`):** Avalonia 12.1 (MIT, kompilierte
+  Bindungen für Native AOT), eigene `.axaml`-Ansichten, Dialoge, Farb- und Kontrastressourcen (`Themes/`), die
+  WebKitGTK-Hülle (`Controls/TerminalHost`, `WebKitPage`), alle Linux-Systemanschlüsse unter `Interop/` und Headless-Tests
+  mit `Avalonia.Headless.XUnit`.
+- **Regel:** Logik gehört nach Core oder in den Kern, nie in Code-Behind. Pfade nie von Hand mit `\` zusammensetzen.
+  Nichts Windows- oder Linux-Spezifisches direkt in Core.
+
+### Start, Datenordner und Einzelinstanz (`LaunchSocket`)
+
+- **Reihenfolge des Starts (`AppStart`):** Datenordner (`~/.local/share/NexusSSH` bzw. `$XDG_DATA_HOME/NexusSSH`, angelegt
+  mit `DataFolder.Create` in Modus `0700` samt fehlenden Elternordnern; einen vorhandenen fasst niemand an), Einstellungen,
+  Sprache, Einzelinstanz-Prüfung (`HandOver`), Kern, Arbeitsordner (`WorkRoot.Prepare` unter
+  `${XDG_CACHE_HOME:-~/.cache}/NexusSSH/work` mit `0700`: erst schließen, dann alte Reste aufräumen), Fenster, zuletzt die
+  Prüfung des Datenordners (`DataFolder.Warning`, einmal je Start als Hinweis und unter „Probleme“, wenn ein fremder
+  Besitzer oder Schreibrechte für Gruppe/andere vorliegen). Auch der Kern legt den Datenordner mit `0700` und seine
+  Schlösser (`keyring*.lock`) mit `0600` an. **Jede Datei, die App oder Kern im Datenordner anlegen oder ersetzen**
+  (Einstellungen, Profile, `known_hosts`, Transfers, Spuren, gemerkte Zertifikate, `keyring.json`, Protokolle,
+  Erweiterungen, Plugins), entsteht unabhängig von der `umask` mit `0600` (`DataFolder.CreateFile`/`Replace`/`Append`,
+  `folder::create_private_file`). Einstellungen, die sich nicht lesen lassen, überschreibt die Linux-App nicht: Sie meldet
+  es beim Start und sichert die Datei vor dem ersten Speichern als `settings.json.unreadable-<n>` (`0600`).
+- **Eine Instanz je Datenordner (`Interop/LaunchSocket`, `Core/Services/LaunchHandOver`):** Statt eines Windows-Mutex
+  hält die laufende App ein `flock` auf `app.lock` im Datenordner selbst (wirkt auch über Symlinks und unterschiedliche
+  `$XDG_RUNTIME_DIR`). Weitere Starts (`nexusssh user@host`, `ssh://`-Link) übergeben ihre Argumente – durch Nullbytes
+  getrennt – über den Unix-Socket `nexusssh-<Kennung>.sock` (`0600`, Kennung aus dem mit `realpath` aufgelösten
+  Datenordner) in `$XDG_RUNTIME_DIR` (sofern absolut und privat `0700` des Benutzers, sonst `nexusssh-<uid>` im
+  Temp-Ordner, nie offen in `/tmp`) und enden vor dem Kern. Jede Verbindung prüft `SO_PEERCRED` in beiden Richtungen:
+  nur derselbe Benutzer, auch root nicht. Ein Start gilt erst nach der Bestätigung der laufenden Oberfläche als zugestellt;
+  antwortet sie nicht, wartet ein neuer Start bis zu 15 s und meldet danach „läuft schon“, statt eine zweite App zu
+  öffnen. Start-Tokens (`DESKTOP_STARTUP_ID`, `XDG_ACTIVATION_TOKEN`) werden übergeben und über `Interop/StartupNotice`
+  beendet (und zu Beginn von `Main` per `unsetenv` geleert, damit Kindprozesse sie nicht erben). `SIGTERM`, `SIGINT` und
+  `SIGHUP` schließen das Fenster sauber samt Speichern der Einstellungen (`Interop/EndSignals`).
+
+### X11 / XWayland, Aussehen und Fenster
+
+- **X11-Backend:** Avalonia läuft über das X11-Backend – unter Wayland über XWayland. Da Avalonia beim Initialisieren von
+  GTK `WAYLAND_DISPLAY` im Prozess umstellt, startet `Interop/Wayland.SettleAsync` GTK früh und stellt die Variable danach
+  wieder her, damit gestartete Programme (Browser, Editor) sie unverändert erhalten.
+- **Aussehen und Dichte:** `Themes/Colors.axaml` hat die Farben der `App.xaml` unter denselben Namen in vier Fassungen (dunkel, hell
+  und zweimal hoher Kontrast); `Appearance` in Core wählt die aktive (Vorgabe ist wie unter Windows immer dunkel, über
+  `AppSettings.Theme` auf „Wie das System“ oder hell umschaltbar; hoher Kontrast des Desktops gilt immer). Hell/dunkel,
+  Kontrast und Akzentfarbe des Desktops liest `Interop/DesktopPortal` direkt aus dem Portal
+  `org.freedesktop.portal.Settings` am Sitzungsbus (ohne den Start aufzuhalten). Die **kompakte Darstellung**
+  (`Themes/Density`, Maße aus `UiDensity` in Core) setzt vor dem ersten Fenster kleinere Rundungen, schmalere Lücken und
+  dichtere Listen (wirkt wie unter Windows ab dem nächsten Start); **weiches Einblenden** (`Controls/Fades`, 160 ms,
+  abschaltbar über `AppSettings.Animations`) gilt für Startseite, Einstellungen, Bereiche und Seiten darüber, nicht für das
+  Terminal.
+- **Fenster:** Von Haus aus ohne Rahmen des Fenstermanagers (`WindowDecorations.None`), Titelleiste und Griffe zeichnet
+  die App (`Controls/TitleBar`, `ResizeGrips`); „Titelleiste des Systems“ (`AppSettings.SystemTitleBar`) schaltet auf den
+  Rahmen des Fenstermanagers um. Unter **sway** (`Interop/Sway.IsDesktop`) gilt die Leiste des Systems automatisch, weil
+  sway über gekachelte Fenster immer eine eigene Leiste zeichnet. Nichts davon ist durchsichtig – es braucht keinen
+  Compositor. Ein eingebettetes Fenster (das Terminal) liegt über allem, was die App zeichnet, und bleibt deshalb
+  `ResizeGrips.Thickness` vom Rand weg. Als maximiert gilt, was der Fenstermanager getan hat, nicht was verlangt oder
+  gemeldet wurde (`MaximizeWatch`): sway meldet unter XWayland „maximiert“ und ändert nichts. Beim Start wird es erst
+  verlangt, wenn das Fenster zur Ruhe gekommen ist; danach zählt nur eine Änderung der Größe, die bald kommt und fast einen
+  Bildschirm füllt. Der Fenstertitel nennt nur den vom Benutzer gesetzten Tab-Namen oder das Profil (`WindowTitle.Of`) –
+  nie Text des Servers.
+
+### WebKitGTK-Terminalseite und abgelöste Fenster
+
+- **WebKitGTK 4.1 (`Controls/TerminalHost`, `WebKitPage`):** Die Terminal-Seite läuft in WebKitGTK 4.1 über
+  `Avalonia.Controls.WebView` (`NativeWebView` mit `WebViewAdapterType.WebKitGtk`). Die Systembibliotheken
+  (`libwebkit2gtk-4.1`, `libgtk-3`, LGPL) werden nicht mitgeliefert; fehlen sie oder ihre Hilfsprogramme
+  (`WebKitWebProcess`, `WebKitNetworkProcess`, geprüft über `Interop/WebKitInstall`), meldet die App es und läuft ohne
+  Terminal weiter, statt durch WebKitGTK abzubrechen. Die Dateien der Seite stecken im Programm und werden über das eigene
+  Adressschema `nexusssh-terminal://page/…` (`Interop/TerminalFiles`, feste Liste) geladen – mit ephemeralem Datenmanager
+  und ohne Cache auf der Platte, ohne Navigation, neue Fenster, Downloads oder DevTools. Nachrichten hinaus gehen über
+  `invokeCSharpAction`, herein über `nexusReceive` mit einem JSON-Text, sodass Serverausgabe nie Teil des Skriptaufrufs
+  wird. Eine fehlerhafte Einzelnachricht stört die übrigen nicht; scheitert ein Aufruf (`PageOutbox`) oder stürzt der
+  WebKit-Prozess ab, werden unbestätigte Ausgaben über `TerminalOutputPump.TakeBack` einmalig gerettet und der Benutzer
+  informiert. Ein Mittelklick im Terminal fügt die X11-Auswahl (PRIMARY) ein, jedoch nur nach einem echten Mittelklick
+  (`Interop/MiddleClick`).
+- **Abgelöste Terminal-Fenster (`TerminalWindow`, `TerminalWindows`):** Nutzen dieselbe Core-Logik (`TerminalHostCore`
+  mit `only`, `TerminalFeed`, `Detach`/`Reattach`). Jedes eigene Fenster hält ein zweites `NativeWebView` im Rahmen des
+  Fenstermanagers mit einer schmalen Kopfzeile („Zurückholen“) und Titel aus `WindowTitle.Of`. Rückfragen gehen ins
+  Fenster ihrer Sitzung, wenn der Benutzer dort ist, sonst ins zuletzt benutzte sichtbare Fenster; die Anmeldesperre
+  (`DialogService.Follow`) zieht beim Ablösen und Zurückholen mit. Nur Kürzel, die im eigenen Fenster wirken
+  (`ShellViewModel.RunsInOwnWindow`), laufen dort.
+- **Reiter und Teilung:** Die Reiter (`Views/SessionTabsView`, `Controls/SessionTabs`) zeigen `ShellViewModel.Sessions`
+  und ändern selbst nichts daran; was der Benutzer mit ihnen tut, geht an die Shell. Geteilt, gezogen und vergrößert wird
+  wie unter Windows in der einen Terminal-Seite (`Views/TerminalWorkspaceView`); weil sie ein eigenes GTK-Fenster ist,
+  haben Suche, Fundstellen und der Hinweis auf eine beendete Verbindung eigene Zeilen statt darüber zu liegen. Ein Wechsel
+  des Reiters schickt der Seite nur die Anordnung.
+- **Fehlerbehandlung und Beenden:** Ausnahmen beim Verarbeiten einer Nachricht der Seite landen im Protokoll
+  (`TerminalHost.Receive`), statt den Prozess zu beenden. Beim Schließen wartet die App, bis GTK die Seite abgebaut hat
+  und der UI-Thread noch offene Nachrichten abgearbeitet hat (`Interop/LastMessages`, höchstens 2 s; `App.EndAsync`). Nur
+  der GTK-Thread fasst GTK oder WebKit an (`Interop/Gtk.Post`), der UI-Thread wartet nie auf ihn; kein
+  `XSetErrorHandler` (GDK und WebKit setzen ihn selbst um) und keine Ausnahme durch GLib hindurch.
+
+### Tastaturfokus, Rückfragen und Eingabemethoden
+
+- **Tastaturfokus:** Das Fenster von GTK steckt ohne XEmbed in dem von Avalonia; von selbst gingen Tasten an das, was unter
+  dem Zeiger liegt. Was Avalonia für den Fokus hält, ist deshalb nur der *Wunsch*. `FocusArbiter` (Core, ohne X)
+  entscheidet, `X11Focus` (eigener Thread, eigene XCB-Verbindung) sieht nach und führt aus, `FocusTime` sagt, mit welcher
+  Zeit des Servers. Liegt der Fokus in einem anderen Programm oder nirgends, geschieht nichts; und setzt ihn jemand,
+  während die App nachsieht, ist unsere Zeit die ältere, und der Server verwirft unseren Wechsel. **Immer gewinnt der
+  andere damit nicht:** Nennt er eine Zeit, die vor unserer liegt, verliert er. In die Seite führt `WM_TAKE_FOCUS`: GDK
+  setzt dann sein unsichtbares Fokusfenster.
+  **Nie gelockert:** Hat das Terminal nicht den Fokus, steht ein Dialog über dem Fenster oder schließt es, bekommt die
+  Seite keine Taste. Das hängt nicht am Fokus, sondern am Tor in `GtkBridge` (`KeysAllowed`): Es schließt auf dem Thread
+  der Oberfläche, sofort, und GTK verwirft danach jede Taste – sonst landete ein Passwort in der Shell. Es bleibt auch zu,
+  wenn die Seite abgebaut wird, bis ihr Fenster fort ist. Ein Fenster der App mit `Owner` sperrt das darunter
+  (`WindowLock`), bevor es zu sehen ist, gleich wer es zeigt; gesperrt gilt für den Weg des Fokus hinaus keine Grenze, nur
+  auf einen Wechsel, der schon unterwegs ist, wird bis zu 200 ms gewartet (das Tor ist da längst zu). **Nicht gesperrt**
+  wird durch ein Fenster ohne `Owner` (dort schließt das Tor erst, wenn Avalonia den Fokus weitergibt) und durch Dialoge
+  anderer Programme, auch die des Portals (Datei öffnen, speichern): Dort hält nur fern, dass der Fenstermanager ihnen den
+  Fokus gibt.
+- **Wer den Fokus nehmen darf:** Der Wirt *bietet* dem Terminal den Fokus bei jeder neuen Anordnung *an* (`OfferFocus`),
+  verlangt wird er nur, wo der Benutzer es will (`FocusPage`: Reiter, Strg+F6, Esc in der Suche). `FocusRules` (Core)
+  entscheidet, und `PageFocus` fragt dort nach, gleich wer ruft: Angeboten nimmt ihn das Terminal nur, wenn ihn niemand hat
+  oder es selbst – nie aus einem Feld, von einem Reiter oder aus einem Menü. Eine neue Anordnung kann ein Server auslösen
+  (ein Fenster von tmux, ein `exit`), und was gerade in ein Feld getippt wird, ginge sonst in die Shell. Aus demselben Grund
+  gilt ein Wechsel des Bereichs, den die Seite meldet, nur, solange sie den Fokus hat. Ein Klick in die Titelleiste nimmt
+  ihn niemandem. Verschwindet von selbst, was ihn hat („Erneut verbinden“, die Liste aller Reiter), bekommt ihn vorher der
+  aktive Reiter (`FocusFallback`): Niemand wäre das Terminal.
+- **Rückfragen und Dialoge (`Dialogs/DialogService`, `IUserPrompts`):** Einer nach dem anderen, im Fenster der Sitzung bzw.
+  im zuletzt benutzten sichtbaren Fenster; schließt es, zieht die Frage ins nächste um. Abgebrochen, geschlossen oder
+  Programmende heißt immer die sichere Antwort. Solange ein anderes Programm vorn ist (oder das Fenster minimiert bzw. auf
+  einer anderen Arbeitsfläche), geht kein Dialog auf: Das Fenster wird als dringend gemeldet, und die Frage wartet, bis der
+  Benutzer kommt (unter sway über `Interop/Sway` geprüft, weil sway das über X nicht meldet, sobald das Terminal den Fokus
+  hatte). **Von der ersten Frage einer Verbindung, bis sie nichts mehr fragen kann** (`ConnectionPrompt.Settled`), hält
+  `WindowLock.Hold` das Fenster (und ein abgelöstes Terminal-Fenster der Sitzung): Auch zwischen Host-Schlüssel und
+  Passwort bekommt kein Terminal eine Taste, und im Fenster selbst wirkt keine. Dauert es, zeigt eine Leiste den Grund; Esc
+  und ihr Knopf geben es frei – nie unter einer offenen Frage. Eine Rückfrage nimmt erste Tasten und Klicks erst nach 400 ms
+  Ruhe an (`InputPause`, gezählt, seit sie den Fokus hat; dieselbe Zeitregel gilt unter Windows über `PausedInput`). Beendet
+  ein Server dreimal nacheinander die Verbindung, während er fragt (`prompt.withdrawn`), fragt die App eine Minute lang
+  nicht für ihn (`PromptLimit`). Text des Servers steht nur in seinem Rahmen („Text des Servers, nicht von NexusSSH“) und an
+  seinen Feldern, gesäubert und begrenzt (`PromptText`); ein geänderter Host-Schlüssel oder einer anderer Art als bekannte
+  (`other_types`) braucht ein Häkchen, „Abbrechen“ hat Fokus und ist Vorgabe. Passwortfelder nutzen **`SecretBox`** statt
+  Avalonias `TextBox` mit `PasswordChar` (das seinen Text über AT-SPI preisgäbe), ohne Eingabemethode, Rückgängig oder
+  Kopieren. **`DialogFocus`** (`DesktopFront`, `X11Windows`) gibt dem Fenster hinter einem Dialog die Tasten
+  (`WM_HINTS.input`) zurück, bevor der Dialog verschwindet (unter sway bliebe die Tastatur sonst tot), und zeigt einen vom
+  Fenstermanager nicht in `_NET_CLIENT_LIST` geführten Dialog erneut, ohne einem anderen Programm den Fokus zu nehmen.
+- **Eingabemethode:** GTK nimmt `ibus` auch, wenn keines läuft, und verliert dann tote Tasten. `InputMethodGuard` stellt in
+  diesem Fall zur Laufzeit die einfache Methode ein und nimmt es zurück, sobald `ibus` erscheint (ohne Umgebungsvariable, da
+  diese sonst auch in der lokalen Shell gälte; `GTK_IM_MODULE` des Benutzers geht vor). In den Feldern der App (Avalonia)
+  fragt die App `ibus` wie jede andere Eingabemethode (`Interop/AvaloniaIme`). Avalonia gibt unter X11 jede Taste erst Xlib
+  und dann über D-Bus an `ibus`; Xlib setzte tote Tasten und Compose aus seiner Compose-Tabelle schon selbst zusammen, `ibus`
+  meldete das fertige Zeichen als erledigt, und Avalonia verwarf es (Avalonia #18596, #23155). Deshalb bekommt Xlib, solange
+  Avalonia die Plattform einrichtet und dabei `XOpenIM` ruft, eine leere Tabelle (`XCOMPOSEFILE=/dev/null`, nur in libc, danach
+  wieder wie vorher – die lokale Shell erbt nichts); tote Tasten, Compose und Eingabemethoden wie Pinyin setzt dann `ibus` zusammen.
+  `fcitx`/`fcitx5` bleibt, wie es ist.
+
+### Secret Service, Portale, MCP, Erweiterungen und Desktop-Anschlüsse
+
+- **Secret Service im Kern (`backend/nexus-core/src/secrets/linux.rs`):** Passwörter und Passphrasen liegen im
+  Standard-Schlüsselbund (GNOME Keyring, KWallet) über eine DH-verschlüsselte D-Bus-Sitzung, gesteuert über `keyring.json`
+  im Datenordner und erst entsperrt, wenn tatsächlich ein Geheimnis gebraucht wird (ausführlich in §6). Ohne Dienst oder
+  nach Ablehnung gelten Geheimnisse nur bis zum Programmende, und `SecretDialog` schaltet das Kästchen mit Begründung ab.
+- **KI-Zugriff (MCP):** `nexusssh-mcp` liegt neben `nexusssh` und erreicht die App über einen privaten Unix-Socket
+  (`Core/Mcp/McpSocket.cs`, `nexusssh-mcp-<Kennung>.sock`, Modus `0600`, im selben Ordner wie der Start-Socket:
+  `$XDG_RUNTIME_DIR` oder ein eigener Ordner `0700`, nie offen in `/tmp`), bewusst nicht über die Named Pipe von .NET – die
+  legte ihren Socket offen in den Temp-Ordner. Beide Seiten prüfen mit `SO_PEERCRED`, dass auf der anderen derselbe Benutzer
+  ist (auch root nicht still); der Socket besteht nur, solange „KI-Zugriff“ in den Einstellungen (`Views/SettingsView.Mcp.cs`,
+  mit fertiger Claude-Code-Zeile aus `McpSetup`) eingeschaltet ist. Alle übrigen Regeln – Werkzeuge, Server-Freigaben,
+  Befehlsrückfrage mit Frist und „Immer erlauben“ (`Dialogs/DialogService.Packages.cs`) – sind dieselben wie unter Windows.
+- **Erweiterungspakete (`.nxext`) und Plugins (`.nxplugin`):** `Views/SettingsView.Packages.cs` und
+  `Dialogs/DialogService.Packages.cs` bieten das Hinzufügen mit Vorschau (Fokus auf „Abbrechen“, Enter installiert nichts),
+  „Als Paket speichern“, Befehlsfreigaben (Paket-Befehle mit „Immer erlauben“, Plugin-Befehle je Aufruf ohne „Immer
+  erlauben“) sowie Ergebnisdialoge (Text und Tabelle) wie unter Windows. Pakete liest die App über `ChosenFile.Read`; bevor
+  der Kern ein Plugin liest, prüft `ChosenFile.Problem`, ob dort eine gewöhnliche Datei liegt (eine FIFO hielte den Kern an).
+- **Dateidialoge (`Dialogs/FilePicks`, `Interop/PortalFiles`):** Zuerst das Portal `org.freedesktop.portal.FileChooser`
+  (selbst gefragt; Avalonias `UseDBusFilePicker` bleibt aus); nimmt es die Anfrage nicht binnen 5 s an, verschwindet es
+  oder meldet es einen Fehler, wählt GTK – für den Rest des Laufs. Verspätete Annahmen werden geschlossen
+  (`Request.Close`). Immer nur ein Dialog: Ein zweiter Klick, solange der von GTK offen ist, öffnet keinen; wartet die Wahl
+  noch auf das Portal (auch nach einer Annahme ohne Dialog), schließt er die Anfrage, und GTK wählt. Beim Speichern hängt
+  `FilePicks` die Endung selbst an (nicht, wenn eine Datei mit dieser Endung schon existiert).
+- **Links, Ordner und Update-Hinweis (`Interop/OpenUri`, `AppStart.CreateUpdates`):** Webadressen (ausschließlich
+  `http`/`https` mit Host und ohne Anmeldedaten) gehen über `org.freedesktop.portal.OpenURI` (3 s Frist bis zur Annahme;
+  danach gilt die Antwort des Portals beliebig lange; verspätete Annahmen werden geschlossen), bei Fehler oder fehlendem
+  Portal direkt an `xdg-open` mit `ArgumentList` (nie durch eine Shell). Ordner der App (etwa der des Transfer-Protokolls)
+  öffnen über `xdg-open`. Die Update-Prüfung (`PackagedUpdateService` mit `LinuxPackages.In`) meldet eine neue Version nur,
+  wenn das GitHub-Release auch ein Linux-Paket enthält; der Hinweis öffnet die Release-Seite im Browser (kein Selbst-Update).
+- **Hinweise, Töne und Papierkorb:** Desktop-Hinweise laufen über `org.freedesktop.Notifications` am Sitzungsbus
+  (`Interop/Notifications`, `DesktopAttention`), ohne Aktionsknöpfe und mit bereinigtem Text (`Core/Services/DesktopNotice`:
+  Markup-Maskierung und Wortverbinder gegen automatische Links in GNOME Shell/dunst). Ereignis- und Glockentöne spielt
+  `Interop/Sounds` über `libcanberra` aus dem freedesktop-Klangthema (fehlt die Bibliothek, bleibt es still). Lokales
+  Löschen in „Zwei Spalten“ nutzt `Interop/Trash` nach der freedesktop.org-Trash-Spezifikation (`~/.local/share/Trash` bzw.
+  `$top/.Trash/$uid` / `$top/.Trash-$uid`, `renameat2(RENAME_NOREPLACE)`, ohne Kopieren); wo kein Papierkorb existiert,
+  fragt die App vor dem endgültigen Löschen.
+- **Sprachausgabe (AT-SPI2):** Avalonia meldet das Fenster nur am Bus für Barrierefreiheit, wenn der UI-Thread schon vor
+  dem Aufbau einen Kontext hat (`Program.UseUiContext`); sonst bliebe die veröffentlichte AOT-Fassung für Sprachausgaben
+  leer. `tools/start-test-linux.sh` prüft das am laufenden Programm (und hält den Bus bis zum Fenster an). Das Terminal
+  erscheint als zweites (GTK-)Fenster mit demselben Titel; Reiter, Reiterliste und Transfer-Zeilen haben eigene
+  `AutomationPeer` bzw. melden Namensänderungen über `Controls/Spoken`. Wie eine Sprachausgabe mit beidem umgeht
+  (Reihenfolge, Ansagen), ist damit nicht geprüft.
+
+### Selbsttest, Build, Pakete und Grenzen
+
+- **Selbsttest (`SelfTest`, `tools/self-test-linux.sh`):** `nexusssh --self-test` startet mit den Beispieldaten, ohne den
+  Fokus zu nehmen, geht jede Seite, jeden Bereich, jeden Dialog (samt Erweiterungs-, Plugin- und MCP-Dialogen) und das
+  Ablösen eines Terminals einmal durch, ruft einmal `servers` über `nexusssh-mcp` bzw. den Socket ab, wechselt mit F6 von
+  Bereich zu Bereich, lädt alle vier Farbfassungen, prüft die WebKitGTK-Terminalseite und schreibt ein Diagnosepaket;
+  `--self-test-live <port>` verbindet sich mit `nexus-testserver`, prüft Dateiliste und Transfers und misst das
+  Terminal-Tempo. Exit `0` oder `3` wie unter Windows; Bindungsfehler (`BindingErrors`) zählen als Fund (ein leerer Pfad
+  über die aktive Sitzung nicht, er wird nur gezählt). Beide verlangen eigene Ordner (`NEXUSSSH_DATA_DIR`, mit Verbindung
+  auch `NEXUSSSH_SSH_DIR`), legen ihren Arbeitsordner dort hinein und schreiben keine Benutzereinstellungen. Das Skript
+  vergleicht Startzeit, Speicher, Ordnergröße und Tempo gegen `tools/budgets.json` (Abschnitt `linux`; die CI startet die
+  AOT-Fassung so unter Xvfb und nennt Zeit und Tempo mit `--report-only` nur).
+- **Build und Pakete:** `tools/build-linux.sh` baut Kern (`libnexus_core.so`, `--release`), `nexusssh` und `nexusssh-mcp`
+  (Native AOT, `linux-x64`) im Container `mcr.microsoft.com/dotnet/sdk:10.0-noble` (Ubuntu 24.04), prüft jede ELF-Datei
+  gegen glibc ≤ 2.39 und startet das Ergebnis mit `tools/start-test-linux.sh`. Unterstützte Systeme sind Debian 13, Ubuntu
+  24.04 und neuer, Fedora 44 und openSUSE Tumbleweed (x86_64 und ARM64). `tools/package-linux.sh` packt daraus das Archiv
+  `NexusSSH-<version>-linux-x64.tar.gz` (mit `install.sh`/`uninstall.sh` nach `~/.local`, optional `--ssh-links`, Datenordner
+  bleibt beim Entfernen erhalten) und das Debian-Paket `nexusssh_<version>_amd64.deb` (`/usr/lib/nexusssh`,
+  `/usr/bin/nexusssh`; `Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libfontconfig1, libx11-6, libice6, libsm6, libc6 (>= 2.39)`;
+  `Recommends: libcanberra0, gnome-keyring | kwalletmanager, libpoppler-glib8`; `Suggests: libwpewebkit-2.0-1`). Für Fedora und openSUSE
+  erzeugt es zusätzlich `nexusssh-<version>-1.x86_64.rpm` bzw. `nexusssh-<version>-1.aarch64.rpm` mit denselben Programmpfaden.
+- **Was die Linux-Fassung vorerst nicht hat:** Dateien aus der App in den Dateimanager ziehen oder kopieren (Hineinziehen
+  zum Hochladen geht), eigene Skalierung der Oberfläche (es gilt die
+  Skalierung des Desktops), Import aus PuTTY/WinSCP (Windows-Registry; Sitzungsdateien gehen), serielle Schnittstellen,
+  Sprungliste und Fortschritt in der Taskleiste, Selbst-Update „Jetzt aktualisieren“ (der Hinweis öffnet die
+  GitHub-Release-Seite), `ibus`-Eingabemethoden in App-Feldern standardmäßig unter X11 (siehe oben) sowie
+  Flatpak- und AppImage-Pakete.
 
 ## 10. Offene Punkte der Architektur
 

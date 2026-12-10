@@ -174,6 +174,22 @@ public sealed class FtpProfileTests
     }
 
     [Fact]
+    public void A_file_a_transfer_left_out_is_named()
+    {
+        var transport = new FakeTransport();
+        using var backend = new Backend.CoreBackend(transport);
+        List<string> warnings = [];
+        backend.Warning += warnings.Add;
+
+        transport.Raise("""{"event":"core.warning","code":"left_out","message":"/set/big\u202e.bin.nexus-part (+2)"}""");
+
+        var warning = Assert.Single(warnings);
+        Assert.StartsWith("Not taken over: /set/big", warning);
+        Assert.EndsWith(".bin.nexus-part (+2)", warning);
+        Assert.DoesNotContain('\u202e', warning);
+    }
+
+    [Fact]
     public void Implicit_tls_is_a_choice_of_its_own_that_brings_port_990_and_excludes_plain_ftp()
     {
         var editor = new ProfileEditorViewModel { Host = "files.example", User = "web", IsFtp = true };
@@ -294,7 +310,7 @@ public sealed class FtpProfileTests
         Assert.Equal(
             ("Unknown certificate", "TLS certificate (SHA-256)", "Trust and connect"),
             (HostKeyWording.Title(unknown), HostKeyWording.Kind(unknown), HostKeyWording.Accept(unknown)));
-        Assert.Contains("Windows does not know", HostKeyWording.Intro(unknown), StringComparison.Ordinal);
+        Assert.Equal(L.Get("TlsUnknownIntro"), HostKeyWording.Intro(unknown));
         Assert.Contains("exactly this certificate", HostKeyWording.Hint(unknown), StringComparison.Ordinal);
 
         // Ein geändertes Zertifikat: gewarnt wird wie bei einem Schlüssel, aber eine known_hosts gibt es dazu nicht.

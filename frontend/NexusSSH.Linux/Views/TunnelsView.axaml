@@ -1,0 +1,129 @@
+<!--
+    Tunnel – eine Seite der Startseite: alle Portweiterleitungen aller Server, mit Zustand und Schalter. Ein Tunnel steht nur, solange
+    eine Verbindung zu seinem Server steht; ohne sie ist der Schalter gesperrt. Der Schalter ist ein Kästchen (unter Windows ein
+    ToggleSwitch): Es hat schon Farben für hohen Kontrast, und eine Sprachausgabe nennt es „angekreuzt“.
+-->
+<UserControl
+    x:Class="NexusSSH.Linux.Views.TunnelsView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:NexusSSH.Linux.Localization"
+    xmlns:views="using:NexusSSH.Linux.Views"
+    xmlns:vm="using:NexusSSH.Core.ViewModels"
+    x:DataType="vm:ShellViewModel">
+    <UserControl.Styles>
+        <Style Selector="Ellipse.dot">
+            <Setter Property="Fill" Value="{DynamicResource StatusOfflineBrush}" />
+        </Style>
+        <Style Selector="Ellipse.dot.listening">
+            <Setter Property="Fill" Value="{DynamicResource StatusOnlineBrush}" />
+        </Style>
+        <Style Selector="Ellipse.dot.failed">
+            <Setter Property="Fill" Value="{DynamicResource ProblemTextBrush}" />
+        </Style>
+    </UserControl.Styles>
+    <DockPanel>
+        <Grid
+            Margin="0,0,0,8"
+            ColumnDefinitions="*,Auto"
+            ColumnSpacing="12"
+            DockPanel.Dock="Top">
+            <TextBlock
+                AutomationProperties.HeadingLevel="1"
+                Text="{loc:Loc Key=HomeTunnels}"
+                Theme="{StaticResource PageTitleStyle}" />
+            <Button
+                x:Name="AddTunnelButton"
+                Grid.Column="1"
+                AutomationProperties.Name="{loc:Loc Key=TunnelAdd}"
+                Theme="{StaticResource DraftButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path
+                        VerticalAlignment="Center"
+                        Data="M6,0 V12 M0,6 H12"
+                        Stroke="{Binding $parent[Button].Foreground}"
+                        StrokeThickness="1.4" />
+                    <TextBlock VerticalAlignment="Center" Text="{loc:Loc Key=TunnelAdd}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+        <TextBlock
+            Margin="0,0,0,12"
+            DockPanel.Dock="Top"
+            Text="{loc:Loc Key=TunnelsHint}"
+            Theme="{StaticResource PageHintStyle}" />
+        <!--  Ohne Tunnel steht da, wozu sie gut sind – und ohne Server, dass es erst einen braucht  -->
+        <TextBlock
+            x:Name="TunnelsEmptyText"
+            MaxWidth="620"
+            HorizontalAlignment="Left"
+            DockPanel.Dock="Top"
+            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+            TextWrapping="Wrap" />
+        <ScrollViewer>
+            <ItemsControl
+                x:Name="TunnelList"
+                MaxWidth="860"
+                HorizontalAlignment="Left"
+                AutomationProperties.Name="{loc:Loc Key=TunnelsListName}"
+                ItemsSource="{Binding Tunnels}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TunnelRow">
+                        <Border MinWidth="560" Theme="{StaticResource RowStyle}">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                                <Ellipse
+                                    Width="9"
+                                    Height="9"
+                                    VerticalAlignment="Center"
+                                    Classes="dot"
+                                    Classes.failed="{Binding HasFailed}"
+                                    Classes.listening="{Binding IsListening}" />
+                                <StackPanel
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Spacing="1">
+                                    <TextBlock Text="{Binding Name, Converter={x:Static views:TabLooks.Visible}}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                        Text="{Binding Converter={x:Static views:ManageLooks.TunnelLine}}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        FontSize="12"
+                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                        Text="{Binding StateText}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox
+                                    x:Name="TunnelSwitch"
+                                    Grid.Column="2"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.TunnelSwitchName}}"
+                                    IsChecked="{Binding IsListening, Mode=OneWay}"
+                                    IsEnabled="{Binding CanSwitch}"
+                                    Tag="{Binding}" />
+                                <Button
+                                    x:Name="TunnelMore"
+                                    Grid.Column="3"
+                                    Width="32"
+                                    Height="32"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Name, Converter={x:Static views:ManageLooks.MoreName}}"
+                                    Tag="{Binding}"
+                                    Theme="{StaticResource PlainButtonStyle}"
+                                    ToolTip.Tip="{loc:Loc Key=MoreActions}">
+                                    <Path
+                                        Margin="4,0"
+                                        Data="M1,0 A1.2,1.2 0 1 0 1,0.01 M7,0 A1.2,1.2 0 1 0 7,0.01 M13,0 A1.2,1.2 0 1 0 13,0.01"
+                                        Stroke="{Binding $parent[Button].Foreground}"
+                                        StrokeLineCap="Round"
+                                        StrokeThickness="2.4" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

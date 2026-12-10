@@ -9,8 +9,13 @@ namespace NexusSSH.Core.Tests;
 
 /// <summary>Server-Inspektor (Spec §6): Auslastung vom Kern bis in die Anzeige – und nur, solange jemand hinsieht.</summary>
 [Collection(LanguageCollection.Name)]
-public sealed class ServerMonitorTests
+public sealed class ServerMonitorTests : IDisposable
 {
+    // Die Texte unten sind englisch: Jeder Test beginnt und endet mit Englisch, gleich was ein Test davor zurückließ.
+    public ServerMonitorTests() => L.Init(AppLanguage.English);
+
+    public void Dispose() => L.Init(AppLanguage.English);
+
     private const string Profile = """{"id":"p1","name":"web01","host":"10.0.1.10","port":22,"user":"ubuntu","group":"","tags":[],"favorite":false,"use_agent":true}""";
 
     private const string Stats =

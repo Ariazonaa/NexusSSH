@@ -138,7 +138,7 @@ public sealed class TransferJournal : IDisposable
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(File)!);
+            DataFolder.Create(Path.GetDirectoryName(File)!);
             var existing = new FileInfo(File);
             if (existing.Exists && existing.Length >= MaxBytes)
             {
@@ -159,7 +159,11 @@ public sealed class TransferJournal : IDisposable
                 text.Append(Line(now, item, _queue.PathsOf(item.Id), separator)).Append("\r\n");
             }
 
-            System.IO.File.AppendAllText(File, text.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            using (var writer = new StreamWriter(DataFolder.Append(File), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+            {
+                writer.Write(text.ToString());
+            }
+
             _failed = false;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)

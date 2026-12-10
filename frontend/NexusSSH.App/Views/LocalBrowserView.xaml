@@ -18,7 +18,7 @@
         <MenuFlyout x:Key="EntryMenu" Opening="OnContextMenuOpening">
             <MenuFlyoutItem
                 x:Name="UploadMenuItem"
-                Click="OnUploadClicked"
+                Click="OnMenuUploadClicked"
                 Text="{loc:Loc Key=LocalUpload}">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE898;" />
@@ -57,7 +57,7 @@
             </MenuFlyoutItem>
             <MenuFlyoutItem
                 x:Name="SyncMenuItem"
-                Click="OnSyncClicked"
+                Click="OnMenuSyncClicked"
                 Text="{loc:Loc Key=LocalSync}">
                 <MenuFlyoutItem.Icon>
                     <FontIcon Glyph="&#xE895;" />

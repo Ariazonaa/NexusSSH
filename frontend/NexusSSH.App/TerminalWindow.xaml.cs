@@ -2,10 +2,14 @@ using System.ComponentModel;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using NexusSSH.App.Controls;
+using NexusSSH.Core;
+using NexusSSH.Core.Services;
 using NexusSSH.Core.Settings;
 using NexusSSH.Core.ViewModels;
+using Windows.System;
 
 namespace NexusSSH.App;
 
@@ -26,7 +30,7 @@ public sealed partial class TerminalWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
 
-        _host = new TerminalHost(session);
+        _host = new TerminalHost(session) { Shortcuts = RunShortcut };
         TerminalArea.Children.Add(_host);
         _host.Left += OnLeft;
 
@@ -38,6 +42,7 @@ public sealed partial class TerminalWindow : Window
 
         Place(session.DetachedBounds);
         ShowSession();
+        AddShortcuts();
         session.PropertyChanged += OnSessionChanged;
         session.Inspector.PropertyChanged += OnSessionChanged;
         Shell.PropertyChanged += OnShellChanged;
@@ -72,7 +77,7 @@ public sealed partial class TerminalWindow : Window
 
     private void Place(WindowBounds? wanted)
     {
-        var size = wanted ?? Interop.TerminalWindows.DefaultSize;
+        var size = wanted ?? WindowPlacement.TerminalWindowSize;
         AppWindow.Resize(new Windows.Graphics.SizeInt32(size.Width, size.Height));
 
         // Nur dorthin, wo ein Bildschirm ist: Der zweite Monitor von gestern steht heute vielleicht nicht da.
@@ -90,14 +95,17 @@ public sealed partial class TerminalWindow : Window
 
     private void ShowSession()
     {
-        Title = TitleText.Text = Session.Title;
+        // Der Titel des Fensters steht in Taskleiste und Umschalter: nie Text des Servers. In der Zeile darüber steht,
+        // was der Reiter zeigt (gesäubert).
+        Title = WindowTitle.Of(Session);
+        TitleText.Text = Format.Visible(Session.Title);
         StateDot.Fill = Ui.StatusBrush(Session.Inspector.IsOnline);
         Root.Background = new SolidColorBrush(Ui.ParseColor(Shell.ThemeFor(Session.Profile).Background));
     }
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(SessionViewModel.Title) or nameof(ServerInspectorViewModel.IsOnline))
+        if (e.PropertyName is nameof(SessionViewModel.Title) or nameof(SessionViewModel.CustomTitle) or nameof(SessionViewModel.IsTitleFromServer) or nameof(ServerInspectorViewModel.IsOnline))
         {
             ShowSession();
         }
@@ -115,7 +123,75 @@ public sealed partial class TerminalWindow : Window
             case nameof(ShellViewModel.TerminalTheme) or nameof(ShellViewModel.Themes):
                 ShowSession();
                 break;
+
+            case nameof(ShellViewModel.Commands):
+                AddShortcuts();
+                break;
         }
+    }
+
+    // Die Kürzel, die die Terminal-Seite meldet: Hier gilt nur, was in diesem Fenster sichtbar wirkt
+    // (ShellViewModel.RunsInOwnWindow). Der Rest wird verworfen und geht weder ans Hauptfenster noch an den Server.
+    private bool RunShortcut(string id)
+    {
+        Run(id);
+        return true;
+    }
+
+    private bool Run(string id)
+    {
+        if (id is "view.nextPane" or "view.previousPane")
+        {
+            MovePaneFocus();
+            return true;
+        }
+
+        return Shell.RunInOwnWindow(Session, id);
+    }
+
+    // Zwei Bereiche: die Zeile oben („Zurückholen“) und das Terminal.
+    private void MovePaneFocus()
+    {
+        if (Root.XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), ReattachButton))
+        {
+            _host.FocusTerminal();
+        }
+        else
+        {
+            ReattachButton.Focus(FocusState.Keyboard);
+        }
+    }
+
+    // Tastenkürzel auch, wenn der Fokus außerhalb des WebViews liegt (auf „Zurückholen“): nur Befehle dieses Fensters.
+    private void AddShortcuts()
+    {
+        Root.KeyboardAccelerators.Clear();
+        foreach (var command in Shell.Commands)
+        {
+            if ((command.Id is not ("view.nextPane" or "view.previousPane") && !ShellViewModel.RunsInOwnWindow(command.Id))
+                || command.Shortcut is not { } chord
+                || MainWindow.ToVirtualKey(chord.Code) is not { } key)
+            {
+                continue;
+            }
+
+            var accelerator = new KeyboardAccelerator
+            {
+                Key = key,
+                Modifiers = chord.Shift ? VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift : VirtualKeyModifiers.Control,
+            };
+            accelerator.Invoked += (_, args) => args.Handled = Run(command.Id);
+            Root.KeyboardAccelerators.Add(accelerator);
+        }
+
+        foreach (var (modifiers, command) in new[] { (VirtualKeyModifiers.None, "view.nextPane"), (VirtualKeyModifiers.Shift, "view.previousPane") })
+        {
+            var accelerator = new KeyboardAccelerator { Key = VirtualKey.F6, Modifiers = modifiers };
+            accelerator.Invoked += (_, args) => args.Handled = Run(command);
+            Root.KeyboardAccelerators.Add(accelerator);
+        }
+
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
     }
 
     // Was im Terminal dieses Fensters getippt wird, gilt dieser Sitzung: Sie wird der aktive Tab, und Dateibrowser
@@ -141,12 +217,12 @@ public sealed partial class TerminalWindow : Window
     // Schließen heißt zurückholen: Erst zieht das Terminal um (sein Inhalt wandert mit), dann geht das Fenster zu.
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_leaving || !Session.IsDetached || !Shell.Sessions.Contains(Session))
+        var what = _leaving ? WindowClosing.Close : Shell.ClosingWindow(Session);
+        args.Cancel = what != WindowClosing.Close;
+        if (what != WindowClosing.TakeBack)
         {
             return;
         }
-
-        args.Cancel = true;
 
         // Vor dem Umzug: Ein Dialog in diesem Fenster zieht zuerst in ein anderes – sonst endete er mit dem Fenster
         // ohne Antwort, und eine Rückfrage zum Host-Schlüssel stünde als „nicht vertraut“ da.
