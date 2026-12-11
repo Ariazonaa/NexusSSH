@@ -7,7 +7,7 @@ Für alle, die NexusSSH auf vielen Rechnern einrichten: wie das Setup ohne Fenst
 Das Setup (`NexusSSH-Setup-<Version>.exe`, Inno Setup) läuft ohne Fenster und ohne Rückfragen:
 
 ```powershell
-NexusSSH-Setup-0.8.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
+NexusSSH-Setup-0.8.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
 ```
 
 | Schalter | Wirkung |
@@ -80,8 +80,8 @@ Zur Installation den Namen der heruntergeladenen Datei einsetzen. Auf ARM64 laut
 `nexusssh-<Version>-1.aarch64.rpm`.
 
 ```bash
-sudo dnf install ./nexusssh-0.8.0-1.x86_64.rpm                           # Fedora
-sudo zypper install --allow-unsigned-rpm ./nexusssh-0.8.0-1.x86_64.rpm   # openSUSE
+sudo dnf install ./nexusssh-0.8.1-1.x86_64.rpm                           # Fedora
+sudo zypper install --allow-unsigned-rpm ./nexusssh-0.8.1-1.x86_64.rpm   # openSUSE
 ```
 
 Entfernen mit `sudo dnf remove nexusssh` bzw. `sudo zypper remove nexusssh`. Die Benutzerdaten bleiben erhalten.

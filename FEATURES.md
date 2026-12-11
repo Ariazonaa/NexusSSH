@@ -1,6 +1,6 @@
 # Features
 
-What NexusSSH can do today – by area, not by date. As of version 0.8.0 (phase 3 including its remaining items,
+What NexusSSH can do today – by area, not by date. As of version 0.8.1 (phase 3 including its remaining items,
 packaging) plus the Linux edition (Avalonia + WebKitGTK 4.1 on x86_64 and arm64, sharing the same .NET core and Rust backend).
 Unless noted otherwise, every feature works on both Windows and Linux; platform differences and current Linux limits
 are marked where they apply.
@@ -113,7 +113,7 @@ the server load then comes from other sources (without paging and disk throughpu
   `NexusSSH-<version>-linux-arm64.tar.gz`) provide `install.sh` / `uninstall.sh` for `~/.local`. DEB packages
   (`nexusssh_<version>_amd64.deb` and `nexusssh_<version>_arm64.deb`) install system-wide on Debian 13 and Ubuntu 24.04
   or newer. RPM packages (`nexusssh-<version>-1.x86_64.rpm` and `nexusssh-<version>-1.aarch64.rpm`) install system-wide
-  on Fedora 44 (`sudo dnf install ./nexusssh-0.8.0-1.x86_64.rpm`, for example) and openSUSE Tumbleweed (use `zypper`).
+  on Fedora 44 (`sudo dnf install ./nexusssh-0.8.1-1.x86_64.rpm`, for example) and openSUSE Tumbleweed (use `zypper`).
   All formats include `nexusssh`, `nexusssh-mcp`, a desktop entry and icons, and use the system's WebKitGTK 4.1 and GTK 3.
   User data stays intact on uninstall.
 - Native AOT build on both Windows and Linux: no JIT, the window is up after about a quarter of a second on Windows

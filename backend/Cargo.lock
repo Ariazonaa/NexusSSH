@@ -1272,7 +1272,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "aes",
  "argon2",
@@ -1305,21 +1305,21 @@ dependencies = [
 
 [[package]]
 name = "nexus-plugin"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "nexus-plugin-example"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "nexus-plugin",
 ]
 
 [[package]]
 name = "nexus-testserver"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "rcgen",
  "russh",

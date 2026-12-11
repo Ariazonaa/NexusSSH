@@ -121,6 +121,50 @@ public sealed class UpdateDownloader(HttpClient http)
         }
     }
 
+    private const string PendingFile = "pending";
+
+    /// <summary>
+    /// Merkt sich vor dem Start des Setups, welche Version es bringen soll. Bricht das Setup still ab (Dateien in Benutzung, etwa
+    /// der MCP-Server eines KI-Programms; die Rückfragen sind unterdrückt), sagt <see cref="UnfinishedUpdate"/> es beim nächsten Start.
+    /// </summary>
+    public static void MarkPending(string directory, string version)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, PendingFile), version);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Dann bleibt nur, was das Setup selbst sagt.
+        }
+    }
+
+    /// <summary>
+    /// Die Version, auf die das letzte Update hätte bringen sollen, wenn jetzt noch eine ältere läuft; sonst <c>null</c>. Vor
+    /// <see cref="RemoveStale"/> rufen – das räumt die Marke mit weg.
+    /// </summary>
+    public static string? UnfinishedUpdate(string directory, Version current)
+    {
+        try
+        {
+            var path = Path.Combine(directory, PendingFile);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            var text = File.ReadAllText(path).Trim();
+            return UpdateCheck.ParseVersion(text) is { } expected && expected > new Version(current.Major, current.Minor, Math.Max(current.Build, 0), 0)
+                ? text
+                : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Räumt weg, was ein früheres Update hinterlassen hat (beim Start; die Datei läuft dann nicht mehr).</summary>
     public static void RemoveStale(string directory)
     {

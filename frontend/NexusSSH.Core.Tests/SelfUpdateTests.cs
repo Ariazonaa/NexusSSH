@@ -126,6 +126,8 @@ public sealed class SelfUpdateTests : IDisposable
             ? "NexusSSH-Setup-0.7.0-arm64.exe"
             : "NexusSSH-Setup-0.7.0.exe";
         Assert.Equal(Path.Combine(_directory, setup), installer.Started);
+        // Vor dem Start gemerkt, welche Version das Setup bringen soll – der nächste Start sieht nach.
+        Assert.Equal("0.7.0", UpdateDownloader.UnfinishedUpdate(_directory, new Version(0, 6, 0)));
         Assert.True(ended);
         Assert.False(shell.IsUpdating);
     }
@@ -220,5 +222,32 @@ public sealed class SelfUpdateTests : IDisposable
 
             return Task.FromResult(new HttpResponseMessage(Status) { Content = content, RequestMessage = request });
         }
+    }
+
+    // Bricht das Setup still ab (eine Datei der App in Benutzung), läuft nach dem Neustart die alte Version: Das wird gesagt.
+    [Fact]
+    public void An_update_that_did_not_install_is_noticed_at_the_next_start()
+    {
+        UpdateDownloader.MarkPending(_directory, "99.1.0");
+        Assert.Equal("99.1.0", UpdateDownloader.UnfinishedUpdate(_directory, new Version(0, 8, 0)));
+        Assert.Null(UpdateDownloader.UnfinishedUpdate(_directory, new Version(99, 1, 0, 0)));
+        Assert.Null(UpdateDownloader.UnfinishedUpdate(_directory, new Version(99, 2, 0)));
+
+        UpdateDownloader.RemoveStale(_directory);
+        Assert.Null(UpdateDownloader.UnfinishedUpdate(_directory, new Version(0, 8, 0)));
+        UpdateDownloader.MarkPending(_directory, "kaputt");
+        Assert.Null(UpdateDownloader.UnfinishedUpdate(_directory, new Version(0, 8, 0)));
+    }
+
+    [Fact]
+    public void The_shell_says_it_in_the_update_notice_and_the_log()
+    {
+        UpdateDownloader.MarkPending(_directory, "99.1.0");
+        using var shell = new ShellViewModel(new NexusSSH.Core.Mock.MockBackend(), new ImmediateDispatcher(), new AppSettings(), new FakePrompts());
+
+        shell.CheckUnfinishedUpdate(_directory);
+
+        Assert.Equal(L.Get("UpdateNotInstalled", "99.1.0"), shell.UpdateProblem);
+        Assert.Contains(shell.Problems, entry => entry.Text.Contains("99.1.0", StringComparison.Ordinal));
     }
 }

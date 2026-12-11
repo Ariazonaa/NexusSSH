@@ -1445,6 +1445,8 @@ public static partial class L
         ["UpdateCancelled"] = "Mise à jour vers la version {0} annulée.",
         ["UpdateFailed"] = "La mise à jour n'a pas abouti : {0} « Obtenir la mise à jour » permet de la faire à la main.",
         ["UpdateFailedLog"] = "Mise à jour vers la version {0} non effectuée ({1}) : {2}",
+        ["UpdateNotInstalled"] = "La mise à jour vers la version {0} n'a pas été installée : un programme gardait probablement des fichiers de l'application ouverts (par exemple le serveur MCP d'un outil d'IA). Réessayez « Mettre à jour maintenant », ou faites-la à la main avec « Obtenir la mise à jour ».",
+        ["UpdateNotInstalledLog"] = "Mise à jour vers la version {0} non installée : la version {1} tourne toujours.",
         ["UpdateFailedChecksum"] = "Le fichier téléchargé ne correspond pas à la somme de contrôle indiquée par GitHub – il a été supprimé.",
         ["UpdateFailedSize"] = "Le fichier téléchargé n'a pas la taille indiquée par GitHub – il a été supprimé.",
         ["UpdateFailedSignature"] = "La signature du programme d'installation n'est pas valide – il n'a pas été lancé.",

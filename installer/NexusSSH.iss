@@ -56,8 +56,10 @@ ArchitecturesAllowed={#Allowed}
 ArchitecturesInstallIn64BitMode={#Allowed}
 OutputDir={#OutputDir}
 OutputBaseFilename=NexusSSH-Setup-{#AppVersion}{#Suffix}
-; Eine laufende App vor dem Überschreiben schließen (bei Upgrades)
-CloseApplications=yes
+; Eine laufende App vor dem Überschreiben schließen (bei Upgrades) – mit Zwang: Programme ohne Fenster, die Dateien der App
+; festhalten (der MCP-Server nexusssh-mcp, den ein KI-Programm gestartet hat), lehnen das höfliche Schließen ab, und still
+; bräche das Setup dann ab, ohne etwas zu sagen (2026-12-11 beim Update auf 0.8.0).
+CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 
 [Languages]

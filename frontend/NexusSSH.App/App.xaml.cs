@@ -229,10 +229,12 @@ public partial class App : Application
             Shell.UseTransferLog(AppDataLocation.TransferLogFile);
         }
 
-        // Selbst-Update: nur, wo auch geprüft wird. Ein Setup vom letzten Mal ist gelaufen – weg damit.
+        // Selbst-Update: nur, wo auch geprüft wird. Ein Setup vom letzten Mal ist gelaufen – weg damit; vorher sehen, ob es auch
+        // installiert hat (sonst sagt es der Hinweis auf das Update).
         if (updates is not null)
         {
             var updateDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexusSSH.update");
+            Shell.CheckUnfinishedUpdate(updateDirectory);
             UpdateDownloader.RemoveStale(updateDirectory);
             Shell.ConfigureUpdates(new Interop.UpdateInstaller(updateDirectory), new UpdateDownloader(DownloadHttp), UpdateCheck.Repository);
         }

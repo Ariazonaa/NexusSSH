@@ -1445,6 +1445,8 @@ public static partial class L
         ["UpdateCancelled"] = "Actualización a la versión {0} cancelada.",
         ["UpdateFailed"] = "La actualización no funcionó: {0} Con «Obtener la actualización» puedes hacerla a mano.",
         ["UpdateFailedLog"] = "Actualización a la versión {0} no realizada ({1}): {2}",
+        ["UpdateNotInstalled"] = "La actualización a la versión {0} no se instaló; probablemente un programa tenía abiertos archivos de la aplicación (como el servidor MCP de una herramienta de IA). Prueba otra vez «Actualizar ahora» o hazla a mano con «Obtener la actualización».",
+        ["UpdateNotInstalledLog"] = "Actualización a la versión {0} no instalada: sigue en marcha la versión {1}.",
         ["UpdateFailedChecksum"] = "El archivo descargado no coincide con la suma de comprobación que indica GitHub; se ha eliminado.",
         ["UpdateFailedSize"] = "El archivo descargado no tiene el tamaño que indica GitHub; se ha eliminado.",
         ["UpdateFailedSignature"] = "La firma del instalador no es válida; no se ha iniciado.",

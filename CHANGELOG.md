@@ -2,6 +2,12 @@
 
 Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES.md).
 
+## 0.8.1 – 2026-12-11
+
+- **Fixed (Windows):** "Update now" did nothing while an AI tool had the MCP server of NexusSSH (`nexusssh-mcp`) running: the
+  setup could not replace its files and stopped without a word. The setup now closes it, and if an update does not get
+  installed, the update notice says so after the restart
+
 ## 0.8.0 – 2026-12-10
 
 - **Linux version (preview):** NexusSSH now runs on Linux too – x64 and ARM64, as a `.tar.gz` archive (`install.sh` /

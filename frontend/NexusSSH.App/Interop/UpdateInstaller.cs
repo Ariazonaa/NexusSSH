@@ -33,11 +33,13 @@ internal sealed partial class UpdateInstaller : IUpdateInstaller
         try
         {
             // Still, aber mit Fortschrittsfenster; im Modus der bisherigen Installation. /RELAUNCH startet die App danach.
+            // /FORCECLOSEAPPLICATIONS: Programme ohne Fenster, die Dateien der App festhalten (der MCP-Server eines KI-Programms),
+            // lehnen das höfliche Schließen ab – ohne Zwang bräche das Setup still ab (2026-12-11 beim Update auf 0.8.0).
             var mode = _allUsers == true ? "/ALLUSERS" : "/CURRENTUSER";
             using var process = Process.Start(new ProcessStartInfo(setupPath)
             {
                 UseShellExecute = true,
-                Arguments = $"/SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH {mode}",
+                Arguments = $"/SILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS /RELAUNCH {mode}",
             });
             if (process is null)
             {

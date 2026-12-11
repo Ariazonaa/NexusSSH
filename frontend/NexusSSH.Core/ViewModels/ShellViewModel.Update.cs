@@ -75,6 +75,7 @@ public sealed partial class ShellViewModel
                 fraction => _dispatcher.Post(() => UpdateProgress = Math.Round(fraction * 100)),
                 cancellation.Token);
             Log(L.Get("UpdateDownloaded", asset.Name, update.Version));
+            UpdateDownloader.MarkPending(_installer.DownloadDirectory, update.Version);
             _installer.Start(path);
             Log(L.Get("UpdateStarted", update.Version));
             ExitForUpdate?.Invoke();
@@ -92,6 +93,19 @@ public sealed partial class ShellViewModel
         {
             _updateCancellation = null;
             IsUpdating = false;
+        }
+    }
+
+    /// <summary>
+    /// Beim Start, vor dem Aufräumen des Update-Ordners: Lief das letzte Update, aber diese Version ist noch die alte, hat das Setup
+    /// nicht installiert – das steht dann im Hinweis auf das Update (der wieder erscheint) und im Protokoll, statt still zu bleiben.
+    /// </summary>
+    public void CheckUnfinishedUpdate(string directory)
+    {
+        if (UpdateDownloader.UnfinishedUpdate(directory, _currentVersion) is { } version)
+        {
+            UpdateProblem = L.Get("UpdateNotInstalled", version);
+            Log(L.Get("UpdateNotInstalledLog", version, _currentVersion.ToString(3)), LogSeverity.Error);
         }
     }
 
