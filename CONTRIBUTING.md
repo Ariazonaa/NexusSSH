@@ -20,6 +20,11 @@ a telemetry of their own; `DOTNET_CLI_TELEMETRY_OPTOUT=1` switches off that of t
 Code comments and the documentation in `docs/` are German; `FEATURES.md`, `CHANGELOG.md`, identifiers and commit messages are
 English ([Conventional Commits](https://www.conventionalcommits.org/)). A pull request in English is fine.
 
+## Using AI
+
+AI-assisted contributions are welcome. The rules, including what to say in the pull
+request, are in [AI_POLICY.md](AI_POLICY.md).
+
 ## Building and testing on Linux
 
 With the .NET SDK from `global.json` and stable Rust installed, run the Core tests, the Avalonia headless UI tests (which

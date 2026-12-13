@@ -199,6 +199,7 @@ cargo run --manifest-path backend/Cargo.toml -p nexus-testserver --target-dir "$
 - [`docs/deployment.md`](docs/deployment.md) — silent install and Linux deployment
 - [`docs/plugins.md`](docs/plugins.md) — writing plugins (German); SDK in `backend/plugin-sdk`, example in `backend/plugin-example`
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — pull requests, and how to correct a translation or add a language
+- [`AI_POLICY.md`](AI_POLICY.md) — how AI is used here, and the rules for contributing with it
 
 ## Third-party material
 
