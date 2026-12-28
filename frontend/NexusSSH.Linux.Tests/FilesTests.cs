@@ -1,4 +1,5 @@
 using System.Reflection;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
@@ -530,6 +531,43 @@ public sealed class FilesTests
 
         Assert.True(stage.Window.Bottom.IsKeyboardFocusWithin, $"focus: {FocusedControl(stage)}");
         Assert.False(stage.TerminalFocused);
+    }
+
+    // Was gerade hochgeladen wird, soll man sehen, ohne zu blättern – auch wenn der Reiter erst danach aufgeht.
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void New_uploads_scroll_the_transfers_to_the_first_of_them(bool shownBefore)
+    {
+        using var stage = Connected(out _);
+        var queue = (MockTransferQueue)stage.Test.Backend.Transfers;
+        for (var i = 0; i < 60; i++)
+        {
+            queue.Add($"old{i}.bin", "web01", TransferDirection.Download, 1000);
+        }
+
+        if (shownBefore)
+        {
+            stage.Shell.ShowTransfers();
+        }
+
+        stage.Run();
+        for (var i = 0; i < 40; i++)
+        {
+            queue.Add($"new{i}.bin", "web01", TransferDirection.Upload, 1000);
+        }
+
+        stage.Run();
+        stage.Shell.ShowTransfers();
+        stage.Run();
+
+        var list = stage.Find<ListBox>("TransfersList");
+        var visible = list.GetRealizedContainers()
+            .Select(row => (Row: row, At: row.TranslatePoint(default, list)!.Value.Y))
+            .Where(row => row.At >= -1 && row.At + row.Row.Bounds.Height <= list.Bounds.Height + 1)
+            .OrderBy(row => row.At)
+            .Select(row => ((TransferItemViewModel)row.Row.DataContext!).FileName).ToList();
+        Assert.Equal("new0.bin", visible.FirstOrDefault());
     }
 
     // Eine Sprachausgabe liest an der Zeile, was mit dem Transfer ist, und erfährt jeden neuen Zustand – nicht jedes Prozent: Das liest sie

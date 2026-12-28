@@ -90,7 +90,7 @@ run() {
         wait "$app" 2> /dev/null || true
         app=
         echo "--- Ausgabe"; tail -n 40 "$work/app.out"
-        echo "--- app.log"; tail -n 40 "$NEXUSSSH_DATA_DIR/logs/app.log" 2> /dev/null || true
+        echo "--- app.log"; tail -n 120 "$NEXUSSSH_DATA_DIR/logs/app.log" 2> /dev/null || true
         problem "Selbsttest $*: Die App hat sich nach $patience s nicht beendet."
         return 1
     fi
@@ -98,7 +98,7 @@ run() {
     app=
     echo "Selbsttest $*: Exit $code nach $((SECONDS - started)) s"
     if [ -s "$NEXUSSSH_DATA_DIR/logs/app.log" ]; then
-        echo "--- app.log"; tail -n 40 "$NEXUSSSH_DATA_DIR/logs/app.log"
+        echo "--- app.log"; tail -n 120 "$NEXUSSSH_DATA_DIR/logs/app.log"
     fi
     if [ "$code" != 0 ] || [ -s "$NEXUSSSH_DATA_DIR/logs/app.log" ]; then
         echo "--- Ausgabe"; tail -n 20 "$work/app.out"

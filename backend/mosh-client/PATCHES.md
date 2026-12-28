@@ -196,3 +196,8 @@ Tests: `terminal::state::tests::a_flagged_prediction_is_underlined_and_the_style
 Mindestfassung im Arbeitsbereich, und die stand allein hier: Mit 1.88 blieb `pageant` auf 0.2.2 und `russh` auf
 0.64 – beide mit Sicherheitsmeldungen, die erst 0.2.5 bzw. 0.65 beheben (beide verlangen 1.89). Am Code der
 Bibliothek ändert das nichts; die Tests der Bibliothek laufen unverändert durch.
+
+### P12 – Clippy von Rust 1.101
+
+`prediction.rs` (`expire`): `if … { self.clear() } else { false }` als `… && self.clear()` (2026-12-27, neue Warnung
+`ifs_as_logical_ops`). Am Verhalten ändert das nichts.

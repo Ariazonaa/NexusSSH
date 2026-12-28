@@ -217,6 +217,7 @@
                 </ListView.ItemTemplate>
             </ListView>
             <ListView
+                x:Name="TransfersList"
                 Grid.Row="2"
                 Padding="0,2,0,6"
                 AutomationProperties.Name="{loc:Loc Key=Transfers}"

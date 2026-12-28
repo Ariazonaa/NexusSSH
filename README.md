@@ -162,7 +162,7 @@ For the full feature-by-feature breakdown, see [`FEATURES.md`](FEATURES.md).
 Requirements:
 
 - Windows 10 2004 or newer (built for Windows 11), x64
-- .NET SDK 10.0.403 (`global.json`)
+- .NET SDK 10.0.405 (`global.json`)
 - Rust (stable) with `cargo` on `PATH`
 - Visual Studio Build Tools 2022 with the C++ workload (the linker for the Rust core)
 - WebView2 runtime (bundled with Windows 11)

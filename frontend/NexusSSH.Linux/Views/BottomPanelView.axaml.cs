@@ -169,6 +169,8 @@ public sealed partial class BottomPanelView : UserControl
         _shell.History.CollectionChanged += OnHistoryChanged;
         _shell.Transfers.Synced += ShowButtons;
         _shell.Transfers.Synced += ShowTransfers;
+        _shell.Transfers.UploadsAdded += OnUploadsAdded;
+        _shell.PropertyChanged += OnShellChanged;
         _shell.Transfers.Deletions.CollectionChanged += OnDeletionsChanged;
         _shell.Follow.LinesChanged += ShowFollowed;
         _shell.Follow.PropertyChanged += OnFollowChanged;
@@ -194,6 +196,8 @@ public sealed partial class BottomPanelView : UserControl
         _shell.History.CollectionChanged -= OnHistoryChanged;
         _shell.Transfers.Synced -= ShowButtons;
         _shell.Transfers.Synced -= ShowTransfers;
+        _shell.Transfers.UploadsAdded -= OnUploadsAdded;
+        _shell.PropertyChanged -= OnShellChanged;
         _shell.Transfers.Deletions.CollectionChanged -= OnDeletionsChanged;
         _shell.Follow.LinesChanged -= ShowFollowed;
         _shell.Follow.PropertyChanged -= OnFollowChanged;
@@ -226,6 +230,58 @@ public sealed partial class BottomPanelView : UserControl
         {
             ShowTransfer(row);
         }
+    }
+
+    // Die oberste Zeile der neuen Uploads, solange die Liste noch nicht dorthin geblättert hat.
+    private TransferItemViewModel? _newUpload;
+
+    // Mehrere Dateien auf einmal melden sich einzeln, bevor die Schleife weiterläuft: Es gilt die erste.
+    private bool _collectingUploads;
+
+    private void OnUploadsAdded(TransferItemViewModel first)
+    {
+        if (!_collectingUploads)
+        {
+            (_newUpload, _collectingUploads) = (first, true);
+            ShowNewUpload();
+        }
+    }
+
+    private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ShellViewModel.IsBottomPanelVisible) or nameof(ShellViewModel.ShowsBottom))
+        {
+            ShowNewUpload();
+        }
+    }
+
+    // Blättert zu den neuen Uploads: die erste ihrer Zeilen nach oben, die übrigen darunter. Sind die Transfers gerade nicht zu
+    // sehen, wartet das, bis sie es sind – der Reiter wechselt dafür nicht von selbst. Später in der Schleife: Neue Zeilen und ein
+    // eben eingeblendeter Bereich sind dann ausgemessen. Erst ans Ende, dann zur Zeile: So steht sie oben statt am unteren Rand.
+    private void ShowNewUpload()
+    {
+        if (_newUpload is null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            _collectingUploads = false;
+            if (_newUpload is not { } first || !_shell.ShowsBottom || !TransfersList.IsEffectivelyVisible)
+            {
+                return;
+            }
+
+            _newUpload = null;
+            var at = _shell.Transfers.Items.IndexOf(first);
+            if (at >= 0)
+            {
+                TransfersList.ScrollIntoView(_shell.Transfers.Items.Count - 1);
+                TransfersList.UpdateLayout();
+                TransfersList.ScrollIntoView(at);
+            }
+        }, DispatcherPriority.Background);
     }
 
     // Die Zeile unten und Befehle wählen den Reiter; der Bereich ist dann schon eingeblendet. Den Fokus nimmt das niemandem.
@@ -283,6 +339,7 @@ public sealed partial class BottomPanelView : UserControl
             _ => null,
         };
         ClearButton.IsVisible = clear is not null;
+        ShowNewUpload();
         ClearButton.Content = clear;
         AutomationProperties.SetName(ClearButton, clear);
         ShowButtons();

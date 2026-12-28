@@ -62,6 +62,8 @@ pub struct Options {
     /// Host-Zertifikate, die der Server vorzeigt, wenn der Client darum bittet (für seinen Host-Schlüssel
     /// ausgestellt). Ohne sie zeigt er nur den bloßen Schlüssel.
     pub host_certificates: Vec<russh::keys::Certificate>,
+    /// Nach so vielen Bytes je Richtung handelt der Server neue Schlüssel aus; `None` = wie voreingestellt (1 GiB, 1 h).
+    pub rekey_after: Option<usize>,
     /// `sudo` für das Konto: Damit lässt sich der SFTP-Server als root starten. `None`: Es gibt kein `sudo`.
     pub sudo: Option<Sudo>,
     /// Befehle wirklich ausführen, mit `sh` in diesem Verzeichnis – statt sie nachzuspielen. Für den Dateizugriff
@@ -269,31 +271,28 @@ pub fn start(listener: TcpListener, key: PrivateKey, options: Options) -> std::i
         methods.push(MethodKind::KeyboardInteractive);
     }
 
-    let config = Arc::new(russh::server::Config {
-        methods: methods.clone(),
-        // Ein Testserver braucht keine Bremse gegen Passwort-Raten; sie würde nur die Tests verlangsamen.
-        auth_rejection_time: Duration::ZERO,
-        auth_rejection_time_initial: Some(Duration::ZERO),
-        keys: vec![key],
-        certificates: options.host_certificates.clone(),
-        // Wer mehrere Dateien zugleich lädt, stellt viele Leseanfragen auf Vorrat (russh-sftp: 16 je Datei, der
-        // Kern lädt 8 Dateien nebeneinander). Mit den voreingestellten 100 Nachrichten je Kanal bliebe dieser
-        // Server dann stehen: Der SFTP-Teil wartet mit einer Antwort auf ein größeres Fenster, die Schleife der
-        // Verbindung auf Platz für die nächste Anfrage – und liest deshalb nie, dass der Client das Fenster
-        // längst vergrößert hat. Ein echter Server (OpenSSH) kennt das nicht.
-        channel_buffer_size: 4096,
-        preferred: if options.old_device {
-            russh::Preferred {
-                kex: vec![russh::kex::DH_G14_SHA1].into(),
-                cipher: vec![russh::cipher::AES_128_CBC].into(),
-                mac: vec![russh::mac::HMAC_SHA1].into(),
-                ..russh::Preferred::DEFAULT
-            }
-        } else {
-            russh::Preferred::DEFAULT
-        },
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.methods = methods.clone();
+    // Ein Testserver braucht keine Bremse gegen Passwort-Raten; sie würde nur die Tests verlangsamen.
+    config.auth_rejection_time = Duration::ZERO;
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    config.keys = vec![key];
+    config.certificates = options.host_certificates.clone();
+    // Wer mehrere Dateien zugleich lädt, stellt viele Leseanfragen auf Vorrat (russh-sftp: 16 je Datei, der
+    // Kern lädt 8 Dateien nebeneinander). Mit den voreingestellten 100 Nachrichten je Kanal bliebe dieser
+    // Server dann stehen: Der SFTP-Teil wartet mit einer Antwort auf ein größeres Fenster, die Schleife der
+    // Verbindung auf Platz für die nächste Anfrage – und liest deshalb nie, dass der Client das Fenster
+    // längst vergrößert hat. Ein echter Server (OpenSSH) kennt das nicht.
+    config.channel_buffer_size = 4096;
+    if options.old_device {
+        config.preferred.kex = vec![russh::kex::DH_G14_SHA1].into();
+        config.preferred.cipher = vec![russh::cipher::AES_128_CBC].into();
+        config.preferred.mac = vec![russh::mac::HMAC_SHA1].into();
+    }
+    if let Some(bytes) = options.rekey_after {
+        config.limits = russh::Limits::new(bytes, bytes, config.limits.rekey_time_limit);
+    }
+    let config = Arc::new(config);
 
     let task = tokio::spawn(async move {
         let mut server = TestServer { options, methods };
@@ -502,6 +501,30 @@ impl Connection {
                     Ok(Ok(_)) => "forge: accepted",
                     Ok(Err(_)) => "forge: refused",
                     Err(_) => "forge: no answer",
+                };
+                let _ = handle.data(channel, format!("{answer}\r\n{PROMPT}").into_bytes()).await;
+            });
+            return Ok(());
+        } else if let Some(kind) = line.strip_prefix("push ") {
+            // Öffnet beim Client einen Kanal, den ein Server dort nie zu öffnen hat – der Client muss das ablehnen.
+            let (handle, kind) = (session.handle(), kind.to_owned());
+            tokio::spawn(async move {
+                let opened = tokio::time::timeout(Duration::from_secs(10), async {
+                    match kind.as_str() {
+                        "session" => handle.channel_open_session().await.is_ok(),
+                        "direct" => handle
+                            .channel_open_direct_tcpip("127.0.0.1", 22, "127.0.0.1", 1)
+                            .await
+                            .is_ok(),
+                        "socket" => handle.channel_open_direct_streamlocal("/tmp/x").await.is_ok(),
+                        _ => handle.channel_open_forwarded_streamlocal("/tmp/x").await.is_ok(),
+                    }
+                })
+                .await;
+                let answer = match opened {
+                    Ok(true) => "push: accepted",
+                    Ok(false) => "push: refused",
+                    Err(_) => "push: no answer",
                 };
                 let _ = handle.data(channel, format!("{answer}\r\n{PROMPT}").into_bytes()).await;
             });

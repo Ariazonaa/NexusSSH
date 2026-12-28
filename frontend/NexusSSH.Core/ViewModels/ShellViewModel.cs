@@ -1329,6 +1329,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         session.Traced -= OnTraced;
         NoteEnded(session, L.Get("HistoryTabClosed"));
         session.Files.FileOpened -= OnFileOpened;
+        session.Files.Uploaded -= OnUploaded;
         session.Dispose();
         ForgetMux(session);
         DropQuick(session);
@@ -2194,6 +2195,7 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
         WatchPluginLines(session);
         WatchSnippets(session);
         session.Files.FileOpened += OnFileOpened;
+        session.Files.Uploaded += OnUploaded;
         session.Files.Transfers = Transfers;
         session.Files.ShowHidden = ShowHiddenFiles;
         session.Files.ShowTree = ShowDirectoryTree;

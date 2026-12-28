@@ -212,6 +212,12 @@ public sealed class TransferCenterViewModel : IDisposable
     /// <summary>Die Liste wurde mit der Warteschlange abgeglichen – auch der Stand der einzelnen Zeilen.</summary>
     public event Action? Synced;
 
+    /// <summary>
+    /// Neue Uploads stehen in der Liste; genannt wird die oberste ihrer Zeilen. Die Liste blättert dorthin. Mehrere Dateien auf
+    /// einmal melden sich auf dem Thread der Oberfläche einzeln, eine nach der anderen – wer blättert, merkt sich die erste.
+    /// </summary>
+    public event Action<TransferItemViewModel>? UploadsAdded;
+
     public ObservableCollection<TransferItemViewModel> Items { get; } = [];
 
     /// <summary>Die Löschvorgänge: eine Zeile je Vorgang, über den Transfers. Nur im Speicher – nicht in <c>transfers.json</c>.</summary>
@@ -301,6 +307,7 @@ public sealed class TransferCenterViewModel : IDisposable
     private void Sync()
     {
         var current = _queue.Items;
+        HashSet<string> added = [];
         for (var i = Items.Count - 1; i >= 0; i--)
         {
             if (!current.Any(item => item.Id == Items[i].Id))
@@ -315,6 +322,7 @@ public sealed class TransferCenterViewModel : IDisposable
             if (existing is null)
             {
                 Items.Add(new TransferItemViewModel(item, _time));
+                added.Add(item.Id);
             }
             else
             {
@@ -366,6 +374,10 @@ public sealed class TransferCenterViewModel : IDisposable
         Overall = Sum(current);
         Badge.Update(current, Items, Overall, Deletions);
         Synced?.Invoke();
+        if (Items.FirstOrDefault(row => row.IsUpload && added.Contains(row.Id)) is { } first)
+        {
+            UploadsAdded?.Invoke(first);
+        }
     }
 
     // Ein Löschvorgang meldet sich: Die Transfers sind dieselben, nur Pille und Knöpfe sehen neu hin.

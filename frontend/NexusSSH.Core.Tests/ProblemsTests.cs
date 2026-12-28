@@ -80,6 +80,35 @@ public sealed class ProblemsTests
         Assert.Empty(shell.Problems);
     }
 
+    // Wer hochlädt, sieht die Transfers – wenn der Bereich offen ist; ein geschlossener bleibt zu.
+    [Fact]
+    public void An_upload_from_the_browser_brings_the_transfers_forward()
+    {
+        var (shell, transport) = Create();
+        var session = shell.OpenSession(shell.Profiles[0]);
+        session.Start();
+        transport.Raise("""{"event":"session.state","session":1,"state":"connected","home":"/home/ubuntu"}""");
+        List<UiRequest> asked = [];
+        shell.UiRequested += asked.Add;
+
+        (shell.IsBottomPanelVisible, shell.BottomTab) = (false, BottomTab.Output);
+        session.Files.Upload([LocalPath.Of("data", "a.txt")]);
+        Assert.False(shell.IsBottomPanelVisible);
+        Assert.Empty(asked);
+
+        shell.IsBottomPanelVisible = true;
+        session.Files.Upload([]);
+        Assert.Empty(asked);
+
+        session.Files.Upload([LocalPath.Of("data", "c.txt"), LocalPath.Of("data", "d.txt")]);
+        Assert.Equal([UiRequest.ShowTransfers], asked);
+
+        // Steht der Reiter schon vorn, gibt es nichts umzuschalten.
+        shell.BottomTab = BottomTab.Transfers;
+        session.Files.Upload([LocalPath.Of("data", "e.txt")]);
+        Assert.Single(asked);
+    }
+
     [Fact]
     public void A_failed_transfer_is_a_problem_once()
     {

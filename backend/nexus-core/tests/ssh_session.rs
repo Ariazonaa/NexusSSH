@@ -774,3 +774,54 @@ fn a_server_that_never_stops_asking_is_left() {
     assert_eq!(fixture.recorder.state("closed")["reason"], "auth_failed");
     assert_eq!(fixture.recorder.all("prompt.secret").len(), 10);
 }
+
+#[test]
+fn a_server_cannot_push_channels_nobody_asked_for() {
+    let fixture = Fixture::new(with_password());
+    let profile = fixture.profile(json!({}));
+    fixture.secrets.set(&password_key(&profile), "demo", "geheim").unwrap();
+    fixture.open(1, &profile);
+    fixture.trust_host_key();
+    fixture.recorder.output(1, "$ ");
+
+    // Jeder angenommene Kanal läge im Speicher, bis die Verbindung endet (GHSA-m769-ww2m-fh88).
+    for kind in ["session", "direct", "socket", "forwarded-socket"] {
+        assert!(fixture.core.write(1, format!("push {kind}\r").as_bytes()));
+        let answer = fixture.recorder.output(1, "\r\n$ ");
+        assert!(answer.contains("push: refused"), "{kind}: {answer}");
+    }
+}
+
+#[test]
+fn new_keys_in_the_middle_of_a_flood_change_nothing_and_ask_nothing() {
+    let fixture = Fixture::new(Options {
+        rekey_after: Some(256 * 1024),
+        ..with_password()
+    });
+    let profile = fixture.profile(json!({}));
+    fixture.secrets.set(&password_key(&profile), "demo", "geheim").unwrap();
+    fixture.ok(json!({
+        "op": "session.open", "session": 1, "profile_id": profile, "cols": 80, "rows": 24, "trace": true,
+    }));
+    fixture.trust_host_key();
+    fixture.recorder.output(1, "$ ");
+
+    assert!(fixture.core.write(1, b"flood 30000\r"));
+    let output = fixture.recorder.output(1, "\r\n$ ");
+    for line in [1, 15_000, 30_000] {
+        assert!(output.contains(&format!("flood {line:08} ")), "line {line} is missing");
+    }
+    assert_eq!(output.matches("flood 0").count(), 30_000);
+
+    // Der Host-Schlüssel blieb derselbe: keine zweite Frage, und die Shell lebt.
+    let exchanges = fixture
+        .recorder
+        .all("session.trace")
+        .iter()
+        .filter(|event| event["text"].as_str().unwrap().contains("key exchange "))
+        .count();
+    assert!(exchanges > 2, "{exchanges} key exchanges");
+    assert_eq!(fixture.recorder.all("prompt.host_key").len(), 1);
+    assert!(fixture.core.write(1, b"echo lebt\r"));
+    assert!(fixture.recorder.output(1, "\r\n$ ").contains("\r\nlebt\r\n"));
+}

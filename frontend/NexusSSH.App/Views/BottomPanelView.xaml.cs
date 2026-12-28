@@ -26,6 +26,21 @@ public sealed partial class BottomPanelView : UserControl
         Shell.Problems.CollectionChanged += (_, _) => ShowProblems();
         Shell.History.CollectionChanged += (_, _) => ShowHistory();
         Shell.Transfers.Synced += ShowTransferButtons;
+        Shell.Transfers.UploadsAdded += first =>
+        {
+            if (!_collectingUploads)
+            {
+                (_newUpload, _collectingUploads) = (first, true);
+                ShowNewUpload();
+            }
+        };
+        Shell.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ShellViewModel.IsBottomPanelVisible) or nameof(ShellViewModel.ShowsBottom))
+            {
+                ShowNewUpload();
+            }
+        };
         Shell.Follow.LinesChanged += ShowFollowed;
         Shell.Follow.PropertyChanged += (_, e) =>
         {
@@ -129,6 +144,40 @@ public sealed partial class BottomPanelView : UserControl
         AutomationProperties.SetName(ClearButton, label);
         ToolTipService.SetToolTip(ClearButton, label);
         ShowTransferButtons();
+        ShowNewUpload();
+    }
+
+    // Die oberste Zeile der neuen Uploads, solange die Liste noch nicht dorthin geblättert hat.
+    private TransferItemViewModel? _newUpload;
+
+    // Mehrere Dateien auf einmal melden sich einzeln, bevor die Schleife weiterläuft: Es gilt die erste.
+    private bool _collectingUploads;
+
+    // Blättert zu den neuen Uploads: die erste ihrer Zeilen nach oben, die übrigen darunter. Sind die Transfers gerade nicht zu
+    // sehen, wartet das, bis sie es sind – der Reiter wechselt dafür nicht von selbst. Später in der Schleife: Neue Zeilen und
+    // ein eben eingeblendeter Bereich sind dann ausgemessen.
+    private void ShowNewUpload()
+    {
+        if (_newUpload is null)
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            _collectingUploads = false;
+            if (_newUpload is not { } first || !Shell.ShowsBottom || Tabs.SelectedItem != TransfersTab)
+            {
+                return;
+            }
+
+            _newUpload = null;
+            if (Shell.Transfers.Items.Contains(first))
+            {
+                TransfersList.UpdateLayout();
+                TransfersList.ScrollIntoView(first, ScrollIntoViewAlignment.Leading);
+            }
+        });
     }
 
     // „Alle anhalten“ und „Alle fortsetzen“ stehen nur da, wenn es dafür etwas gibt.

@@ -3,13 +3,19 @@ resolver = "3"
 members = ["nexus-core", "nexus-testserver", "mosh-client", "plugin-sdk", "plugin-example"]
 
 [workspace.package]
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 publish = false
 
 [workspace.dependencies]
-# ring statt aws-lc-rs: baut unter Windows ohne NASM/CMake.
-russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+# ring statt aws-lc-rs: baut unter Windows ohne NASM/CMake. Seit 0.66 steckt jedes Verfahren in einem eigenen Feature;
+# ohne diese Liste blieben nur Ed25519, Curve25519 und ChaCha20. Bewusst nicht dabei: 3DES, DSA, sntrup und ML-DSA.
+russh = { version = "0.67.1", default-features = false, features = [
+    "ring", "flate2",
+    "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm",
+    "kex-dh", "kex-ecdh", "kex-mlkem",
+    "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1",
+] }
 russh-sftp = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -59,6 +59,17 @@ public sealed partial class ShellViewModel
         }
     }
 
+    // Wer etwas hochlädt, will sehen, wie es läuft: Ist der untere Bereich offen, kommt der Reiter „Transfers“ nach vorn (die Liste
+    // blättert selbst, `TransferCenterViewModel.UploadsAdded`). Ein geschlossener Bereich bleibt zu. Nur was über den Dateibrowser
+    // hinaufgeht – Speichern aus dem Editor und Abgleich reißen niemanden aus dem Reiter, den er liest.
+    private void OnUploaded()
+    {
+        if (ShowsBottom && BottomTab != BottomTab.Transfers)
+        {
+            ShowTransfers();
+        }
+    }
+
     /// <summary>„Probleme n“: wie <see cref="ToggleTransfers"/>, für die Probleme.</summary>
     public void ToggleProblems()
     {

@@ -1279,6 +1279,8 @@ fn server_name(profile: &Profile) -> String {
 /// kann zweierlei daran ändern:
 ///
 /// - **Komprimierung** stellt `zlib` nach vorn (sonst steht „keine“ vorn) – für langsame Leitungen.
+/// - **DH mit den Gruppen 16 und 18** steht immer am Ende: russh bietet sie seit 0.67 nicht mehr von selbst an, weil sie
+///   einen Server viel Rechenzeit kosten. Schwach sind sie nicht, und mancher gehärtete Server kann sonst nichts davon.
 /// - **Ältere Verfahren** hängt hinten an, was alte Geräte noch sprechen und heute als schwach gilt (SHA-1 im
 ///   Schlüsselaustausch und im MAC, CBC, 3DES, die NIST-Kurven). Hinten, damit ein Server, der Besseres kann, auch
 ///   Besseres bekommt. Nie von selbst: Der Schalter steht im Profil und warnt dort.
@@ -1286,23 +1288,25 @@ pub(crate) fn preferred(profile: &Profile) -> russh::Preferred {
     use russh::{cipher, compression, kex, mac};
 
     let mut preferred = russh::Preferred::DEFAULT;
+
+    // Die Erweiterungen am Ende der Liste sind keine Verfahren, sondern Merker – sie bleiben hinten.
+    let is_marker = |name: &kex::Name| {
+        [
+            kex::EXTENSION_SUPPORT_AS_CLIENT,
+            kex::EXTENSION_SUPPORT_AS_SERVER,
+            kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+            kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+        ]
+        .contains(name)
+    };
+    let (markers, mut exchange): (Vec<kex::Name>, Vec<kex::Name>) = preferred.kex.iter().copied().partition(is_marker);
+    exchange.extend([kex::DH_G16_SHA512, kex::DH_G18_SHA512]);
+
     if profile.compression {
         preferred.compression = vec![compression::ZLIB_LEGACY, compression::ZLIB, compression::NONE].into();
     }
 
     if profile.legacy_algorithms {
-        // Die Erweiterungen am Ende der Liste sind keine Verfahren, sondern Merker – sie bleiben hinten.
-        let is_marker = |name: &kex::Name| {
-            [
-                kex::EXTENSION_SUPPORT_AS_CLIENT,
-                kex::EXTENSION_SUPPORT_AS_SERVER,
-                kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
-                kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
-            ]
-            .contains(name)
-        };
-        let (markers, mut exchange): (Vec<kex::Name>, Vec<kex::Name>) =
-            preferred.kex.iter().copied().partition(is_marker);
         exchange.extend([
             kex::ECDH_SHA2_NISTP256,
             kex::ECDH_SHA2_NISTP384,
@@ -1311,8 +1315,6 @@ pub(crate) fn preferred(profile: &Profile) -> russh::Preferred {
             kex::DH_G14_SHA1,
             kex::DH_G1_SHA1,
         ]);
-        exchange.extend(markers);
-        preferred.kex = exchange.into();
 
         let mut ciphers = preferred.cipher.to_vec();
         ciphers.extend([
@@ -1328,6 +1330,8 @@ pub(crate) fn preferred(profile: &Profile) -> russh::Preferred {
         preferred.mac = macs.into();
     }
 
+    exchange.extend(markers);
+    preferred.kex = exchange.into();
     preferred
 }
 
@@ -1362,14 +1366,13 @@ where
     }
 
     let (keepalive_interval, keepalive_max) = shared.keepalive(profile);
-    let config = Arc::new(client::Config {
-        client_id: SshId::Standard(concat!("SSH-2.0-NexusSSH_", env!("CARGO_PKG_VERSION")).into()),
-        // Hält die Verbindung durch NAT und Firewalls offen und bemerkt einen stillen Abriss.
-        keepalive_interval,
-        keepalive_max,
-        preferred,
-        ..Default::default()
-    });
+    let mut config = client::Config::default();
+    config.client_id = SshId::Standard(concat!("SSH-2.0-NexusSSH_", env!("CARGO_PKG_VERSION")).into());
+    // Hält die Verbindung durch NAT und Firewalls offen und bemerkt einen stillen Abriss.
+    config.keepalive_interval = keepalive_interval;
+    config.keepalive_max = keepalive_max;
+    config.preferred = preferred;
+    let config = Arc::new(config);
 
     shared.trace(session, || match keepalive_interval {
         Some(every) => format!(
@@ -1467,12 +1470,13 @@ impl client::Handler for Client {
         self.shared.trace(self.session, || {
             let software = String::from_utf8_lossy(session.remote_sshid());
             format!(
-                "{}: server is {}; key exchange {}, host key {}, cipher {}, mac {} / {}, compression {:?} / {:?}",
+                "{}: server is {}; key exchange {}, host key {}, cipher {} / {}, mac {} / {}, compression {:?} / {:?}",
                 self.host,
                 printable(software.trim()),
                 names.kex.as_ref(),
                 names.key.as_str(),
-                names.cipher.as_ref(),
+                names.client_cipher.as_ref(),
+                names.server_cipher.as_ref(),
                 names.client_mac.as_ref(),
                 names.server_mac.as_ref(),
                 names.client_compression,
@@ -2477,10 +2481,56 @@ mod preferred_tests {
     #[test]
     fn the_default_offers_nothing_weak_and_no_compression_first() {
         let preferred = preferred(&Profile::default());
-        assert_eq!(preferred.kex, russh::Preferred::DEFAULT.kex);
+        for weak in [russh::kex::DH_GEX_SHA1, russh::kex::DH_G14_SHA1, russh::kex::DH_G1_SHA1] {
+            assert!(!preferred.kex.contains(&weak), "{weak:?}");
+        }
         assert_eq!(preferred.cipher, russh::Preferred::DEFAULT.cipher);
         assert_eq!(preferred.mac, russh::Preferred::DEFAULT.mac);
         assert_eq!(preferred.compression.first(), Some(&russh::compression::NONE));
+    }
+
+    /// Was die Features in `Cargo.toml` einschalten: Fehlte eines, bliebe es beim Bauen still.
+    #[test]
+    fn the_default_offers_all_that_is_still_safe() {
+        let preferred = preferred(&Profile::default());
+        let exchange: Vec<&str> = preferred.kex.iter().map(AsRef::as_ref).collect();
+        assert_eq!(
+            exchange[..8],
+            [
+                "mlkem768x25519-sha256",
+                "curve25519-sha256",
+                "curve25519-sha256@libssh.org",
+                "diffie-hellman-group-exchange-sha256",
+                "diffie-hellman-group14-sha256",
+                "diffie-hellman-group16-sha512",
+                "diffie-hellman-group18-sha512",
+                "ext-info-c",
+            ]
+        );
+        let ciphers: Vec<&str> = preferred.cipher.iter().map(AsRef::as_ref).collect();
+        assert_eq!(
+            ciphers,
+            [
+                "chacha20-poly1305@openssh.com",
+                "aes256-gcm@openssh.com",
+                "aes256-ctr",
+                "aes192-ctr",
+                "aes128-ctr",
+            ]
+        );
+        let keys: Vec<String> = preferred.key.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            keys,
+            [
+                "ssh-ed25519",
+                "ecdsa-sha2-nistp256",
+                "ecdsa-sha2-nistp384",
+                "ecdsa-sha2-nistp521",
+                "rsa-sha2-512",
+                "rsa-sha2-256",
+                "ssh-rsa",
+            ]
+        );
     }
 
     #[test]
@@ -2511,7 +2561,7 @@ mod preferred_tests {
 
         // Die Merker für Erweiterungen bleiben am Ende, sonst gälten sie als Verfahren.
         assert_eq!(preferred.kex.last(), safe.kex.last());
-        assert_eq!(preferred.kex.len(), safe.kex.len() + 6);
+        assert_eq!(preferred.kex.len(), safe.kex.len() + 8);
     }
 }
 

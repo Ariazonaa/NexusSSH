@@ -10,6 +10,7 @@
 
 use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hmac::{Hmac, KeyInit, Mac};
+use russh::keys::ssh_encoding::Encode;
 use russh::keys::ssh_key::private::KeypairData;
 use russh::keys::ssh_key::{Mpint, PrivateKey, PublicKey};
 use sha2::Sha256;
@@ -120,8 +121,9 @@ pub(crate) fn header(text: &str) -> Option<Header> {
 }
 
 /// Liest einen Ed25519-Schlüssel aus einer `.ppk`-Datei (Fassung 2 und 3) – der Weg für die Dateien, an denen
-/// die Bibliothek scheitert: Sie liest die 32 Bytes des privaten Teils als Zahl und lehnt ab, was als Zahl nicht
-/// in kürzester Form dasteht (eine Null vorn, danach ein Byte unter 0x80 – einer von gut 500 Schlüsseln).
+/// die Bibliothek scheiterte: Bis ssh-key 0.7.0-rc.12 las sie die 32 Bytes des privaten Teils als Zahl und lehnte ab,
+/// was als Zahl nicht in kürzester Form dasteht (eine Null vorn, danach ein Byte unter 0x80 – einer von gut 500
+/// Schlüsseln). Seit 0.7.0 liest sie auch die; dieser Leser ist nur noch das Netz darunter.
 /// Geprüft wird wie dort: erst der Prüfwert über alle Teile, dann, ob der private Teil zum öffentlichen gehört.
 /// `None` bei allem, was nicht stimmt, auch bei einer falschen Passphrase.
 pub(crate) fn read_ed25519(text: &str, passphrase: Option<&str>) -> Option<PrivateKey> {
@@ -326,14 +328,16 @@ fn private_blob(data: &KeypairData) -> Option<Vec<u8>> {
         }
         KeypairData::Rsa(pair) => {
             let private = pair.private();
+            // `as_bytes` gibt seit ssh-encoding 0.4 den bloßen Betrag, ohne die Null vor einem gesetzten höchsten Bit –
+            // `encode` schreibt die Zahl so, wie das Protokoll (und PuTTY) sie will, samt Länge.
             for number in [private.d(), private.p(), private.q(), private.iqmp()] {
-                put(&mut blob, number.as_bytes());
+                number.encode(&mut blob).ok()?;
             }
         }
-        KeypairData::Ecdsa(pair) => put(
-            &mut blob,
-            Mpint::from_positive_bytes(pair.private_key_bytes()).as_bytes(),
-        ),
+        KeypairData::Ecdsa(pair) => {
+            let number = Mpint::from_bytes(pair.private_key_bytes()).ok()?;
+            number.encode(&mut blob).ok()?;
+        }
         _ => return None,
     }
 
@@ -490,11 +494,14 @@ mod tests {
             assert!(read_ed25519(&secret, None).is_none());
         }
 
-        // Genau diesen Fall liest die Bibliothek nicht – deshalb der eigene Leser.
+        // Diesen Fall las die Bibliothek bis ssh-key 0.7.0-rc.12 nicht – daher der eigene Leser. Heute kann sie es.
         let mut seed = [0x5a; 32];
         seed[..2].fill(0);
         let key = PrivateKey::new(KeypairData::Ed25519(Ed25519Keypair::from_seed(&seed)), "").unwrap();
-        assert!(PrivateKey::from_ppk(write(&key, None).unwrap(), None).is_err());
+        assert!(same(
+            &PrivateKey::from_ppk(write(&key, None).unwrap(), None).unwrap(),
+            &key
+        ));
     }
 
     #[test]

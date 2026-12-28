@@ -199,16 +199,14 @@ pub(crate) async fn run(profile: &Profile, host_keys: &HostKeys) -> Report {
         preferred.host_key_certificates = preferred.key.clone();
     }
 
-    let config = Arc::new(client::Config {
-        client_id: SshId::Standard(concat!("SSH-2.0-NexusSSH_", env!("CARGO_PKG_VERSION")).into()),
-        preferred,
-        ..Default::default()
-    });
+    let mut config = client::Config::default();
+    config.client_id = SshId::Standard(concat!("SSH-2.0-NexusSSH_", env!("CARGO_PKG_VERSION")).into());
+    config.preferred = preferred;
     let seen = Arc::new(Mutex::new(None));
     let looker = Looker {
         seen: Arc::clone(&seen),
     };
-    let mut handle = match timeout(patience, client::connect_stream(config, stream, looker)).await {
+    let mut handle = match timeout(patience, client::connect_stream(Arc::new(config), stream, looker)).await {
         Ok(Ok(handle)) => handle,
         Ok(Err(russh::Error::NoCommonAlgo { .. })) => {
             return report.failed("algorithms", "the server and NexusSSH share no algorithm");

@@ -713,10 +713,10 @@ mod tests {
         );
     }
 
-    /// Einer von gut 500 Ed25519-Schlüsseln beginnt so, dass die Bibliothek seine Datei von PuTTY ablehnt. Für die
-    /// Anmeldung und für alles hier gilt dann der eigene Leser.
+    /// Einer von gut 500 Ed25519-Schlüsseln beginnt so, dass die Bibliothek seine Datei von PuTTY früher ablehnte (bis
+    /// ssh-key 0.7.0-rc.12). Er muss lesbar bleiben, gleich wer ihn liest.
     #[test]
-    fn a_putty_file_the_library_refuses_is_still_read() {
+    fn a_putty_file_that_starts_with_zeros_is_read() {
         use russh::keys::ssh_key::private::{Ed25519Keypair, KeypairData};
 
         let ssh = directory("edge");
@@ -725,8 +725,6 @@ mod tests {
         let key = PrivateKey::new(KeypairData::Ed25519(Ed25519Keypair::from_seed(&seed)), "edge").unwrap();
         let path = ssh.join("edge.ppk");
         std::fs::write(&path, render(&key, Format::Ppk, Some("geheim")).unwrap().as_bytes()).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(russh::keys::decode_secret_key(&text, Some("geheim")).is_err());
 
         assert_eq!(key_of(&path, Some("geheim")).key_data(), key.key_data());
         assert!(load(&path, Some("falsch")).is_err());

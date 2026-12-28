@@ -113,6 +113,9 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
     /// <summary>Eine Datei wurde geöffnet (Doppelklick, Enter): dieser Browser, der Eintrag und sein voller Pfad.</summary>
     public event Action<SftpBrowserViewModel, RemoteEntry, string>? FileOpened;
 
+    /// <summary>Der Benutzer hat etwas hochgeladen (gezogen, eingefügt, ausgewählt) – es steht jetzt in der Warteschlange.</summary>
+    public event Action? Uploaded;
+
     /// <summary>Das Dateisystem der aktuellen Verbindung, z. B. für Transfers außerhalb der Liste.</summary>
     public IRemoteFileSystem? FileSystem => _files;
 
@@ -478,8 +481,11 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
         }
 
         var (directory, taken) = (FolderOf(at), TakenNames(at));
+        var any = false;
         foreach (var path in localPaths)
         {
+            any = true;
+
             // „Umbenennen“: Was es schon gibt, bleibt; das Neue kommt daneben, unter einem freien Namen.
             string? other = null;
             if (rule == ExistingRule.Rename && Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name && taken.Contains(name))
@@ -489,6 +495,11 @@ public sealed partial class SftpBrowserViewModel : ObservableObject
             }
 
             files.Upload(path, directory, other, rule.Keep(), exclude);
+        }
+
+        if (any)
+        {
+            Uploaded?.Invoke();
         }
     }
 

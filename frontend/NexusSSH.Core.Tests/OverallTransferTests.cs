@@ -30,6 +30,69 @@ public sealed class OverallTransferTests
         }
     }
 
+    // Danach blättert die Liste: nur für neue Uploads, nicht für Downloads und nicht, wenn sich eine Zeile bloß ändert.
+    [Fact]
+    public void Only_new_uploads_ask_the_list_to_show_them()
+    {
+        var (queue, center) = Empty();
+        using (queue)
+        using (center)
+        {
+            List<string> shown = [];
+            center.UploadsAdded += row =>
+            {
+                Assert.Contains(row, center.Items);
+                shown.Add(row.FileName);
+            };
+
+            queue.Add("down.bin", "web01", TransferDirection.Download, 100);
+            Assert.Empty(shown);
+
+            var up = queue.Add("up.bin", "web01", TransferDirection.Upload, 100);
+            queue.Complete(up);
+            Assert.Equal(["up.bin"], shown);
+
+            queue.Add("next.bin", "web01", TransferDirection.Upload, 100);
+            Assert.Equal(["up.bin", "next.bin"], shown);
+        }
+    }
+
+    // Mehrere Dateien auf einmal: Der Abgleich sieht alle zugleich und nennt die oberste.
+    [Fact]
+    public void Files_uploaded_together_are_shown_from_the_first()
+    {
+        using var queue = new MockTransferQueue();
+        queue.ClearFinished();
+        var later = new LaterDispatcher();
+        using var center = new TransferCenterViewModel(queue, later);
+        List<string> shown = [];
+        center.UploadsAdded += row => shown.Add(row.FileName);
+
+        foreach (var name in new[] { "a.txt", "b.txt", "c.txt" })
+        {
+            queue.Add(name, "web01", TransferDirection.Upload, 100);
+        }
+
+        later.Run();
+
+        Assert.Equal(["a.txt"], shown);
+    }
+
+    private sealed class LaterDispatcher : NexusSSH.Core.Services.IUiDispatcher
+    {
+        private readonly Queue<Action> _waiting = new();
+
+        public void Post(Action action) => _waiting.Enqueue(action);
+
+        public void Run()
+        {
+            while (_waiting.TryDequeue(out var action))
+            {
+                action();
+            }
+        }
+    }
+
     [Fact]
     public void The_share_counts_everything_since_the_last_idle_so_it_never_jumps_back()
     {

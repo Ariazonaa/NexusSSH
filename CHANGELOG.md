@@ -2,6 +2,16 @@
 
 Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES.md).
 
+## 0.8.2 – 2026-12-28
+
+- **Security:** the SSH library (russh 0.67.1) now also checks the host key when a running connection negotiates new keys, and
+  refuses channels a server opens without being asked
+- **Faster over long distances:** downloads and terminal output over a connection with 40 ms of delay ran about 1.7 times as
+  fast in our measurements
+- **Updated:** .NET runtime 10.0.16 with its security fixes, Windows App SDK 2.7.2, Avalonia 12.2.2 (Linux)
+- **Uploads come into view:** when you upload files, the bottom pane switches to "Transfers" and scrolls to the first of
+  them. If the pane is closed, it stays closed and scrolls there the next time you open it
+
 ## 0.8.1 – 2026-12-11
 
 - **Fixed (Windows):** "Update now" did nothing while an AI tool had the MCP server of NexusSSH (`nexusssh-mcp`) running: the
