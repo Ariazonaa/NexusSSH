@@ -67,9 +67,10 @@ public sealed class ToolsTests
         Assert.True(FocusIn(stage, topics));
         Assert.Equal(["Tabs", "Page"], stage.Window.PaneNames);
 
-        // Eine Sprachausgabe liest die ganze Zeile; was es unter Linux nicht Neues gibt, steht nicht als leerer Abschnitt da.
+        // Eine Sprachausgabe liest die ganze Zeile; „Was ist neu“ steht mit da.
         Assert.Equal(HelpContent.Topics(stage.Shell.Commands)[0].ToString(), AutomationProperties.GetName(topics.ContainerFromIndex(0)!));
-        Assert.False(stage.Shows("NewsList"));
+        Assert.True(stage.Shows("NewsList"));
+        Assert.Equal(HelpContent.WhatsNew().Count, stage.Find<ListBox>("NewsList", "HelpPage").ItemCount);
 
         stage.Key(Key.Escape);
         Assert.False(stage.Shell.IsHelpOpen);

@@ -113,3 +113,78 @@ function IsRelaunch: Boolean;
 begin
   Result := WizardSilent and (Pos('/RELAUNCH', Uppercase(GetCmdTail)) > 0);
 end;
+
+// Die MCP-Server aus diesem Ordner gleich beenden (KI-Programme starten je Sitzung einen, oft über zehn): Der Restart Manager
+// schickt ihnen Strg+C, und wer das von seinem Elternprozess her ignoriert, hält das Setup 30 s auf („Anwendungen werden
+// geschlossen …“), bevor er Zwang anwendet (2026-12-29 beim Update auf 0.8.3). Verloren geht nichts, sie halten keine Daten.
+// Läuft vor der Suche nach offenen Dateien; was hier nicht klappt, schließt der Restart Manager danach wie bisher.
+// Nicht über WMI: Das brauchte allein fast 4 s.
+type
+  TProcessEntry = record
+    Size: DWORD;
+    Usage: DWORD;
+    ProcessId: DWORD;
+    HeapId: UINT_PTR;
+    ModuleId: DWORD;
+    Threads: DWORD;
+    ParentId: DWORD;
+    Priority: Longint;
+    Flags: DWORD;
+    ExeFile: array[0..259] of Char;
+  end;
+
+function CreateToolhelp32Snapshot(Flags, ProcessId: DWORD): THandle; external 'CreateToolhelp32Snapshot@kernel32.dll stdcall';
+function Process32First(Snapshot: THandle; var Entry: TProcessEntry): BOOL; external 'Process32FirstW@kernel32.dll stdcall';
+function Process32Next(Snapshot: THandle; var Entry: TProcessEntry): BOOL; external 'Process32NextW@kernel32.dll stdcall';
+function OpenProcess(Access: DWORD; Inherit: BOOL; ProcessId: DWORD): THandle; external 'OpenProcess@kernel32.dll stdcall';
+function QueryFullProcessImageName(Process: THandle; Flags: DWORD; Name: String; var Size: DWORD): BOOL; external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function TerminateProcess(Process: THandle; ExitCode: UINT): BOOL; external 'TerminateProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD; external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+
+procedure StopIfOurs(ProcessId: DWORD; const Path: String);
+var
+  Process: THandle;
+  Name: String;
+  Size: DWORD;
+begin
+  // PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE
+  Process := OpenProcess($0001 or $1000 or $00100000, False, ProcessId);
+  if Process = 0 then
+    Exit;
+  Size := 1024;
+  SetLength(Name, Size);
+  if QueryFullProcessImageName(Process, 0, Name, Size) then
+    if CompareText(Copy(Name, 1, Size), Path) = 0 then
+      if TerminateProcess(Process, 0) then
+      begin
+        WaitForSingleObject(Process, 2000);
+        Log(Format('Stopped nexusssh-mcp (%d).', [ProcessId]));
+      end;
+  CloseHandle(Process);
+end;
+
+procedure StopMcpServers;
+var
+  Snapshot: THandle;
+  Entry: TProcessEntry;
+  Path: String;
+  More: Boolean;
+begin
+  Path := ExpandConstant('{app}\nexusssh-mcp.exe');
+  Snapshot := CreateToolhelp32Snapshot($00000002, 0); // TH32CS_SNAPPROCESS; scheitert es, findet Process32First nichts
+  Entry.Size := SizeOf(Entry);
+  More := Process32First(Snapshot, Entry);
+  while More do
+  begin
+    StopIfOurs(Entry.ProcessId, Path);
+    More := Process32Next(Snapshot, Entry);
+  end;
+  CloseHandle(Snapshot);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopMcpServers;
+  Result := '';
+end;

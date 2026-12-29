@@ -25,7 +25,6 @@ public sealed partial class PlatformTextsTests : IDisposable
         ["ThemeImportHint"] = "Windows Terminal ist der Name des Programms, dessen Dateien gelesen werden",
         ["SftpLinkDeniedWindows"] = "meint den Server, nicht diesen Rechner",
         ["UiZoomHint"] = "die eigene Skalierung gibt es unter Linux nicht; die Einstellung fehlt dort",
-        ["NewsExplorerDrop"] = "Ziehen hinaus gibt es unter Linux nicht; HelpContent.WhatsNew lässt es dort weg",
         ["LogCopiedFiles"] = "Dateien in der Zwischenablage sind virtuelle Dateien wie beim Ziehen hinaus; die gibt es unter Linux nicht",
         ["LogDropTooLong"] = "Ziehen hinaus gibt es unter Linux nicht",
         ["TerminalNeedsWebView"] = "die Laufzeit des Terminals unter Windows; unter Linux ist es eine andere",
@@ -191,12 +190,14 @@ public sealed partial class PlatformTextsTests : IDisposable
     {
         L.Init(AppLanguage.English, SystemKind.Windows);
         Assert.Contains(HelpContent.Topics([]), topic => topic.Text.Contains("from the list into Explorer", StringComparison.Ordinal));
-        Assert.Equal([L.Get("NewsExplorerDrop")], HelpContent.WhatsNew());
+        Assert.Contains(L.Get("NewsUpdateWait"), HelpContent.WhatsNew());
 
         foreach (var language in L.Languages)
         {
             L.Init(language, SystemKind.Linux);
             Assert.All(HelpContent.Topics([]), topic => Assert.DoesNotMatch(OfWindows(), topic.Text));
+            Assert.NotEmpty(HelpContent.WhatsNew());
+            Assert.DoesNotContain(L.Get("NewsUpdateWait"), HelpContent.WhatsNew());
             Assert.All(HelpContent.WhatsNew(), news => Assert.DoesNotMatch(OfWindows(), news));
             Assert.IsType<List<string>>(HelpContent.WhatsNew());
         }

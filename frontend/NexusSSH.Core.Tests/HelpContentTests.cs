@@ -44,25 +44,11 @@ public class HelpContentTests
         }
     }
 
-    // Wo „Was ist neu“ nichts nennt (unter Linux zurzeit), geht die Hilfe nach einem Update nicht auf; gemerkt wird die Version trotzdem.
+    // Rot nach jeder neuen Versionsnummer, mit Absicht: erst „Was ist neu“ (HelpContent.WhatsNew, vier Sprachen) mit dem Changelog
+    // abgleichen, dann NewsVersion nachziehen.
     [Fact]
-    public void Without_anything_new_an_update_only_remembers_the_version()
-    {
-        var shell = TestShell.Create(out _);
-        L.Init(AppLanguage.English, SystemKind.Linux);
-        try
-        {
-            Assert.Empty(HelpContent.WhatsNew());
-            Assert.False(shell.NoteVersion("0.21.0"));
-            Assert.False(shell.NoteVersion("0.22.0"));
-            Assert.False(shell.IsHelpOpen);
-            Assert.Equal("0.22.0", shell.Settings.LastSeenVersion);
-        }
-        finally
-        {
-            L.Init(AppLanguage.English);
-        }
-    }
+    public void What_is_new_was_looked_through_for_this_version()
+        => Assert.Equal(HelpContent.NewsVersion, typeof(HelpContent).Assembly.GetName().Version!.ToString(3));
 
     [Fact]
     public void Help_and_settings_are_never_open_together()

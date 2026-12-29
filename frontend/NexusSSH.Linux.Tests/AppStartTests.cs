@@ -373,9 +373,7 @@ public sealed class AppStartTests : IDisposable
 
         var greeted = !demo && !selfTest;
 
-        // Die Hilfe geht nur auf, wenn es auf diesem System etwas Neues gibt – unter Linux nichts, unter Windows (dort laufen diese
-        // Tests auch) etwas. Die Texte folgen L.Platform, also dem Rechner des Tests.
-        Assert.Equal(greeted && HelpContent.WhatsNew().Count > 0, shell.IsHelpOpen);
+        Assert.Equal(greeted, shell.IsHelpOpen);
         Assert.Equal(greeted, shell.HasUpdate);
         Assert.Equal(greeted ? 1 : 0, asked);
         Assert.Equal(greeted ? typeof(AppStart).Assembly.GetName().Version!.ToString(3) : "0.0.1", start.Settings.LastSeenVersion);

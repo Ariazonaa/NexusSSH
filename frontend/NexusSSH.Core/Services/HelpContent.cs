@@ -91,10 +91,33 @@ public static class HelpContent
     }
 
     /// <summary>
-    /// Was die laufende Version neu kann – kurz, das Wichtigste zuerst; ohne das, was es auf diesem System nicht gibt.
+    /// Die Version, zu der <see cref="WhatsNew"/> zuletzt durchgesehen wurde. Mit jeder neuen Version nachziehen – ein Test
+    /// verlangt es, sonst bleibt die Liste stehen (von 0.6.0 bis 0.8.3 geschehen).
+    /// </summary>
+    internal const string NewsVersion = "0.8.4";
+
+    /// <summary>
+    /// Was die laufende Version (0.8 samt ihren Korrekturen, wie die Überschrift) neu kann – kurz, das Neueste zuerst; ohne das,
+    /// was es auf diesem System nicht gibt.
     /// </summary>
     public static IReadOnlyList<string> WhatsNew()
-        => BindableList.Of<string>(L.Platform == SystemKind.Windows ? [L.Get("NewsExplorerDrop")] : []);
+    {
+        var news = new List<string>();
+        if (L.Platform == SystemKind.Windows)
+        {
+            news.Add(L.Get("NewsUpdateWait")); // ein Update aus der App gibt es nur dort
+        }
+
+        news.AddRange([
+            L.Get("NewsUploadsShown"),
+            L.Get("NewsLongDistance"),
+            L.Get("NewsHostKeyRenewed"),
+            L.Get("NewsShellMarks"),
+            L.Get("NewsKeepTimes"),
+            L.Get("NewsScrollback"),
+        ]);
+        return news;
+    }
 
     /// <summary>
     /// Ob nach dem Start gezeigt wird, was neu ist: nur, wenn eine ältere Version dieser App hier schon gelaufen

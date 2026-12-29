@@ -80,6 +80,18 @@ problem() { echo "::error::$1"; failed=1; }
 # Was nur unter Last streut: mit --report-only ein Hinweis, sonst ein Fehler.
 loose() { if [ -n "$report" ]; then echo "::warning::$1 (nur berichtet)"; else problem "$1"; fi; }
 
+# Woran ein Prozess hängt, bevor er beendet wird: je Thread, worin er wartet; mit gdb auch die Stapel.
+stacks() {
+    echo "--- Threads"
+    for task in /proc/"$1"/task/*; do
+        echo "$(basename "$task") $(cat "$task/comm" 2> /dev/null) $(awk '/^State/ {print $2}' "$task/status" 2> /dev/null) $(cat "$task/wchan" 2> /dev/null)" || true
+    done
+    if command -v gdb > /dev/null; then
+        timeout 60 $([ "$(id -u)" = 0 ] || ! sudo -n true 2> /dev/null || echo sudo -n) \
+            gdb -q -batch -p "$1" -ex 'thread apply all bt 40' 2>&1 | grep -vE '^\[New LWP|^warning|debuginfod' | head -600 || true
+    fi
+}
+
 # Startet die App, wartet höchstens $1 Sekunden; nennt den Exit-Code und, was im Protokoll steht.
 run() {
     local patience=$1 code=0
@@ -90,6 +102,7 @@ run() {
     local started=$SECONDS
     while kill -0 "$app" 2> /dev/null && [ $((SECONDS - started)) -lt "$patience" ]; do sleep 0.5; done
     if kill -0 "$app" 2> /dev/null; then
+        stacks "$app"
         kill -KILL "$app" 2> /dev/null || true
         wait "$app" 2> /dev/null || true
         app=

@@ -71,7 +71,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb x11-utils dbus at-spi2-core libglib2.0-bin libfontconfig1 libx11-6 libice6 libsm6 fonts-dejavu-core
+            xvfb x11-utils gdb dbus at-spi2-core libglib2.0-bin libfontconfig1 libx11-6 libice6 libsm6 fonts-dejavu-core
           bash tools/start-test-linux.sh "$NexusArtifactsRoot/artifacts/bin/NexusSSH.Linux/debug/nexusssh"
       # Ausgeliefert wird ein Native-AOT-Build, und was dort bricht (eine Bindung, eine Liste, ein Dialog), zeigt erst das laufende
       # Programm: der Selbsttest, mit der Terminal-Seite in WebKitGTK und mit einer Verbindung zum Testserver. Gebaut wird, was

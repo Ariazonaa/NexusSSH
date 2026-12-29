@@ -2,6 +2,12 @@
 
 Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES.md).
 
+## 0.8.4 – 2026-12-29
+
+- **Fixed (Windows):** an update could sit at "Closing applications..." for 30 seconds while AI tools had the MCP server of
+  NexusSSH (`nexusssh-mcp`) running. The setup now ends it right away
+- **Fixed:** Help → "New in version …" still showed the news of 0.6.0; it now lists what is new in 0.8, on Linux too
+
 ## 0.8.3 – 2026-12-29
 
 - **Fixed (Linux):** on systems with FreeType 2.14 or later (Ubuntu 26.04, for example) the app crashed on its first start after a font
