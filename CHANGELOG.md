@@ -2,6 +2,11 @@
 
 Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES.md).
 
+## 0.8.3 – 2026-12-29
+
+- **Fixed (Linux):** on systems with FreeType 2.14 or later (Ubuntu 26.04, for example) the app crashed on its first start after a font
+  had been installed ("free(): invalid pointer"); the second start worked
+
 ## 0.8.2 – 2026-12-28
 
 - **Security:** the SSH library (russh 0.67.1) now also checks the host key when a running connection negotiates new keys, and

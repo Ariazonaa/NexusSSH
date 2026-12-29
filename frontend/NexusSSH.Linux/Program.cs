@@ -59,6 +59,9 @@ internal static class Program
             return 0;
         }
 
+        // Vor Avalonia und GTK: Beide lesen Schriften, und dabei kann das HarfBuzz des Systems dazukommen.
+        OwnHarfBuzz.Load(AppContext.BaseDirectory);
+
         // Bis die Plattform eingerichtet ist, bekommt Xlib eine leere Compose-Tabelle, wenn Avalonia ibus fragen wird (AvaloniaIme).
         using var compose = AvaloniaIme.QuietCompose(Environment.GetEnvironmentVariable);
         try

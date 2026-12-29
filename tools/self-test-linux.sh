@@ -46,6 +46,10 @@ trap cleanup EXIT
 # Nichts aus dem Konto, unter dem der Test läuft: eigene Daten, eigenes ~/.ssh, eigener Cache und eigene Einstellungen von GTK.
 mkdir -p "$work/data" "$work/ssh" "$work/cache" "$work/config" "$work/share"
 export NEXUSSSH_DATA_DIR=$work/data NEXUSSSH_SSH_DIR=$work/ssh XDG_CACHE_HOME=$work/cache XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/share
+# Eine Schrift, die noch in keinem Zwischenspeicher steht, als wäre sie eben installiert worden: fontconfig liest sie beim Start neu
+# ein, und FreeType ab 2.14 holt dafür das HarfBuzz des Systems dazu – daran stürzte die App ab (OwnHarfBuzz.cs).
+font=$(find /usr/share/fonts -name '*.ttf' 2> /dev/null | head -1 || true)
+[ -z "$font" ] || { mkdir -p "$work/share/fonts" && cp "$font" "$work/share/fonts/new.ttf"; }
 # Ohne Sitzungsbus suchte libdbus am üblichen Ort, und dort läge womöglich der des Benutzers.
 [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || export DBUS_SESSION_BUS_ADDRESS=unix:path=$work/no-bus
 
