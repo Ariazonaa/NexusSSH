@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace NexusSSH.Linux.Interop;
 
 /// <summary>
@@ -20,8 +22,17 @@ internal static class Wayland
     /// <summary>
     /// Gleich nach dem Start: GTK nebenher starten (wie es die Terminal-Seite und der Dateidialog ohnehin tun; es geschieht nur einmal)
     /// und danach die Anzeige zurücksetzen. Später liest GTK sie nicht mehr.
+    /// <para>
+    /// WebKit wird vorher fertig geladen, auf diesem Thread: Sein libsoup ruft beim Laden <c>g_module_open</c> und hält dabei die Sperre
+    /// des Laders; GTK ruft beim Start dasselbe und nimmt die beiden Sperren andersherum. Lud die erste Terminal-Seite WebKit, während
+    /// GTK startete, hing die App manchmal für immer (0.8.0 bis 0.8.3). <c>tools/start-race-linux.sh</c> stellt es nach.
+    /// </para>
     /// </summary>
-    public static Task SettleAsync() => SettleAsync(() => Avalonia.X11.Interop.GtkInteropHelper.RunOnGlibThread(() => 0), Display);
+    public static Task SettleAsync()
+    {
+        _ = NativeLibrary.TryLoad(Gtk.LibWebKit, out _); // fehlt es, sagt es die Terminal-Seite (WebKitInstall)
+        return SettleAsync(() => Avalonia.X11.Interop.GtkInteropHelper.RunOnGlibThread(() => 0), Display);
+    }
 
     /// <param name="startGtk">Startet GTK; die Tests stellen es nach.</param>
     /// <param name="display">Was vorher dastand; <c>null</c>: nichts.</param>

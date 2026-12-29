@@ -6,6 +6,7 @@ Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES
 
 - **Fixed (Windows):** an update could sit at "Closing applications..." for 30 seconds while AI tools had the MCP server of
   NexusSSH (`nexusssh-mcp`) running. The setup now ends it right away
+- **Fixed (Linux):** the app could now and then freeze for good while starting, before the terminal appeared (since 0.8.0)
 - **Fixed:** Help → "New in version …" still showed the news of 0.6.0; it now lists what is new in 0.8, on Linux too
 
 ## 0.8.3 – 2026-12-29

@@ -89,6 +89,7 @@ jobs:
           cargo build -p nexus-testserver --locked --manifest-path backend/Cargo.toml --target-dir "$NexusArtifactsRoot/cargo"
           bash tools/self-test-linux.sh --report-only --test-server "$NexusArtifactsRoot/cargo/debug/nexus-testserver" \
             "$NexusArtifactsRoot/publish/linux-x64/nexusssh"
+          bash tools/start-race-linux.sh "$NexusArtifactsRoot/publish/linux-x64/nexusssh"
       - name: Pakete und Rauchtest (Linux)
         timeout-minutes: 15
         run: |
