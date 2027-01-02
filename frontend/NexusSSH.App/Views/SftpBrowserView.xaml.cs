@@ -204,10 +204,24 @@ public sealed partial class SftpBrowserView : UserControl
             _watched.PropertyChanged += OnFilesPropertyChanged;
         }
 
+        if (_watchedSession is not null)
+        {
+            _watchedSession.PropertyChanged -= OnSessionPropertyChanged;
+        }
+
+        _watchedSession = Shell.ActiveSession;
+        if (_watchedSession is not null)
+        {
+            _watchedSession.PropertyChanged += OnSessionPropertyChanged;
+        }
+
         MarkCurrentNode();
         ShowFilter();
         ShowPath();
+        MarkTerminalFolder();
     }
+
+    private SessionViewModel? _watchedSession;
 
     private void OnFilesPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -223,6 +237,7 @@ public sealed partial class SftpBrowserView : UserControl
 
             case nameof(SftpBrowserViewModel.CurrentPath):
                 ShowPath();
+                MarkTerminalFolder();
                 break;
         }
     }
@@ -978,7 +993,60 @@ public sealed partial class SftpBrowserView : UserControl
         => Ui.ApplyColumnWidth(EntryList, drag.Column, drag.Width);
 
     private void OnRowChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
-        => Ui.ApplyColumnsToRow(args.ItemContainer, Shell.RemoteColumns);
+    {
+        Ui.ApplyColumnsToRow(args.ItemContainer, Shell.RemoteColumns);
+        if (!args.InRecycleQueue)
+        {
+            MarkTerminalFolder(args.ItemContainer, args.Item as RemoteEntry);
+        }
+    }
+
+    // --- Wo das Terminal steht ---
+
+    // Der Ordner, in dem die Shell steht, ist fett und in der Akzentfarbe (SessionViewModel.IsTerminalFolder). Jede Zeile
+    // fragt beim Entstehen und Wiederverwenden; wechselt die Shell oder die Liste den Ordner, ziehen die gebauten nach.
+    private void MarkTerminalFolder()
+    {
+        if (EntryList.ItemsPanelRoot is { } panel)
+        {
+            foreach (var row in panel.Children.OfType<ListViewItem>())
+            {
+                MarkTerminalFolder(row, EntryList.ItemFromContainer(row) as RemoteEntry);
+            }
+        }
+    }
+
+    private void MarkTerminalFolder(DependencyObject container, RemoteEntry? entry)
+    {
+        if (container is not ListViewItem { ContentTemplateRoot: Grid cells } row
+            || cells.Children.OfType<TextBlock>().FirstOrDefault(text => text.Tag is "name") is not { } name)
+        {
+            return;
+        }
+
+        if (entry is not null && Shell.ActiveSession?.IsTerminalFolder(entry) == true)
+        {
+            name.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
+            name.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+            ToolTipService.SetToolTip(name, L.Get("SftpTerminalHere"));
+            AutomationProperties.SetHelpText(row, L.Get("SftpTerminalHere"));
+        }
+        else
+        {
+            name.ClearValue(TextBlock.FontWeightProperty);
+            name.ClearValue(TextBlock.ForegroundProperty);
+            name.ClearValue(ToolTipService.ToolTipProperty);
+            row.ClearValue(AutomationProperties.HelpTextProperty);
+        }
+    }
+
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SessionViewModel.ShellDirectory))
+        {
+            MarkTerminalFolder();
+        }
+    }
 
     // --- Pfad kopieren, im Terminal öffnen ---
 

@@ -141,4 +141,18 @@ public sealed class ShellIntegrationTests : IDisposable
             Assert.Equal(4, texts.Distinct().Count());
         }
     }
+
+    /// <summary>
+    /// Die Zeile für „Terminal-Ordner folgen“ ergänzt PROMPT_COMMAND: Ersetzte sie es, verlöre Oh My Bash seine Eingabeaufforderung.
+    /// </summary>
+    [Fact]
+    public void The_line_that_reports_the_folder_keeps_what_the_prompt_command_was()
+    {
+        Assert.EndsWith("""PROMPT_COMMAND="_nx_cwd${PROMPT_COMMAND:+;$PROMPT_COMMAND}" """.TrimEnd(), HelpContent.FollowLines, StringComparison.Ordinal);
+        Assert.Contains("local s=$?;", HelpContent.FollowLines, StringComparison.Ordinal);
+        Assert.Contains("${PWD//%/%25}", HelpContent.FollowLines, StringComparison.Ordinal);
+
+        var topic = Assert.Single(HelpContent.Topics([]), topic => topic.Title == L.Get("SftpFollowShell"));
+        Assert.EndsWith(HelpContent.FollowLines, topic.Text, StringComparison.Ordinal);
+    }
 }

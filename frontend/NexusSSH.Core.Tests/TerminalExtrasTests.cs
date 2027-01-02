@@ -197,6 +197,29 @@ public sealed class TerminalExtrasTests
         Assert.Equal(other, second.Files.CurrentPath);
     }
 
+    [Fact]
+    public void The_list_marks_the_folder_the_terminal_is_in_and_no_other()
+    {
+        var shell = TestShell.Create(out _);
+        var session = shell.OpenSession(shell.Profiles[0]);
+        session.Start();
+        var folder = new RemoteEntry("scripts", true, 0, default);
+        var here = RemotePath.Combine(session.Files.CurrentPath, "scripts");
+
+        // Solange die Shell nichts meldet, weiß niemand, wo sie steht.
+        Assert.False(session.IsTerminalFolder(folder));
+
+        shell.OnTerminalDirectory(session, here);
+        Assert.False(session.FollowsShell);
+        Assert.True(session.IsTerminalFolder(folder));
+        Assert.False(session.IsTerminalFolder(folder with { Name = "script" }));
+        Assert.False(session.IsTerminalFolder(folder with { IsDirectory = false }));
+
+        // Darunter ist nicht darin.
+        shell.OnTerminalDirectory(session, here + "/tief");
+        Assert.False(session.IsTerminalFolder(folder));
+    }
+
     private sealed class FakeMonitor : IServerMonitor
     {
         public ServerStats? Current { get; private set; }

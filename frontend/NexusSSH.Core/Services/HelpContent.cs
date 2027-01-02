@@ -4,7 +4,8 @@ using NexusSSH.Core.ViewModels;
 namespace NexusSSH.Core.Services;
 
 /// <summary>Ein Handgriff auf der Hilfe-Seite: worum es geht und wie es geht.</summary>
-public sealed record HelpTopic(string Title, string Text)
+/// <param name="CopyLine">Eine Zeile aus dem Text, die der Benutzer braucht, für „Zeile kopieren“; <c>null</c>: kein Knopf.</param>
+public sealed record HelpTopic(string Title, string Text, string? CopyLine = null)
 {
     /// <summary>Titel und Text – Listen lesen das Screenreadern als Bezeichnung der Zeile vor.</summary>
     public override string ToString() => $"{Title}: {Text}";
@@ -40,6 +41,17 @@ public static class HelpContent
         _nx_preexec() { print -n "\e]133;C\a" }; add-zsh-hook preexec _nx_preexec
         """;
 
+    /// <summary>
+    /// Was bash braucht, damit sie ihren Ordner meldet (OSC 7) – in jeder Sprache gleich. Sie ergänzt
+    /// <c>PROMPT_COMMAND</c>, statt es zu ersetzen: Oh My Bash baut darin seine Eingabeaufforderung, ersetzt wäre sie weg. Den
+    /// Rückgabewert des Befehls lässt sie stehen (viele Themen zeigen ihn), und ein <c>%</c> im Namen wird kodiert, weil
+    /// der Empfänger dekodiert. Geprüft mit bash 5.3 und Oh My Bash (font, agnoster, powerline), davor und danach (2027-01-02).
+    /// </summary>
+    public const string FollowLines =
+        """
+        _nx_cwd() { local s=$?; printf "\033]7;file://%s%s\033\\" "$HOSTNAME" "${PWD//%/%25}"; return $s; }; PROMPT_COMMAND="_nx_cwd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+        """;
+
     /// <summary>Die Handgriffe, in der Reihenfolge, in der man sie braucht.</summary>
     public static IReadOnlyList<HelpTopic> Topics(IReadOnlyList<ShellCommand> commands)
     {
@@ -55,7 +67,7 @@ public static class HelpContent
             new(L.Get("HelpFindTitle"), L.Get("HelpFindText", Keys("terminal.find"))),
             new(L.Get("HelpShellIntegrationTitle"), L.Get("HelpShellIntegrationText", Keys("terminal.previousCommand"), Keys("terminal.nextCommand")) + "\n\n" + ShellIntegrationLines),
             new(L.Get("HelpFilesTitle"), L.Get("HelpFilesText")),
-            new(L.Get("SftpFollowShell"), L.Get("SftpFollowHelpText")),
+            new(L.Get("SftpFollowShell"), L.Get("SftpFollowHelpText") + "\n" + FollowLines, FollowLines),
             new(L.Get("HelpTransfersTitle"), L.Get("HelpTransfersText")),
             new(L.Get("HelpTroubleTitle"), L.Get("HelpTroubleText")),
         ]);
@@ -94,7 +106,7 @@ public static class HelpContent
     /// Die Version, zu der <see cref="WhatsNew"/> zuletzt durchgesehen wurde. Mit jeder neuen Version nachziehen – ein Test
     /// verlangt es, sonst bleibt die Liste stehen (von 0.6.0 bis 0.8.3 geschehen).
     /// </summary>
-    internal const string NewsVersion = "0.8.4";
+    internal const string NewsVersion = "0.8.5";
 
     /// <summary>
     /// Was die laufende Version (0.8 samt ihren Korrekturen, wie die Überschrift) neu kann – kurz, das Neueste zuerst; ohne das,
@@ -109,6 +121,7 @@ public static class HelpContent
         }
 
         news.AddRange([
+            L.Get("NewsTerminalFolder"),
             L.Get("NewsUploadsShown"),
             L.Get("NewsLongDistance"),
             L.Get("NewsHostKeyRenewed"),

@@ -570,6 +570,7 @@
                                     Margin="8,0,0,0"
                                     VerticalAlignment="Center"
                                     FontSize="13"
+                                    Tag="name"
                                     TextTrimming="CharacterEllipsis"><Run Text="{x:Bind DisplayName}" /><Run Text="  " /><Run Foreground="{ThemeResource SecondaryTextBrush}" Text="{x:Bind LinkText}" /></TextBlock>
                                 <TextBlock
                                     Grid.Column="2"

@@ -19,7 +19,7 @@ internal static class OleClipboard
         nint proxy = 0;
         try
         {
-            proxy = Ole.InOtherThreads(new VirtualFileDataObject(files, ownWindow: 0), Ole.IID_IDataObject);
+            proxy = Ole.InOtherThreads(new VirtualFileDataObject(files), Ole.IID_IDataObject);
             if (Ole.OleSetClipboard(proxy) < 0)
             {
                 return false;

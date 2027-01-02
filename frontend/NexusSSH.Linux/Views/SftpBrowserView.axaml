@@ -234,6 +234,13 @@
                             Focusable="True"
                             ItemsSource="{Binding Entries}"
                             SelectionMode="Multiple">
+                            <ListBox.Styles>
+                                <!--  Der Ordner, in dem das Terminal steht (FileRow.Mark)  -->
+                                <Style Selector="TextBlock.here">
+                                    <Setter Property="FontWeight" Value="Bold" />
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                </Style>
+                            </ListBox.Styles>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="models:RemoteEntry">
                                     <views:FileRow ColumnDefinitions="18,*,0,0,0,0,0,0">

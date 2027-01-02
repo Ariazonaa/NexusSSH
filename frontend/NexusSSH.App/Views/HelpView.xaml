@@ -8,6 +8,7 @@
     x:Class="NexusSSH.App.Views.HelpView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:app="using:NexusSSH.App"
     xmlns:loc="using:NexusSSH.App.Localization"
     xmlns:services="using:NexusSSH.Core.Services"
     KeyDown="OnKeyDown">
@@ -106,6 +107,12 @@
                                         IsTextSelectionEnabled="True"
                                         Text="{x:Bind Text}"
                                         TextWrapping="Wrap" />
+                                    <Button
+                                        Margin="0,6,0,0"
+                                        Click="OnCopyLineClicked"
+                                        Content="{loc:Loc Key=HelpCopyLine}"
+                                        Tag="{x:Bind CopyLine}"
+                                        Visibility="{x:Bind app:Ui.VisibleIfText(CopyLine)}" />
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>

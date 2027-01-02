@@ -235,6 +235,7 @@ public sealed partial class SftpBrowserView : UserControl, IFileColumnsHost
         ShowFollow();
         ShowSelection();
         WatchTree();
+        FileRow.MarkAll(EntryList);
     }
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
@@ -242,6 +243,10 @@ public sealed partial class SftpBrowserView : UserControl, IFileColumnsHost
         if (e.PropertyName is nameof(SessionViewModel.FollowsShell) or nameof(SessionViewModel.CanFollowShell))
         {
             ShowFollow();
+        }
+        else if (e.PropertyName is nameof(SessionViewModel.ShellDirectory))
+        {
+            FileRow.MarkAll(EntryList);
         }
         else if (e.PropertyName is nameof(SessionViewModel.IsLinkLost))
         {
@@ -259,6 +264,7 @@ public sealed partial class SftpBrowserView : UserControl, IFileColumnsHost
 
             case nameof(SftpBrowserViewModel.CurrentPath):
                 ShowPath();
+                FileRow.MarkAll(EntryList);
                 break;
 
             case nameof(SftpBrowserViewModel.SelectedEntry) when _files?.SelectedEntry is { } entry && !EntryList.Selection.SelectedItems.Contains(entry):
@@ -267,6 +273,8 @@ public sealed partial class SftpBrowserView : UserControl, IFileColumnsHost
                 break;
         }
     }
+
+    bool IFileColumnsHost.IsTerminalFolder(object? entry) => entry is RemoteEntry remote && _session?.IsTerminalFolder(remote) == true;
 
     private void ShowAvailable()
     {

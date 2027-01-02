@@ -52,12 +52,19 @@ public sealed partial class HelpView : UserControl
         Fill();
         HelpCloseButton.Click += (_, _) => _shell.IsHelpOpen = false;
         SaveShortcutsButton.Click += (_, _) => _ = SaveShortcutsAsync();
+        TopicList.AddHandler(Button.ClickEvent, (_, e) =>
+        {
+            if (e.Source is Button { Tag: string line } button)
+            {
+                _ = CopyLineAsync(button, line);
+            }
+        });
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Bubble);
         _shell.PropertyChanged += OnShellChanged;
     }
 
     /// <summary>Legt die Zeilen in die Zwischenablage; die Tests merken sie sich.</summary>
-    internal Func<string, Task> SetClipboard { get; set; }
+    internal Func<string, Task<bool>> SetClipboard { get; set; }
 
     /// <summary>Wohin die Kürzel zum Drucken gespeichert werden; die Tests antworten selbst. <c>null</c>: abgebrochen.</summary>
     internal Func<string, Task<string?>> PickSave { get; set; }
@@ -122,6 +129,23 @@ public sealed partial class HelpView : UserControl
         if (TopLevel.GetTopLevel(this) is Window window && !WindowLock.IsLocked(window))
         {
             FocusList(ShortcutList);
+        }
+    }
+
+    // Der Knopf sagt selbst, dass es geschah – auch einer Sprachausgabe, denn er hat den Fokus.
+    private async Task CopyLineAsync(Button button, string line)
+    {
+        try
+        {
+            if (await SetClipboard(line))
+            {
+                button.Content = L.Get("HelpLineCopied");
+            }
+        }
+        catch (Exception error)
+        {
+            // Bewusst jede Ausnahme: Niemand wartet auf die Aufgabe, und eine Zwischenablage, die scheitert, soll die App nicht beenden.
+            _shell.Log(error.Message, LogSeverity.Warning);
         }
     }
 

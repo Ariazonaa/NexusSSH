@@ -31,8 +31,7 @@ internal static partial class OleDrag
     {
         var released = false;
         Ole.Prepare();
-        // Das Ziehen beginnt über dem eigenen Fenster.
-        var data = new VirtualFileDataObject(files, Ole.TopWindowUnderCursor(), marker) { IsDragging = true };
+        var data = new VirtualFileDataObject(files, marker) { IsDragging = true };
         nint proxy = 0;
         nint source = 0;
         var taken = false;

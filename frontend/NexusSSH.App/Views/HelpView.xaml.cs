@@ -72,6 +72,28 @@ public sealed partial class HelpView : UserControl
         }
     }
 
+    // Der Knopf sagt selbst, dass es geschah – auch einer Sprachausgabe, denn er hat den Fokus.
+    private void OnCopyLineClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string line } button)
+        {
+            return;
+        }
+
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(line);
+        try
+        {
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            button.Content = L.Get("HelpLineCopied");
+        }
+        catch (System.Runtime.InteropServices.COMException error)
+        {
+            // Die Zwischenablage gehört gerade einem anderen Programm.
+            App.WriteCrashLog(error);
+        }
+    }
+
     private void OnCloseClicked(object sender, RoutedEventArgs e) => Shell.IsHelpOpen = false;
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)

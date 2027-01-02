@@ -1,6 +1,8 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
+using NexusSSH.Core.Localization;
 using NexusSSH.Core.ViewModels;
 
 namespace NexusSSH.Linux.Views;
@@ -9,6 +11,9 @@ namespace NexusSSH.Linux.Views;
 internal interface IFileColumnsHost
 {
     FileColumns Columns { get; }
+
+    /// <summary>Ob in diesem Eintrag das Terminal steht (<see cref="SessionViewModel.IsTerminalFolder"/>); nur die Liste des Servers weiß das.</summary>
+    bool IsTerminalFolder(object? entry) => false;
 }
 
 /// <summary>
@@ -26,6 +31,43 @@ internal sealed class FileRow : Grid
         if (this.GetVisualAncestors().OfType<IFileColumnsHost>().FirstOrDefault() is { } host)
         {
             Apply(this, host.Columns);
+        }
+
+        Mark();
+    }
+
+    // Die Liste verwendet Zeilen wieder: Ein anderer Eintrag ist ein anderer Ordner.
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        Mark();
+    }
+
+    // Der Ordner, in dem das Terminal steht: fett, in der Akzentfarbe, mit Hinweis – auch für eine Sprachausgabe.
+    private void Mark()
+    {
+        if (this.GetVisualAncestors().OfType<IFileColumnsHost>().FirstOrDefault() is not { } host
+            || Children.OfType<TextBlock>().FirstOrDefault(text => GetColumn(text) == 1) is not { } name)
+        {
+            return;
+        }
+
+        var here = host.IsTerminalFolder(DataContext);
+        name.Classes.Set("here", here);
+        var tip = here ? L.Get("SftpTerminalHere") : null;
+        ToolTip.SetTip(name, tip);
+        if (this.FindAncestorOfType<ListBoxItem>() is { } row)
+        {
+            AutomationProperties.SetHelpText(row, tip);
+        }
+    }
+
+    /// <summary>Alle Zeilen, die gerade in der Liste stehen: Die Shell oder die Liste hat den Ordner gewechselt.</summary>
+    public static void MarkAll(Control list)
+    {
+        foreach (var row in list.GetVisualDescendants().OfType<FileRow>())
+        {
+            row.Mark();
         }
     }
 

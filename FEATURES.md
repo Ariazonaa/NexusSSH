@@ -1,6 +1,6 @@
 # Features
 
-What NexusSSH can do today – by area, not by date. As of version 0.8.4 (phase 3 including its remaining items,
+What NexusSSH can do today – by area, not by date. As of version 0.8.5 (phase 3 including its remaining items,
 packaging) plus the Linux edition (Avalonia + WebKitGTK 4.1 on x86_64 and arm64, sharing the same .NET core and Rust backend).
 Unless noted otherwise, every feature works on both Windows and Linux; platform differences and current Linux limits
 are marked where they apply.
@@ -113,7 +113,7 @@ the server load then comes from other sources (without paging and disk throughpu
   `NexusSSH-<version>-linux-arm64.tar.gz`) provide `install.sh` / `uninstall.sh` for `~/.local`. DEB packages
   (`nexusssh_<version>_amd64.deb` and `nexusssh_<version>_arm64.deb`) install system-wide on Debian 13 and Ubuntu 24.04
   or newer. RPM packages (`nexusssh-<version>-1.x86_64.rpm` and `nexusssh-<version>-1.aarch64.rpm`) install system-wide
-  on Fedora 44 (`sudo dnf install ./nexusssh-0.8.4-1.x86_64.rpm`, for example) and openSUSE Tumbleweed (use `zypper`).
+  on Fedora 44 (`sudo dnf install ./nexusssh-0.8.5-1.x86_64.rpm`, for example) and openSUSE Tumbleweed (use `zypper`).
   All formats include `nexusssh`, `nexusssh-mcp`, a desktop entry and icons, and use the system's WebKitGTK 4.1 and GTK 3.
   User data stays intact on uninstall.
 - Native AOT build on both Windows and Linux: no JIT, the window is up after about a quarter of a second on Windows
@@ -482,8 +482,9 @@ the server load then comes from other sources (without paging and disk throughpu
   the bottom
 - **"Follow the terminal folder"** (checkbox below the path, per tab, off by default): the file browser moves to the
   folder the shell reports (OSC 7; fish by itself, bash and zsh with one line in the configuration – "How?" next to it
-  leads to the help). The app never types anything into the shell for this; if the shell reports nothing, the
-  checkbox is gray
+  leads to the help, where a button copies the line for bash; it works with Oh My Bash too). The app never types anything
+  into the shell for this; if the shell reports nothing, the checkbox is gray. With or without the checkbox, the folder
+  the terminal is in stands out in the list (bold, in the accent color)
 - **Search on the server**: search box in the file panel, finds names below the displayed folder (even without shell
   access, at most 500 hits); clicking a hit switches to its folder and selects it
 - **Filter the list**: Ctrl+F in the file list (or the field at the bottom) – what remains is whatever has the text in

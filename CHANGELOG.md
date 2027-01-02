@@ -2,6 +2,16 @@
 
 Newest version first. For everything NexusSSH can do, see [FEATURES.md](FEATURES.md).
 
+## 0.8.5 – 2027-01-02
+
+- **See where the terminal is:** the file list highlights the folder the terminal is in, even if the file browser does not follow
+  it. The shell has to report its folder; the help has the line for bash and now a button to copy it
+- **Fixed (Windows):** dragging files or folders from the server into Explorer did nothing when the mouse was moved quickly:
+  Explorer showed no "Copy to …" and nothing was downloaded
+- **Fixed:** the line for bash in the help on "Follow the terminal folder" replaced the prompt of Oh My Bash and similar setups. The
+  new line keeps it, and folders with a `%` in their name are followed correctly. If you added the old line to your `~/.bashrc`,
+  replace it
+
 ## 0.8.4 – 2026-12-29
 
 - **Fixed (Windows):** an update could sit at "Closing applications..." for 30 seconds while AI tools had the MCP server of

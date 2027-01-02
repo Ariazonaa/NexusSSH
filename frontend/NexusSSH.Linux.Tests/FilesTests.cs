@@ -112,6 +112,34 @@ public sealed class FilesTests
         Assert.Equal(start, session.Files.CurrentPath);
     }
 
+    [AvaloniaFact]
+    public void The_folder_the_terminal_is_in_stands_out_until_the_shell_leaves_it()
+    {
+        using var stage = Connected(out var session);
+        var list = List(stage);
+        var home = session.Files.CurrentPath;
+        string[] Marked() => [.. list.GetVisualDescendants().OfType<TextBlock>().Where(text => text.Classes.Contains("here")).Select(text => ((RemoteEntry)text.DataContext!).Name)];
+        Assert.Empty(Marked());
+
+        stage.Shell.OnTerminalDirectory(session, home + "/scripts");
+        stage.Run();
+        Assert.Equal(["scripts"], Marked());
+        var row = list.ContainerFromItem(list.Items.OfType<RemoteEntry>().First(entry => entry.Name == "scripts"))!;
+        Assert.Equal(L.Get("SftpTerminalHere"), AutomationProperties.GetHelpText(row));
+
+        // Die Liste geht hinein und wieder heraus: Ihre Zeilen entstehen neu oder werden wiederverwendet.
+        _ = session.Files.NavigateToAsync(home + "/scripts");
+        stage.Run();
+        Assert.Empty(Marked());
+        _ = session.Files.NavigateToAsync(home);
+        stage.Run();
+        Assert.Equal(["scripts"], Marked());
+
+        stage.Shell.OnTerminalDirectory(session, home);
+        stage.Run();
+        Assert.Empty(Marked());
+    }
+
     // Die Liste wird ersetzt (die Shell wechselt den Ordner, ein Server meldet sich): Wer in einer Zeile stand, steht danach in der
     // Liste – nie nirgends, sonst nähme das Terminal die Tasten.
     [AvaloniaFact]

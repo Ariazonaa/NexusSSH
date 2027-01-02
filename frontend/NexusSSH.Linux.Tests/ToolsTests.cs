@@ -94,7 +94,7 @@ public sealed class ToolsTests
         stage.Window.Pages.Help.SetClipboard = text =>
         {
             copied = text;
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         };
         stage.Key(Key.C, RawInputModifiers.Control);
         Assert.Equal(list.Items[0]!.ToString(), copied);
@@ -118,6 +118,31 @@ public sealed class ToolsTests
         Assert.True(Until(stage, () => File.Exists(path) && stage.Shell.Output.Any(entry => entry.Text.Contains(path, StringComparison.Ordinal))));
         Assert.Contains("<table>", File.ReadAllText(path), StringComparison.Ordinal);
         Assert.Equal("NexusSSH-" + L.Get("HelpShortcutsFile"), suggested);
+    }
+
+    [AvaloniaFact]
+    public void The_help_copies_the_line_for_bash_and_says_so_only_when_it_worked()
+    {
+        using var stage = new WindowStage(tabs: 1);
+        var works = false;
+        string? copied = null;
+        stage.Window.Pages.Help.SetClipboard = text =>
+        {
+            copied = text;
+            return Task.FromResult(works);
+        };
+        stage.Shell.IsHelpOpen = true;
+        stage.Run();
+
+        // Genau ein Handgriff hat eine Zeile zum Kopieren.
+        var button = Assert.Single(stage.Window.Pages.Help.GetVisualDescendants().OfType<Button>(), button => button is { Name: "CopyLineButton", IsVisible: true });
+        Press(stage, button);
+        Assert.Equal(HelpContent.FollowLines, copied);
+        Assert.Equal(L.Get("HelpCopyLine"), button.Content);
+
+        works = true;
+        Press(stage, button);
+        Assert.Equal(L.Get("HelpLineCopied"), button.Content);
     }
 
     // Die Hilfe liegt wie die Einstellungen über einer offenen Datei; geht sie zu, steht man wieder im Betrachter.

@@ -33,7 +33,7 @@ namespace NexusSSH.App.Interop;
 /// </para>
 /// </summary>
 [GeneratedComClass]
-internal sealed unsafe partial class VirtualFileDataObject(IVirtualFiles files, nint ownWindow, string? marker = null) : IOleDataObject, IDataObjectAsyncCapability
+internal sealed unsafe partial class VirtualFileDataObject(IVirtualFiles files, string? marker = null) : IOleDataObject, IDataObjectAsyncCapability
 {
     private const uint FD_ATTRIBUTES = 0x0004;
     private const uint FD_WRITESTIME = 0x0020;
@@ -415,7 +415,7 @@ internal sealed unsafe partial class VirtualFileDataObject(IVirtualFiles files, 
     // mehr: Er holt ab, wo immer die Maus inzwischen ist.
     private bool OverOwnWindow()
     {
-        if (!_dragging || _inOperation != 0 || Ole.TopWindowUnderCursor() != ownWindow)
+        if (!_dragging || _inOperation != 0 || !Ole.IsOwnWindow(Ole.TopWindowUnderCursor()))
         {
             return false;
         }

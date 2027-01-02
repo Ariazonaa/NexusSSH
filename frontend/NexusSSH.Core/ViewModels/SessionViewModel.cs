@@ -200,6 +200,13 @@ public sealed partial class SessionViewModel : ObservableObject, ITerminalSessio
     public bool CanFollowShell => ShellDirectory is not null;
 
     /// <summary>
+    /// Ob in diesem Eintrag des angezeigten Verzeichnisses das Terminal steht – die Liste hebt ihn hervor, auch ohne
+    /// „Terminal-Ordner folgen“. Nur der Ordner selbst, keiner darüber, und nur, wenn die Shell ihn meldet.
+    /// </summary>
+    public bool IsTerminalFolder(RemoteEntry entry)
+        => entry.IsDirectory && ShellDirectory is { } directory && RemotePath.Combine(Files.CurrentPath, entry.Name) == directory;
+
+    /// <summary>
     /// „Terminal-Ordner folgen“: Der Dateibrowser dieser Sitzung wechselt in den Ordner, den die Shell meldet. Je
     /// Sitzung, von Haus aus aus, und nur, solange die Shell ihren Ordner meldet – die App tippt dafür nie etwas in
     /// die Shell. Eingeschaltet wechselt er gleich dorthin, wo die Shell gerade steht.

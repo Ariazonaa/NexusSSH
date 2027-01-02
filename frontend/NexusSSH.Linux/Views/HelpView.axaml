@@ -116,6 +116,12 @@
                                         Classes="secondary"
                                         Text="{Binding Text}"
                                         TextWrapping="Wrap" />
+                                    <Button
+                                        Name="CopyLineButton"
+                                        Margin="0,6,0,0"
+                                        Content="{loc:Loc Key=HelpCopyLine}"
+                                        IsVisible="{Binding CopyLine, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                        Tag="{Binding CopyLine}" />
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

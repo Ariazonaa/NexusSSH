@@ -326,6 +326,13 @@ internal static unsafe partial class Ole
     [LibraryImport("user32.dll")]
     private static partial uint GetWindowThreadProcessId(nint window, out uint process);
 
+    /// <summary>
+    /// Ob das Fenster dieser App gehört. Nach dem Prozess gefragt, nicht nach einem gemerkten Fenster: Bis das Ziehen
+    /// beginnt, kann die Maus schon über dem Explorer stehen oder über einem Hinweis, der ein eigenes Fenster ist.
+    /// </summary>
+    public static bool IsOwnWindow(nint window)
+        => window != 0 && GetWindowThreadProcessId(window, out var process) != 0 && process == (uint)Environment.ProcessId;
+
     // Welche Prozesse der Explorer sind: Ein Fenster nach dem anderen wird gefragt, der Name des Prozesses nur einmal.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, bool> Explorers = new();
 
